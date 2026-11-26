@@ -171,7 +171,15 @@ pub(crate) fn token_values(kind: &TokenKind) -> Res<crate::copy::Token> {
     // ability, a parameter or a triggered keyword ("with prowess") through copies (604.3a,
     // 111.3). Whether the engine follows it is decided as for any card's.
     // Its keywords and quoted abilities, in the order the description says them
-    let base = Chars { keywords: Vec::new(), ..chars };
+    let mut base = Chars { keywords: Vec::new(), ..chars };
+    // "with \"This token's power and toughness are each equal to …\"": a creature token whose
+    // description says no power and toughness has those its defining ability gives, in every
+    // zone (604.3, 208.2a); before layer 7a they are 0, as a printed "*" is
+    if base.pt.is_none() && base.types.contains(&ir::CardType::Creature) {
+        let defined = d.abilities.iter().filter_map(|a| match a { ir::action::Granted::Ability(a) => crate::program::registration::defining_pt(a), _ => None })
+            .fold((false, false), |(p, t), (dp, dt)| (p || dp.is_some(), t || dt.is_some()));
+        if defined == (true, true) { base.pt = Some((0, 0)); }
+    }
     let def = CardDef::copied(&base, None, &[ir::CopyChange::Has(d.abilities.clone())]);
     crate::play::check(&def).map_err(|u| Unsupported(format!("token: with abilities: {}", u.0)))?;
     Ok(crate::copy::Token::described(def))
