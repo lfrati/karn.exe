@@ -1340,6 +1340,12 @@ fn shared_object(form: Form) -> P<Vec<EventAction>> {
 
 /// The participle of a passive said with "is", and what follows it: "exiled", "cast from a
 /// graveyard", "tapped for mana", "attacked". The subject is what it is done to.
+/// "was cast from your library": a singular passive of the past with its subject left to the
+/// clause it is joined to ("it entered from your library or was cast from your library").
+pub(crate) fn was_done() -> P<Deed> {
+    be(Tense::Past, false, false).then_keep(&participle_phrase())
+}
+
 fn participle_phrase() -> P<Deed> {
     // "cast from a graveyard", "exiled from the battlefield": an action that moves its object
     // says where from (400.1)

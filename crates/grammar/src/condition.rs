@@ -1812,6 +1812,20 @@ fn build(e: &Events) -> Conditions {
             }, |_| None,
         ).alias()
     }).collect());
+    // "If it entered from your library or was cast from your library" (Fblthp, the Lost): two
+    // things that happened to the same definite object, its subject said once
+    let shared_object = c.skip(&lit("or")).then(&crate::event::was_done()).map(
+        |(first, deed)| {
+            let Condition::Happened { pattern: lead, window: None, times: None, tense: Tense::Past, negated: false } = &first else { return None };
+            let [who] = lead.subjects.as_slice() else { return None };
+            if !matches!(who.quant, Quant::Definite(Ref::This | Ref::Anaphor(Anaphor::It))) || who.set.domain == Domain::Player { return None; }
+            let pattern = EventPattern::new(vec![who.clone()], vec![EventAction::Deed(deed)]);
+            if !origin(&pattern) { return None; }
+            let past = Condition::Happened { pattern, window: None, times: None, tense: Tense::Past, negated: false };
+            Some(Condition::Or(vec![first, past]))
+        },
+        |_| None,
+    ).alias();
     // "if you gained and lost life this turn": both happened, to the same player in the same
     // window (Lunar Convocation); "you gained life this turn and you lost life this turn"
     let who = alt("player", vec![lit("you").to(Selector::you()), selectors().singular.clone()]);
@@ -1836,6 +1850,7 @@ fn build(e: &Events) -> Conditions {
         vec![
             c.clone(),
             inherited,
+            shared_object,
             gained_and_lost.alias(),
             c.list("and").map(
                 |v| Some(Condition::And(v)),

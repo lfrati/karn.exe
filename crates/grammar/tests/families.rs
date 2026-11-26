@@ -1805,3 +1805,13 @@ fn r602_2b_one_ability_with_a_choice_of_two_tap_costs() {
         assert_eq!(printed, text);
     }
 }
+
+/// CR 603.6a, 601.2: two things that happened to one object, its subject said once: "If it
+/// entered from your library or was cast from your library" (Fblthp, the Lost). It prints
+/// with the subject repeated.
+#[test]
+fn r603_6a_an_object_that_entered_or_was_cast_from_a_zone() {
+    let text = "When ~ enters, draw a card. If it entered from your library or was cast from your library, draw two cards instead.";
+    let (_, printed) = read(text);
+    assert_eq!(printed, "When ~ enters, draw a card. If it entered from your library or it was cast from your library, draw two cards instead.");
+}
