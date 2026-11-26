@@ -46,6 +46,9 @@ pub struct Combat {
     /// The blocks (blocker, attacker) a creature was in as it left the battlefield: what an
     /// effect reads of it as it last existed, "each creature blocking it" (608.2h).
     pub(crate) departed_blocks: Vec<(ObjId, ObjId)>,
+    /// The creatures that were attacking or blocking as they left the battlefield: "if it was
+    /// attacking", "if it wasn't blocking", asked of one as it last existed (608.2h).
+    pub(crate) departed_in_combat: Vec<(ObjId, ir::Status)>,
 }
 
 /// Declaration is a retained rules action, not priority or a stack object (508.1f–m).
@@ -90,6 +93,8 @@ impl Combat {
     /// was in are kept as it last existed (608.2h).
     pub(crate) fn depart(&mut self, o: ObjId) {
         self.departed_blocks.extend(self.blockers.iter().filter(|(b, a)| *b == o || *a == o).copied());
+        if self.attacking(o) { self.departed_in_combat.push((o, ir::Status::Attacking)); }
+        if self.blocking(o) { self.departed_in_combat.push((o, ir::Status::Blocking)); }
         self.remove(o);
     }
 
@@ -726,6 +731,10 @@ pub fn status(game: &Game, o: ObjId, status: ir::Status) -> Option<bool> {
     // what is in combat is a creature (506.4: a permanent that stops being one is removed
     // from combat); asked of the layers, this would ask the layers asking it
     let creature = game.obj(o).zone == crate::state::Zone::Battlefield;
+    // one that has left the battlefield, as it last existed there (608.2h)
+    if game.obj(o).zone == crate::state::Zone::Gone && matches!(status, ir::Status::Attacking | ir::Status::Blocking) {
+        return Some(c.departed_in_combat.contains(&(o, status)));
+    }
     Some(match status {
         ir::Status::Attacking => creature && c.attacking(o),
         ir::Status::Blocking => creature && c.blocking(o),
@@ -738,7 +747,7 @@ pub fn status(game: &Game, o: ObjId, status: ir::Status) -> Option<bool> {
 impl crate::retention::Trace for Combat {
     fn trace(&self, visit: &mut dyn FnMut(ObjId)) {
         let Self { attackers, blockers, blocking, blocked, assigned, to_divide, assigning,
-            declared: _, blockers_declared: _, to_block: _, damage_steps: _, first_strikers: _, declared_attackers, removed, departed_blocks } = self;
+            declared: _, blockers_declared: _, to_block: _, damage_steps: _, first_strikers: _, declared_attackers, removed, departed_blocks, departed_in_combat } = self;
         for (attacker, target) in attackers.iter().chain(removed) { attacker.trace(visit); target.trace(visit); }
         for (blocker, attacker) in blockers.iter().chain(departed_blocks) { blocker.trace(visit); attacker.trace(visit); }
         blocking.trace(visit);
@@ -747,6 +756,7 @@ impl crate::retention::Trace for Combat {
         to_divide.trace(visit);
         assigning.trace(visit);
         declared_attackers.trace(visit);
+        for (departed, _) in departed_in_combat { departed.trace(visit); }
         // first_strikers is only an identity-membership query when the next damage
         // step begins; a creature that left combat contributes no payload root.
     }

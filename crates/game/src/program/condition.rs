@@ -635,6 +635,23 @@ impl Asks {
                 bind.singular_read(&subject)?;
                 Asks::Is { what: Thing::Named(subject), is: Is::Card(filter), negated: *negated, past: true }
             }
+            // "If that land was nonbasic", "if its mana value was 3 or less", "if the creature had
+            // power 4 or greater": of one object named before, as it last existed if it has
+            // left its zone since (608.2h, 400.7), else as it is
+            ir::Condition::Was(before) if matches!(before.as_ref(), ir::Condition::Is { what, pred: Predicate::Adjective(f) | Predicate::Has(f), .. }
+                if !matches!(f, ir::Filter::Atom(ir::Atom::Counters { .. }))
+                    && matches!(what.quant, Quant::Definite(Ref::This | Ref::Anaphor(ir::selector::Anaphor::It | ir::selector::Anaphor::That
+                        | ir::selector::Anaphor::The { plural: false } | ir::selector::Anaphor::TheParticiple { plural: false, .. })))) => {
+                let Asks::Is { what, is, negated, .. } = Asks::compile(before, support, bind)? else { unreachable!("an Is condition compiles to one") };
+                Asks::Is { what, is, negated, past: true }
+            }
+            // "if its mana value was 3 or less": what it was, as such a one
+            ir::Condition::Was(before) if matches!(before.as_ref(), ir::Condition::Compare { left: ir::Amount::Stat { .. }, .. }) => {
+                let ir::Condition::Compare { left: ir::Amount::Stat { of, stat }, cmp, right } = before.as_ref() else { unreachable!("matched") };
+                let is = ir::Condition::Is { what: of.clone(), negated: false,
+                    pred: Predicate::Adjective(ir::Filter::Atom(ir::Atom::Stat { stat: *stat, cmp: *cmp, value: right.clone() })) };
+                return Asks::compile(&ir::Condition::Was(Box::new(is)), support, bind);
+            }
             ir::Condition::Was(before) => {
                 let ir::Condition::Is { what, pred: Predicate::Has(ir::Filter::Atom(ir::Atom::Counters { kind, count })), negated } = before.as_ref() else {
                     return unsupported("past condition: only departure counter facts are implemented");

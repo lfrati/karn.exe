@@ -2194,6 +2194,9 @@ pub(crate) enum Number {
     Counters(Subject, Option<ir::CounterKind>),
     CountersAmong(Box<Set>, Option<ir::CounterKind>),
     PlayerCounters(Subject, String),
+    /// "your devotion to black", "to white and blue": the mana symbols of any of these colors
+    /// among the mana costs of permanents those players control, a hybrid one once (700.5).
+    Devotion(Subject, Vec<ir::Color>),
     /// "Your life total", "that player's life total".
     Life(Subject),
     /// "where X is your speed" (702.179f).
@@ -2254,7 +2257,7 @@ impl Number {
             Number::Colors(among) | Number::CardTypes(among) | Number::LandTypes(among) | Number::PermanentTypes(among) | Number::Count(among) | Number::CountersAmong(among,_) => set(among),
             Number::CountZone(zone) => filter(&zone.cards.filter),
             Number::Const(_) | Number::X | Number::SpellX | Number::CastX | Number::EventAmount | Number::ManaColorsSpent | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::RemovedCount { .. }
-                | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) | Number::EarlierCasts(_) => false,
+                | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Devotion(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) | Number::EarlierCasts(_) => false,
         }
     }
 
@@ -2272,7 +2275,7 @@ impl Number {
             Number::CountZone(zone) => zone.cards.reads(),
             Number::X => Reads::X,
             Number::Const(_) | Number::SpellX | Number::CastX | Number::EventAmount | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::RemovedCount { .. } | Number::Stat(_,_)
-                | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) => Reads::NONE,
+                | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Devotion(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) => Reads::NONE,
         }
     }
 
@@ -2428,6 +2431,7 @@ impl Number {
             },
             ir::Amount::CountersAmong { among, kind } => Number::CountersAmong(Box::new(Set::compile(among, support, bind)?), kind.clone()),
             ir::Amount::PlayerCounters { player, kind } => Number::PlayerCounters(Subject::compile(player, bind)?, player_counter_kind(kind)?),
+            ir::Amount::Devotion { player, to: ir::amount::DevotionTo::Colors(colors) } if !colors.is_empty() => Number::Devotion(Subject::compile(player, bind)?, colors.clone()),
             ir::Amount::Life(who) => Number::Life(Subject::compile(who, bind)?),
             ir::Amount::Speed(who) => Number::Speed(Subject::compile(who, bind)?),
             // an ability that asks whether its object was kicked is linked to that object's
@@ -2549,6 +2553,20 @@ impl Number {
             Number::Counters(on, kind) => on.objects(game, ctx, locals).map(|o| i64::try_from(counters_on(game, o, kind.as_ref())).unwrap_or(i64::MAX)).sum(),
             Number::CountersAmong(among, kind) => objects(among).map(|o| i64::try_from(counters_on(game, o, kind.as_ref())).unwrap_or(i64::MAX)).sum(),
             Number::PlayerCounters(who, kind) => who.players(game, ctx, locals).map(|p| i64::from(game.counters(crate::Target::Player(p)).get(kind).copied().unwrap_or(0))).sum(),
+            Number::Devotion(who, colors) => {
+                use ir::mana::ManaSymbol as S;
+                let players: Vec<_> = who.players(game, ctx, locals).collect();
+                let of = |c: &ir::Color| colors.contains(c);
+                game.battlefield.iter().filter(|o| players.contains(&game.controller(**o)))
+                    // its mana cost as printed, or as a copy effect says (707.2); a face-down one has none (708.2)
+                    .filter_map(|o| game.def(*o).and_then(|d| d.cost()))
+                    .flat_map(|cost| cost.0.iter())
+                    .filter(|symbol| match **symbol {
+                        S::Color(c) | S::TwoHybrid(c) | S::ColorlessHybrid(c) | S::Phyrexian(c) => of(&c),
+                        S::Hybrid(a, b) | S::HybridPhyrexian(a, b) => of(&a) || of(&b),
+                        S::Generic(_) | S::Var(_) | S::Colorless | S::Snow => false,
+                    }).count() as i64
+            }
             Number::Life(who) => who.players(game, ctx, locals).map(|p| i64::from(game.players[p].life)).sum(),
             Number::Speed(who) => who.players(game, ctx, locals).map(|p| i64::from(game.speed(p))).sum(),
             Number::Replicated(what) => what.objects(game, ctx, locals).map(|o| i64::from(game.obj(o).replicated)).sum(),
@@ -2573,7 +2591,7 @@ impl Number {
             }
             Number::Colors(set) | Number::CardTypes(set) | Number::LandTypes(set) | Number::PermanentTypes(set) | Number::Count(set) | Number::CountersAmong(set, _)
                 | Number::Aggregate(_, _, set) | Number::DistinctStat(_, set) => set.collect(out),
-            Number::Stat(subject, _) | Number::Counters(subject, _) | Number::PlayerCounters(subject, _) | Number::Life(subject) | Number::Speed(subject) | Number::Kicked(subject) | Number::Replicated(subject) | Number::EarlierCasts(subject) => subject.scalars(out),
+            Number::Stat(subject, _) | Number::Counters(subject, _) | Number::PlayerCounters(subject, _) | Number::Devotion(subject, _) | Number::Life(subject) | Number::Speed(subject) | Number::Kicked(subject) | Number::Replicated(subject) | Number::EarlierCasts(subject) => subject.scalars(out),
             Number::Half { of, .. } => of.scalars(out),
             Number::Happened(_) => {}
             Number::Product(a, b) | Number::Sum(a,b) | Number::Difference(a,b) => { a.scalars(out); b.scalars(out); }

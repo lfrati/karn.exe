@@ -115,6 +115,7 @@ impl Number {
             Self::Counters(of, _) => of.inputs() | I::at(D::Objects, P::COUNTERS),
             Self::CountersAmong(s, _) => s.inputs() | I::at(D::Objects, P::COUNTERS),
             Self::PlayerCounters(of, _) => of.inputs() | I::at(D::Players, P::COUNTERS | P::PLAYER_STATUS),
+            Self::Devotion(of, _) => of.inputs() | I::at(D::Objects, P::ZONE | P::CONTROL | P::MANA | P::IDENTITY | P::CATALOG) | I::at(D::Players, P::PLAYER_STATUS),
             Self::Life(of) => of.inputs() | I::at(D::Players, P::LIFE),
             Self::Speed(of) => of.inputs() | I::at(D::Players, P::PLAYER_STATUS),
             Self::Aggregate(_, stat, s) => s.inputs() | I::at(D::Objects, stat.inputs()),
