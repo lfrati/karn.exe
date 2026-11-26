@@ -157,6 +157,60 @@ fn r406_3a_a_card_exiled_face_down_is_not_played_while_turning_it_up_is_unsuppor
     assert_eq!(t.g.players[0].pool, mana_pool("CG"));
 }
 
+// ------------------------------------------------------- turning an exiled card face up (406.3)
+
+/// Clone Shell's shape (issue #43): its dies trigger turns the card its enters trigger exiled
+/// face down face up (607.2a), and puts it onto the battlefield if it is a creature card.
+const SHELL: Text = ("Shell Probe", "{0}", "Creature — Shapeshifter", "When this creature enters, exile the top card of your library face down.\nWhen this creature dies, turn the exiled card face up. If it's a creature card, put it onto the battlefield under your control.", Some((2, 2)));
+
+/// Player 0 casts Shell Probe over `top` and it enters, exiling `top` face down; then Shock
+/// kills it and everything resolves. The card exiled.
+fn shell_dies(top: &str) -> (T, ObjId) {
+    let mut t = game(&[top, "Shock"], &[SHELL]);
+    put(&mut t, 0, top, Zone::Library);
+    put(&mut t, 0, "Shell Probe", Zone::Hand);
+    put(&mut t, 0, "Shock", Zone::Hand);
+    let before = t.g.exile.clone();
+    t.cast(0, "Shell Probe", vec![], mana_pool("")).unwrap();
+    while !t.g.stack.is_empty() { t.pass_all(); }
+    let card = exiled_since(&t.g, &before);
+    assert!(t.g.hidden(card).is_some() && !t.g.sees(1, card), "exiled face down");
+    let shell = t.find_in_battlefield("Shell Probe");
+    t.mana(0, "{R}").cast(0, "Shock", vec![Tgt::Object(shell)], mana_pool("R")).unwrap();
+    while !t.g.stack.is_empty() { t.pass_all(); }
+    assert_eq!(t.g.obj(shell).zone, Zone::Gone, "it died");
+    (t, card)
+}
+
+// Rules: 406.3, 607.2a
+// Given: Shell Probe exiled Grizzly Bears face down as it entered.
+// When: Shell Probe dies.
+// Expect: the exiled card is turned face up and, a creature card, enters the battlefield under
+// player 0's control; nothing is left in exile.
+#[test]
+fn r607_2a_a_dies_trigger_turns_its_exiled_creature_card_face_up_and_puts_it_onto_the_battlefield() {
+    let (t, _) = shell_dies("Grizzly Bears");
+    let bears = t.find_in_battlefield("Grizzly Bears");
+    cite!(["607.2a", "406.3"]; assert_eq!(t.g.controller(bears), 0));
+    cite!(["406.3"]; assert!(!t.g.face_down(bears) && t.g.exile.is_empty()));
+}
+
+// Rules: 406.3
+// Given: Shell Probe exiled Island face down as it entered.
+// When: Shell Probe dies.
+// Expect: Island, not a creature card, stays in exile face up, where every player may look at
+// it; no permanent was turned face up (Clone Shell's rulings).
+#[test]
+fn r406_3_an_exiled_card_turned_face_up_that_is_not_a_creature_stays_in_exile_face_up() {
+    let (t, card) = shell_dies("Island");
+    cite!(["406.3"]; assert!(t.g.exile.contains(&card) && t.g.hidden(card).is_none()));
+    cite!(["406.3"]; assert!((0..2).all(|p| t.g.sees(p, card))));
+    assert_eq!(view(&t.g, Some(1), card).map(|o| o.name), Some("Island".to_string()));
+    assert!(t.g.battlefield.is_empty());
+    // Uncited (contract): a card in exile is no permanent turned face up (708.8).
+    assert!(!t.g.log.sequenced().any(|(_, e)| matches!(e, game::Event::TurnedFaceUp { .. })));
+}
+
 // ------------------------------------------------------------------------- hideaway (702.75)
 
 /// Watcher for Tomorrow enters for player 0 over these library cards, top first, and its

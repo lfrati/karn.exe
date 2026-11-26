@@ -118,7 +118,11 @@ pub enum TurnedUp {
     /// It represents an instant or sorcery card: that card was revealed, and it stays face
     /// down (701.40g).
     Revealed,
-    /// It is not a face-down permanent.
+    /// It was a card exiled face down, and it is a face-up card in exile now (406.3): the same
+    /// object, with its card's characteristics. It is not a permanent turned face up, so
+    /// nothing that triggers on that does.
+    Exiled,
+    /// It is not a face-down permanent, nor a card exiled face down.
     Nothing,
 }
 
@@ -314,7 +318,8 @@ impl Game {
     /// Turn a face-down permanent face up by an effect (701.40e, 708.8). It is the same
     /// object (708.8) with a new timestamp (613.7f); it does not enter the battlefield, so
     /// nothing that triggers on entering does. A manifested or cloaked instant or sorcery card
-    /// is revealed instead and stays face down (701.40g, 701.58g).
+    /// is revealed instead and stays face down (701.40g, 701.58g). A card exiled face down
+    /// is turned face up in exile ("turn the exiled card face up", Clone Shell; 406.3).
     pub fn turn_face_up(&mut self, o: ObjId) -> TurnedUp {
         self.turn_up(o, false)
     }
@@ -345,6 +350,14 @@ impl Game {
     /// `announced`: the special action already showed the card to every player (701.40b).
     pub(crate) fn turn_up(&mut self, o: ObjId, announced: bool) -> TurnedUp {
         let object = self.obj(o);
+        if object.zone == Zone::Exile && object.hidden.is_some() && !announced {
+            let owner = object.owner;
+            self.obj_mut(o).hidden = None;
+            let chars = self.face_up_chars(o);
+            self.obj_mut(o).chars = chars;
+            self.show_face_down(owner, &[o], false);
+            return TurnedUp::Exiled;
+        }
         if object.zone != Zone::Battlefield { return TurnedUp::Nothing; }
         let Face::Down(down) = object.face else { return TurnedUp::Nothing };
         let controller = self.controller(o);

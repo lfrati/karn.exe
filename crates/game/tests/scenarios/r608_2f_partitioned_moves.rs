@@ -192,7 +192,7 @@ fn r608_2c_each_later_one_of_a_partition_is_chosen_among_the_cards_not_yet_chose
     // Synthetic shared mechanism (issue #44, Moment of Truth's and Telling Time's shape): no card
     // admission claim. Each "one" is another of the cards (608.2c).
     let text="Look at the top three cards of your library. Put one of them into your hand and one of them into your graveyard.";
-    let (mut g,cards,_)=setup(text,0);
+    let (mut g,_,_)=setup(text,0);
     let Some(Decision::Choose{choice:Choice::Objects{among,..},..})=g.decision.clone() else {panic!("{:?}",g.decision)};
     assert_eq!(among.len(),3);
     let first=among[0];
