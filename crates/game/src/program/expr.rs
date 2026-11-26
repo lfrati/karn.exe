@@ -455,6 +455,11 @@ impl Stat {
 pub(crate) enum Atom {
     /// At least one announced target matches one complete description (115.9b).
     Targets(Vec<Set>),
+    /// "other than Massacre Girl": it is one of the objects named.
+    Is(Subject),
+    /// "except for creatures you control with flying", "other than a basic land card": it is
+    /// one the set describes.
+    In(Box<Set>),
     Type(ir::CardType),
     PermanentType,
     HasAdventure,
@@ -569,6 +574,8 @@ impl Filter {
             Filter::Atom(Atom::Stat { value, .. }) => value.reads(),
             Filter::Atom(Atom::Most{among,..}) => among.reads(),
             Filter::Atom(Atom::Targets(sets)) => Reads::each(sets, Set::reads),
+            Filter::Atom(Atom::In(set)) => set.reads(),
+            Filter::Atom(Atom::Is(_)) => Reads::NONE,
             Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)
                 | Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored
                 | Atom::Opponent | Atom::MostLife { .. } | Atom::Token | Atom::Commander | Atom::FaceDown | Atom::Combat(_) | Atom::Blocking(_) | Atom::Attached(_) | Atom::Ability { .. } | Atom::TargetCount(_)
@@ -778,6 +785,19 @@ impl Filter {
                     Atom::Level { min, max }
                 }
                 ir::Atom::Chosen(c) => return unsupported(format!("description: the chosen {}", name(c).to_lowercase())),
+                // "other than Massacre Girl", "except for creatures you control with flying",
+                // "other than a basic land card": a thing the text names, or any one a
+                // description names
+                ir::Atom::Among(of) if of.chooser.is_none() && of.random.is_none() => match &of.quant {
+                    Quant::Definite(_) => Atom::Is(Subject::comparison(of, bind)?),
+                    // "target card in a graveyard other than a basic land card": of a card, what
+                    // the card is said to be
+                    Quant::Indefinite(Count::Exactly(ir::Amount::Const(1))) if of.set.domain == ir::Domain::Card
+                        && of.set == ir::ObjectSet { filter: of.set.filter.clone(), ..ir::ObjectSet::of(ir::Domain::Card) } =>
+                        return Filter::compile(&of.set.filter, support, bind),
+                    Quant::All | Quant::Indefinite(Count::Exactly(ir::Amount::Const(1))) => Atom::In(Box::new(Set::compile(&of.set, support, bind)?)),
+                    _ => return unsupported("description: among some number of a set"),
+                },
                 other => return unsupported(format!("description: {}", name(other))),
             }),
         })
@@ -947,6 +967,8 @@ impl Filter {
             Filter::Atom(Atom::Stat { value, .. }) => value.scalars(out),
             Filter::Atom(Atom::Most{among,..}) => among.collect(out),
             Filter::Atom(Atom::Targets(sets)) => sets.iter().for_each(|set| set.collect(out)),
+            Filter::Atom(Atom::In(set)) => set.collect(out),
+            Filter::Atom(Atom::Is(subject)) => subject.scalars(out),
             Filter::Atom(_) => {}
         }
     }
@@ -1035,6 +1057,8 @@ impl Atom {
             };
         }
         if let Atom::Attached(kind) = self { return game.has_attachment(ctx, t, *kind); }
+        if let Atom::Is(of) = self { return of.evaluate(game, ctx, locals).contains(&t); }
+        if let Atom::In(set) = self { return set.contains(game, ctx, locals, t); }
         let o = match t {
             Target::Object(o) => game.obj(o),
             // what describes objects is false of a player
@@ -1125,7 +1149,7 @@ impl Atom {
             Atom::EnteredThisTurn => o.zone == Zone::Battlefield && o.entered != 0 && o.entered == game.turn,
             Atom::Counters { kind, min, max } => (u64::from(*min)..=u64::from(*max)).contains(&crate::select::counters_on(game, o.id, kind.as_ref())),
             Atom::Level { min, max } => (*min..=*max).contains(&o.level.unwrap_or(1)),
-            Atom::Attached(_) => unreachable!("tested before object lookup"),
+            Atom::Attached(_) | Atom::Is(_) | Atom::In(_) => unreachable!("tested before object lookup"),
             Atom::Combat(s) => crate::combat::status(game, o.id, *s).unwrap_or(false),
             Atom::Blocking(attacker) => attacker.objects(game, ctx, locals).any(|attacker| game.combat.blocks(o.id, attacker)),
             Atom::Stat { stat, cmp, value } => {
@@ -2204,6 +2228,8 @@ impl Number {
                 Filter::Atom(Atom::Stat { stat, value, .. }) => *stat != Stat::ManaValue || value.reads_pt(),
                 Filter::Atom(Atom::Most{stat,among,..})=> *stat!=Stat::ManaValue || set(among),
                 Filter::Atom(Atom::Targets(sets)) => sets.iter().any(set),
+                Filter::Atom(Atom::In(s)) => set(s),
+                Filter::Atom(Atom::Is(_)) => false,
                 Filter::Atom(Atom::HappenedTo(_)) => true,
                 Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)
                     | Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored

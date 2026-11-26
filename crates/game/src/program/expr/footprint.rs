@@ -39,6 +39,9 @@ impl Filter {
                 // Reads the recipient's target identities and other objects' descriptions;
                 // a precise nested-recipient dependency mapping is not modeled yet.
                 Atom::Targets(_) => I::UNKNOWN,
+                Atom::Is(of) => recipient(P::IDENTITY) | of.inputs(),
+                // the set's description, of the recipient
+                Atom::In(set) => set.inputs() | set.filter.inputs() | recipient(P::IDENTITY | P::ZONE | P::CONTROL | P::OWNER | P::COLLECTIONS),
                 Atom::Tapped(_) => recipient(P::TAPPED),
                 Atom::Token => recipient(P::IDENTITY | P::CATALOG),
                 Atom::Saddled => recipient(P::DESIGNATIONS | P::ZONE),
