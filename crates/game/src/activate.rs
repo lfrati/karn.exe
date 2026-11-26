@@ -676,7 +676,7 @@ impl Game {
         with: Option<&Pool>,
         adding: &[Vec<ManaSymbol>],
     ) -> crate::play::ActionResult<()> {
-        self.activate_plan(player, source, index, modes, targets, &[], paying, with, adding, &[], None, &[], &[], None)
+        self.activate_plan(player, source, index, modes, targets, &[], paying, with, adding, &[], None, &[], &[], None, None)
     }
 
     /// Announce, produce mana, then pay: refusal commits none of the proposal (602.2b, 733.1).
@@ -684,10 +684,10 @@ impl Game {
     pub(crate) fn activate_plan(
         &mut self, player: PlayerId, source: ObjId, index: usize, modes: &[usize],
         targets: Vec<Vec<Target>>, division: &[Vec<u32>], paying: Vec<Vec<ObjId>>, with: Option<&Pool>,
-        adding: &[Vec<ManaSymbol>], plan: &[crate::legal::Step], x: Option<u32>, life: &[bool], chose: &[usize], branches: Option<&[crate::cost::BranchSelection]>,
+        adding: &[Vec<ManaSymbol>], plan: &[crate::legal::Step], x: Option<u32>, life: &[bool], chose: &[usize], branches: Option<&[crate::cost::BranchSelection]>, order: Option<&[crate::payment::CostComponent]>,
     ) -> crate::play::ActionResult<()> {
         let mut proposed = self.clone();
-        proposed.activate_transaction(player, source, index, modes, targets, division, paying, with, adding, plan, x, life, chose, branches)?;
+        proposed.activate_transaction(player, source, index, modes, targets, division, paying, with, adding, plan, x, life, chose, branches, order)?;
         self.adopt(proposed);
         Ok(())
     }
@@ -696,9 +696,9 @@ impl Game {
     fn activate_transaction(
         &mut self, player: PlayerId, source: ObjId, index: usize, modes: &[usize],
         targets: Vec<Vec<Target>>, division: &[Vec<u32>], paying: Vec<Vec<ObjId>>, with: Option<&Pool>,
-        adding: &[Vec<ManaSymbol>], plan: &[crate::legal::Step], x: Option<u32>, life: &[bool], chose: &[usize], branches: Option<&[crate::cost::BranchSelection]>,
+        adding: &[Vec<ManaSymbol>], plan: &[crate::legal::Step], x: Option<u32>, life: &[bool], chose: &[usize], branches: Option<&[crate::cost::BranchSelection]>, order: Option<&[crate::payment::CostComponent]>,
     ) -> crate::play::ActionResult<()> {
-        let payment = self.announce_activation(player, source, index, modes, targets, division, paying, with, adding, plan, x, life, chose, branches)?;
+        let payment = self.announce_activation(player, source, index, modes, targets, division, paying, with, adding, plan, x, life, chose, branches, order)?;
         self.procedures.push(crate::procedure::Procedure::Payment(payment));
         let progress = self.drive_procedures()?;
         // a cost that can't be paid is the rules' refusal (602.5a, 118.3), not the engine's
@@ -743,7 +743,7 @@ impl Game {
     fn announce_activation(
         &mut self, player: PlayerId, source: ObjId, index: usize, modes: &[usize],
         targets: Vec<Vec<Target>>, division: &[Vec<u32>], paying: Vec<Vec<ObjId>>, with: Option<&Pool>,
-        adding: &[Vec<ManaSymbol>], plan: &[crate::legal::Step], x: Option<u32>, life: &[bool], chose: &[usize], branches: Option<&[crate::cost::BranchSelection]>,
+        adding: &[Vec<ManaSymbol>], plan: &[crate::legal::Step], x: Option<u32>, life: &[bool], chose: &[usize], branches: Option<&[crate::cost::BranchSelection]>, order: Option<&[crate::payment::CostComponent]>,
     ) -> crate::play::ActionResult<crate::payment::Payment> {
         let Activation { cost, lifetime, slots, mana } = self.activation(player, source, index, modes, x)?;
         // These answers belong only to a mana ability's immediate resolution (605.3b).
@@ -797,7 +797,8 @@ impl Game {
             let mut scope=self.payment_scope.clone().unwrap_or_else(||Box::new(crate::payment_audit::Scope::root()));
             scope.ability=Some(index);scope.x=x;scope.life=life.to_vec();scope.prior=None;scope
         });
-        Ok(crate::payment::Payment::ability(ctx, cost, finish, plan, paying, with, undo, triggers).library_tops(self.library_tops()).audit_child(scope))
+        Ok(crate::payment::Payment::ability(ctx, cost, finish, plan, paying, with, undo, triggers).library_tops(self.library_tops()).audit_child(scope)
+            .cost_order(order.map(<[_]>::to_vec)))
     }
 
     /// Start a mana child without advancing its retained payment parent.
@@ -807,7 +808,7 @@ impl Game {
             return Err("only mana abilities can be activated during casting (605.3a)".into());
         }
         let mut payment = proposed.announce_activation(player, step.source, step.ability, &[], Vec::new(), &[],
-            step.paying.clone(), step.with.as_ref(), &step.adding, &step.plan, step.x, &step.life, &step.chose, step.cost_branches.as_deref())?;
+            step.paying.clone(), step.with.as_ref(), &step.adding, &step.plan, step.x, &step.life, &step.chose, step.cost_branches.as_deref(), None)?;
         payment.interactive=interactive;
         payment.prepare(&mut proposed)?;
         // Retain this child above its parent. Its own mana window and cost

@@ -851,6 +851,12 @@ impl Plan {
         }
     }
     /// The choice index of its waterbend cost's tapping, and the most it may tap (701.67a).
+    /// Is part of this cost paid by convoke, delve, improvise or waterbend, whose taps and
+    /// exiles pay for its mana (702.51a, 702.66a, 702.126a, 701.67a)?
+    pub(crate) fn substitutes(&self) -> bool {
+        self.generic_substitution > 0 || !self.convoke_groups.is_empty() || self.delve_group.is_some()
+            || self.improvise_group.is_some() || self.waterbend().is_some()
+    }
     pub(crate) fn waterbend(&self) -> Option<(usize, u32)> {
         self.parts.iter().flat_map(|p| match p { Part::Objects { groups, .. } => groups.as_slice(), _ => &[] })
             .filter(|g| matches!(g, Objects::Choose { .. })).enumerate()

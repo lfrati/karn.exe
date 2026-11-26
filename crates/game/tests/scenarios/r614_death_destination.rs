@@ -84,6 +84,10 @@ fn r601_2h_a_later_cost_part_rechecks_replacements_after_the_previous_part_remov
     let strip=add(&mut g,card("Suppressor","Artifact","All creatures lose all abilities.",None));let suppressor=g.put(0,strip,Zone::Battlefield);
     let def=add(&mut g,card("Altar","Artifact","Sacrifice an artifact, Sacrifice two creatures: You gain 3 life.",None));let altar=g.put(0,def,Zone::Battlefield);
     g.act(0,Move::Activate{source:altar,ability:0,targets:vec![],paying:vec![vec![suppressor],vec![chosen,clone]]}).unwrap();
+    // whether the creatures leave with their abilities depends on the order: it is asked (601.2h)
+    let written=vec![game::CostComponent::Other(0),game::CostComponent::Other(1)];
+    cite!(["601.2h"]; assert!(matches!(&g.decision,Some(Decision::Choose{player:0,choice:Choice::CostOrder{orders,..}})if orders.contains(&written))));
+    g.act(0,Move::Choose(Answer::CostOrder(written))).unwrap();
     cite!(["611.3b", "401.4"]; assert!(matches!(g.decision,Some(Decision::Choose{player:0,choice:Choice::OrderCards{ref cards,..}})if cards.len()==2)));
     assert!(!g.battlefield.contains(&suppressor));assert!(g.battlefield.contains(&chosen)&&g.battlefield.contains(&clone));
     let mut copy=g.clone();for g in [&mut g,&mut copy]{g.act(0,Move::Choose(Answer::Objects(vec![chosen,clone]))).unwrap();

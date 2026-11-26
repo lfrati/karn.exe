@@ -86,6 +86,11 @@ fn r603_2_separate_cost_parts_capture_triggers_before_later_costs_remove_the_sou
         let altar = g.put(0, 4, Zone::Battlefield);
         let paying = if leader_first { vec![vec![leader], vec![follower]] } else { vec![vec![follower], vec![leader]] };
         g.act(0, Move::Activate { source: altar, ability: 0, targets: vec![], paying }).unwrap();
+        // which is sacrificed first changes what triggers: its payer orders the two (601.2h)
+        let written = vec![game::CostComponent::Other(0), game::CostComponent::Other(1)];
+        cite!(["601.2h"]; case: leader_first; assert!(matches!(&g.decision, Some(game::state::Decision::Choose { player: 0,
+            choice: game::state::Choice::CostOrder { orders, .. } }) if orders.contains(&written) && orders.len() == 2)));
+        g.act(0, Move::Choose(game::state::Answer::CostOrder(written))).unwrap();
         cite!(["603.10a"]; case: leader_first; assert_eq!(g.stack.len(), if leader_first { 1 } else { 2 }));
         while !g.stack.is_empty() {
             resolve(&mut g);

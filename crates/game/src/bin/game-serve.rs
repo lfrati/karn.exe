@@ -251,6 +251,19 @@ fn labelled<T>(run: impl FnOnce() -> T) -> T {
 fn labels() -> bool { LABELS.with(|l| l.get()) }
 
 /// An object as the pipe names it: its number, or (to be named) its label.
+/// A component of a total cost (601.2h) as MGN's `pay.order` says it: `"mana"`, all of its
+/// mana, or `{"nonmana": n}`, its n-th other part as the cost is written, from 1.
+fn cost_component(component: &game::CostComponent) -> Value {
+    match component { game::CostComponent::Mana => json!("mana"), game::CostComponent::Other(i) => json!({ "nonmana": i + 1 }) }
+}
+fn read_cost_order(value: &Value) -> Result<Vec<game::CostComponent>, String> {
+    const SAID: &str = "a cost order is a list of components, each \"mana\" or {\"nonmana\": n} counted from 1 as the cost is written";
+    value.as_array().ok_or(SAID)?.iter().map(|c| match c {
+        Value::String(m) if m == "mana" => Ok(game::CostComponent::Mana),
+        c => c.get("nonmana").and_then(Value::as_u64).filter(|n| *n >= 1).map(|n| game::CostComponent::Other(n as usize - 1)).ok_or_else(|| SAID.to_string()),
+    }).collect()
+}
+
 fn oid(o: ObjId) -> Value {
     if labels() { json!(key(o)) } else { json!(o.0) }
 }
@@ -672,6 +685,10 @@ fn render_asked(g: &Game, question: Option<(usize, Asked)>) -> Value {
         Asked::Player { among } => json!({ "kind": "player", "among": among }),
         // answered with the place of one of them (700.3)
         Asked::Pile { piles } => json!({ "kind": "pile", "piles": piles.iter().map(|pile| ids(pile)).collect::<Vec<_>>() }),
+        // answered with one of the orders offered, each naming every component once (601.2h)
+        Asked::CostOrder { source, components, orders } => json!({ "kind": "cost_order", "source": oid(source),
+            "components": components.iter().map(|(c, said)| json!({ "component": cost_component(c), "text": said })).collect::<Vec<_>>(),
+            "orders": orders.iter().map(|o| o.iter().map(cost_component).collect::<Vec<_>>()).collect::<Vec<_>>() }),
         Asked::SpellDestination{on,among}=>json!({"kind":"replacement","event":"spell_destination","on":target(&Target::Object(on)),"optional":false,
             // each effect named, and whose it is (616.1)
             "among":among.iter().map(|e| {
@@ -1035,6 +1052,7 @@ fn answered(mv: &Move) -> Value {
             Answer::Alternative(index) => json!({ "alternative": index }),
             Answer::LibraryPosition(p) => json!({"library_position": placement(game::state::Placement::Library(*p))}),
             Answer::Pile(pile) => json!({ "pile": pile }),
+            Answer::CostOrder(order) => json!({ "cost_order": order.iter().map(cost_component).collect::<Vec<_>>() }),
             Answer::Skip(id) => json!({ "skip": id.0 }),
         } }),
         // This serializer covers recorded choice answers, not arbitrary action commands.
@@ -1461,8 +1479,8 @@ fn move_keys(kind: &str) -> Option<&'static [&'static str]> {
         "turn_face_up" => &["permanent", "way", PAYS[0], PAYS[1]],
         "unlock" => &["room", "half", PAYS[0], PAYS[1]],
         "cast" => &["card", "targets", "paying", "convoke", "cast_as", "modes", "x", "replicate", "entwine", "buyback", "bargain", "additional", "offspring", "casualty", "teamwork", "kicks", "cost",
-            "delve", "improvise", "route", "gift", "life", "chose", "alternatives", "cost_branches", PAYS[0], PAYS[1], "slots", "pay_life", "face_down", "division"],
-        "activate" => &["source", "ability", "targets", "paying", "modes", "adding", "x", "life", "chose", "alternatives", "cost_branches", PAYS[0], PAYS[1], "slots", "asks", "division"],
+            "delve", "improvise", "route", "gift", "life", "chose", "alternatives", "cost_branches", "cost_order", PAYS[0], PAYS[1], "slots", "pay_life", "face_down", "division"],
+        "activate" => &["source", "ability", "targets", "paying", "modes", "adding", "x", "life", "chose", "alternatives", "cost_branches", "cost_order", PAYS[0], PAYS[1], "slots", "asks", "division"],
         "payment" => &["paying", PAYS[0], PAYS[1]],
         "targets" => &["targets", "modes", "division"],
         "modes" => &["modes"],
@@ -1477,7 +1495,7 @@ fn move_keys(kind: &str) -> Option<&'static [&'static str]> {
 }
 
 /// The keys a `choose` answer object may say: one answer's, or an arrangement's two.
-const ANSWER_KEYS: &[&str] = &["call", "library_position", "spell_destination", "targets", "objects", "accept", "player", "alternative", "skip", "pile", "prevention", "holders",
+const ANSWER_KEYS: &[&str] = &["call", "library_position", "spell_destination", "targets", "objects", "accept", "player", "alternative", "skip", "pile", "cost_order", "prevention", "holders",
     "attach", "defender", "mana", "value", "replacement", "creature_type", "top", "away", "pay"];
 
 fn read_library_position(value: &Value) -> Result<ir::action::LibraryPosition, String> {
@@ -1715,6 +1733,12 @@ fn read_move_at_pools(v: &Value, pool: &Pool, offered: &[game::operation::Replac
             .map(|b| b.as_bool().ok_or("life is a list of true or false, one for each Phyrexian symbol")).collect::<Result<Vec<_>, _>>()?;
         mv = Move::WithLife(life, Box::new(mv));
     }
+    // `"cost_order":["mana",{"nonmana":1}]`: the order the components of the cost are paid in
+    // (601.2h); absent or null, the payer is asked where the order can make a difference
+    if let Some(order) = v.get("cost_order").filter(|o| !o.is_null()) {
+        if v["kind"] != "cast" && v["kind"] != "activate" { return Err("a cost's order is said with a cast or an activation (601.2h)".into()); }
+        mv = Move::WithCostOrder(read_cost_order(order)?, Box::new(mv));
+    }
     // `"chose":[1]`: for each choice among alternatives of the cost, which alternative is paid,
     // numbered from 0 as the listing's `"alternatives"` says them (601.2b, 602.2b)
     if let Some(chose) = v.get("chose").filter(|c| !c.is_null()) {
@@ -1827,6 +1851,7 @@ fn read_plain(v: &Value, offered: &[game::operation::ReplacementId]) -> Result<M
             Some(a) if a.get("skip").is_some() => Answer::Skip(game::turn::SkipId(a["skip"].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("skip: an offered skip effect's number")?)),
             Some(a) if a.get("library_position").is_some() => Answer::LibraryPosition(read_library_position(&a["library_position"])?),
             Some(a) if a.get("pile").is_some() => Answer::Pile(a["pile"].as_u64().ok_or("pile: the place of a pile")? as usize),
+            Some(a) if a.get("cost_order").is_some() => Answer::CostOrder(read_cost_order(&a["cost_order"])?),
             Some(a) if a.get("prevention").is_some()=>Answer::Prevention(a["prevention"].as_array().ok_or("prevention: an array of hit/amount pairs")?.iter().map(|pair| {
                 let pair=pair.as_array().filter(|p|p.len()==2).ok_or("prevention: a hit and integer amount")?;
                 let hit=usize::try_from(pair[0].as_u64().ok_or("prevention: nonnegative hit id")?).map_err(|_|"prevention: hit overflow")?;
@@ -5412,6 +5437,54 @@ fn r702_174a_a_gift_listing_is_sent_back_as_the_cast_that_promises_it() {
     // "gift" is said with a cast only, and of a player by number
     assert_eq!(read_move(&json!({"kind": "pass", "gift": 1}), &Pool::default()), Err("a pass move has no \"gift\"; it says nothing more".into()));
     assert_eq!(read_move(&json!({"kind": "cast", "card": brew.0, "gift": "them"}), &Pool::default()), Err("a gift is promised to an opponent, by player label (\"p1\"), not \"them\"".into()));
+}
+
+#[test]
+fn r601_2h_a_cost_order_is_asked_and_said_as_mgn_components() {
+    let defs = vec![
+        CardDef::new("Demon", "{6}{B}{B}{B}", "Creature — Demon", "You may pay 6 life and sacrifice three black creatures rather than pay this spell's mana cost.", Some((9, 9))).unwrap(),
+        CardDef::new("Vilis", "{5}{B}{B}{B}", "Legendary Creature — Demon", "Whenever you lose life, draw that many cards.", Some((8, 8))).unwrap(),
+        CardDef::new("Knight", "{B}", "Creature — Knight", "", Some((2, 2))).unwrap(),
+        CardDef::new("Island", "", "Basic Land — Island", "", None).unwrap(),
+    ];
+    for d in &defs { check(d).unwrap(); }
+    let start = || {
+        let mut g = Game::new(defs.clone(), 2, 20);
+        for _ in 0..10 { g.put(0, 3, Zone::Library); }
+        let sacrificed = [g.put(0, 1, Zone::Battlefield), g.put(0, 2, Zone::Battlefield), g.put(0, 2, Zone::Battlefield)];
+        let card = g.put(0, 0, Zone::Hand);
+        (g, card, sacrificed)
+    };
+    let (mut g, card, sacrificed) = start();
+    let command = json!({"kind":"cast","card":card.0,"cost":{"alternative":0},"paying":[ids(&sacrificed)]});
+    g.act(0, read_move(&command, &Pool::default()).unwrap()).unwrap();
+    // paying the life before Vilis is sacrificed draws six; after, none: the order is asked
+    let question = asked(&mut g);
+    assert_eq!(question["kind"], "cost_order");
+    assert_eq!(question["source"], json!(g.stack[0].0));
+    assert_eq!(question["components"], json!([{"component":{"nonmana":1},"text":"pay 6 life"},
+        {"component":{"nonmana":2},"text":"sacrifice Vilis, Knight, Knight"}]));
+    assert_eq!(question["orders"], json!([[{"nonmana":1},{"nonmana":2}],[{"nonmana":2},{"nonmana":1}]]));
+    let retained = format!("{g:?}");
+    assert_eq!(g.act(0, read_move(&json!({"kind":"choose","answer":{"cost_order":["mana"]}}), &Pool::default()).unwrap()),
+        Err("pay the components of the cost in one of the orders offered, each component once (601.2h)".into()));
+    assert_eq!(format!("{g:?}"), retained);
+    g.act(0, read_move(&json!({"kind":"choose","answer":{"cost_order":[{"nonmana":1},{"nonmana":2}]}}), &Pool::default()).unwrap()).unwrap();
+    assert_eq!(g.players[0].life, 14);
+    // said with the cast, it is not asked
+    let (mut said, card, sacrificed) = start();
+    let mut command = json!({"kind":"cast","card":card.0,"cost":{"alternative":0},"paying":[ids(&sacrificed)]});
+    command["cost_order"] = json!([{"nonmana":2},{"nonmana":1}]);
+    said.act(0, read_move(&command, &Pool::default()).unwrap()).unwrap();
+    // the three sacrificed are put into the graveyard first, in the order their owner says (404.3)
+    let question = asked(&mut said);
+    assert_eq!(question["kind"], "order_cards");
+    said.act(0, read_move(&json!({"kind":"choose","answer":{"objects":question["cards"]}}), &Pool::default()).unwrap()).unwrap();
+    assert_eq!(said.players[0].life, 14);
+    assert_eq!(said.stack.len(), 1, "Vilis was gone as the life was paid");
+    command["cost_order"] = json!([{"nonmana":0}]);
+    // components are counted from 1
+    assert_eq!(read_move(&command, &Pool::default()), Err("a cost order is a list of components, each \"mana\" or {\"nonmana\": n} counted from 1 as the cost is written".into()));
 }
 
 #[test]

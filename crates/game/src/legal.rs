@@ -229,6 +229,9 @@ pub enum Asked {
     Player { among: Vec<PlayerId> },
     /// One of the piles cards were separated into (700.3), by its place here.
     Pile { piles: Vec<Vec<ObjId>> },
+    /// The order the components of the total cost of `source` are paid in (601.2h): one of
+    /// `orders`. `components` says what each component is.
+    CostOrder { source: ObjId, components: Vec<(crate::payment::CostComponent, String)>, orders: Vec<Vec<crate::payment::CostComponent>> },
     /// A replacement for the proposed event (616.1). Optional substitutions can be declined;
     /// mandatory ordering cannot. The affected target may be an object or a player.
     /// Order prevention and modifiers; shields have no per-hit identity (615.7, 616.1).
@@ -431,6 +434,7 @@ impl Game {
             Some(Decision::Choose { player, choice: Choice::Arrange { verb, cards } }) => (player, Asked::Arrange { verb, cards }),
             Some(Decision::Choose { player, choice: Choice::Player { among } }) => (player, Asked::Player { among }),
             Some(Decision::Choose { player, choice: Choice::Pile { piles } }) => (player, Asked::Pile { piles }),
+            Some(Decision::Choose { player, choice: Choice::CostOrder { source, components, orders } }) => (player, Asked::CostOrder { source, components, orders }),
             Some(Decision::Choose { player, choice: Choice::SpellDestination{on,among} }) => (player,Asked::SpellDestination{on,among}),
             Some(Decision::Choose { player, choice: Choice::DamageOrder{on,hits,among} }) => (player,Asked::DamageOrder{on,hits,among}),
             Some(Decision::Choose { player, choice: Choice::Prevention{on,shield,total,hits} }) => (player,Asked::Prevention{on,shield,total,hits}),

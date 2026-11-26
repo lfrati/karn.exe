@@ -102,6 +102,7 @@ pub mod view;
 pub use card::CardDef;
 pub use event::{Event, Target};
 pub use play::Move;
+pub use payment::CostComponent;
 pub use state::{Game, ObjId, PlayerId, Zone};
 
 /// Text the engine does not run yet, with what it stopped at. A card with any is refused whole.

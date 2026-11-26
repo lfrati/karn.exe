@@ -27,6 +27,8 @@ pub(crate) struct Payment {
     with: Option<Pool>,
     waiting: bool,
     committing: Option<Commitment>,
+    /// The order its payer said the cost's components are paid in (601.2h), if they did.
+    order: Option<Vec<CostComponent>>,
     /// An exposed question commits the prefix; later invalid plans ask for correction.
     pub interactive: bool,
     /// The resolution directly below asked for this and is told how it ended: an effect's
@@ -78,18 +80,20 @@ impl Payment {
     pub(crate) fn announcement_in_progress(&self) -> bool { matches!(self.undo, Undo::Spell { .. } | Undo::Ability { .. }) }
     pub(crate) fn audit_child(mut self, scope: Option<Box<crate::payment_audit::Scope>>) -> Self { self.audit=scope; self }
     pub(crate) fn companion(player: PlayerId, card: ObjId, cost: Plan, steps: &[Step], with: Option<&Pool>) -> Self {
-        Self {audit:None,next_child:0,library_tops:None,permission:None,player,source:card,ctx:Ctx::new(player,card),finish:Finish::Companion,undo:Undo::Companion,triggers:0..0,cost,steps:steps.iter().cloned().collect(),paying:Vec::new(),with:with.cloned(),waiting:false,committing:None,interactive:false,reports:false}
+        Self {audit:None,next_child:0,library_tops:None,permission:None,player,source:card,ctx:Ctx::new(player,card),finish:Finish::Companion,undo:Undo::Companion,triggers:0..0,cost,steps:steps.iter().cloned().collect(),paying:Vec::new(),with:with.cloned(),waiting:false,committing:None,order:None,interactive:false,reports:false}
     }
     pub(crate) fn library_tops(mut self,tops:Vec<Option<ObjId>>)->Self {self.library_tops=Some(tops);self}
+    /// The order its payer says the components of its cost are paid in (601.2h).
+    pub(crate) fn cost_order(mut self, order: Option<Vec<CostComponent>>) -> Self { self.order = order; self }
     pub(crate) fn permission(mut self, usage: Option<crate::cast_permission::Use>) -> Self {self.permission=usage;self}
     pub(crate) fn turn_face_up(player: PlayerId, permanent: ObjId, cost: Plan, megamorph: bool, steps: &[Step], with: Option<&Pool>) -> Self {
-        Self {audit:None,next_child:0,library_tops:None,permission:None,player,source:permanent,ctx:Ctx::new(player,permanent),finish:Finish::TurnFaceUp { megamorph },undo:Undo::TurnFaceUp,triggers:0..0,cost,steps:steps.iter().cloned().collect(),paying:Vec::new(),with:with.cloned(),waiting:false,committing:None,interactive:false,reports:false}
+        Self {audit:None,next_child:0,library_tops:None,permission:None,player,source:permanent,ctx:Ctx::new(player,permanent),finish:Finish::TurnFaceUp { megamorph },undo:Undo::TurnFaceUp,triggers:0..0,cost,steps:steps.iter().cloned().collect(),paying:Vec::new(),with:with.cloned(),waiting:false,committing:None,order:None,interactive:false,reports:false}
     }
     pub(crate) fn unlock(player: PlayerId, room: ObjId, half: usize, cost: Plan, steps: &[Step], with: Option<&Pool>) -> Self {
         Self { finish: Finish::Unlock { half }, undo: Undo::Unlock, ..Self::turn_face_up(player, room, cost, false, steps, with) }
     }
     pub(crate) fn plot(player: PlayerId, card: ObjId, cost: Plan, steps: &[Step], with: Option<&Pool>, undo: Undo, triggers: std::ops::Range<usize>) -> Self {
-        Self {audit:None,next_child:0,library_tops:None, permission: None, player, source: card, ctx: Ctx::new(player,card), finish: Finish::Plot, undo, triggers, cost, steps: steps.iter().cloned().collect(), paying: Vec::new(), with: with.cloned(), waiting: false, committing: None, interactive: false, reports: false }
+        Self {audit:None,next_child:0,library_tops:None, permission: None, player, source: card, ctx: Ctx::new(player,card), finish: Finish::Plot, undo, triggers, cost, steps: steps.iter().cloned().collect(), paying: Vec::new(), with: with.cloned(), waiting: false, committing: None, order: None, interactive: false, reports: false }
     }
     pub(crate) fn foretell(player: PlayerId, card: ObjId, cost: Plan, steps: &[Step], with: Option<&Pool>, undo: Undo, triggers: std::ops::Range<usize>) -> Self {
         Self { finish: Finish::Foretell, ..Self::plot(player, card, cost, steps, with, undo, triggers) }
@@ -102,11 +106,11 @@ impl Payment {
     /// A payment the effect of `source` asks of `player` while it is applied.
     pub(crate) fn effect(player: PlayerId, source: ObjId, cost: Plan, steps: Vec<Step>, paying: Vec<Vec<ObjId>>, with: Option<Pool>) -> Self {
         Self {audit:None,next_child:0,library_tops:None, permission: None, player, source, ctx: Ctx::new(player, source), finish: Finish::Effect, undo: Undo::Effect, triggers: 0..0, cost,
-            steps: steps.into(), paying, with, waiting: false, committing: None, interactive: false, reports: true }
+            steps: steps.into(), paying, with, waiting: false, committing: None, order: None, interactive: false, reports: true }
     }
     pub(crate) fn spell(player: PlayerId, spell: ObjId, cost: Plan, steps: &[Step], paying: &[Vec<ObjId>], with: Option<&Pool>, undo: Undo, triggers: std::ops::Range<usize>) -> Self {
         Self {audit:None,next_child:0,library_tops:None, permission: None, player, source: spell, ctx: Ctx::new(player, spell), finish: Finish::Spell, undo, triggers, cost, steps: steps.iter().cloned().collect(), paying: paying.to_vec(),
-            with: with.cloned(), waiting: false, committing: None, interactive: false, reports: false }
+            with: with.cloned(), waiting: false, committing: None, order: None, interactive: false, reports: false }
     }
     /// The X announced for the spell, which what its cost chooses among may read (107.3a).
     pub(crate) fn with_x(mut self, x: Option<u32>) -> Self { self.ctx.x = x; self }
@@ -115,7 +119,7 @@ impl Payment {
     pub(crate) fn reporting(mut self) -> Self { self.reports = true; self }
     pub(crate) fn ability(ctx: Ctx<'static>, cost: Plan, finish: Finish, steps: &[Step], paying: Vec<Vec<ObjId>>, with: Option<&Pool>, undo: Undo, triggers: std::ops::Range<usize>) -> Self {
         Self {audit:None,next_child:0,library_tops:None, permission: None, player: ctx.controller, source: ctx.object_source(), ctx, finish, undo, triggers, cost,
-            steps: steps.iter().cloned().collect(), paying, with: with.cloned(), waiting: false, committing: None, interactive: false, reports: false }
+            steps: steps.iter().cloned().collect(), paying, with: with.cloned(), waiting: false, committing: None, order: None, interactive: false, reports: false }
     }
     pub(crate) fn operation_complete(&mut self, result: crate::operation::Completed) {
         let commitment = self.committing.as_mut().expect("discard cost commitment");
@@ -141,7 +145,9 @@ impl Payment {
             Finish::Companion | Finish::Effect | Finish::Plot | Finish::Foretell | Finish::Suspend { .. } | Finish::TurnFaceUp { .. } | Finish::Unlock { .. } => Spent::Effect(self.source),
         };
         if self.committing.is_none() {
-            self.committing = Some(game.prepare_cost(self.ctx.clone(), &self.cost, &self.paying, self.with.as_ref(), on)?);
+            let mut commitment = game.prepare_cost(self.ctx.clone(), &self.cost, &self.paying, self.with.as_ref(), on)?;
+            commitment.open(self.order.take(), self.cost.substitutes());
+            self.committing = Some(commitment);
             // A replacement question can interrupt cost commitment. Keep the validated
             // announcement's reveal grants visible through that pause as well (701.20a).
             let announced = match self.finish {
@@ -275,6 +281,20 @@ impl Payment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CostComponent { Mana, Other(usize) }
 
+/// Whether the order of a cost's components is settled (601.2h).
+#[derive(Debug, Clone)]
+enum OrderState {
+    /// To be settled as the first component would be paid: as its payer said, if they did.
+    Open { said: Option<Vec<CostComponent>>, substitutes: bool },
+    /// Asked of its payer, among these orders.
+    Asked(Vec<Vec<CostComponent>>),
+    Settled,
+}
+
+/// The most components other than mana whose orders are each tried before asking which: as
+/// many orders as 4 have. A cost with more is paid in the usual order.
+const MOST_TRIED: usize = 4;
+
 /// The mana of a total cost, validated against the pool as it was when the cost was locked
 /// (601.2g-h). It is spent when its turn among the components comes.
 #[derive(Debug, Clone)]
@@ -303,6 +323,8 @@ pub(crate) struct Commitment {
     order: VecDeque<CostComponent>,
     /// The next component has been found payable and has begun (601.2h).
     begun: bool,
+    /// Whether the order is settled, or asked of the payer.
+    ordering: OrderState,
     bound: crate::state::Bound,
     spent: Vec<crate::state::Restricted>,
     paid: crate::state::PaidMana,
@@ -319,7 +341,7 @@ impl Commitment {
         let has_mana = payments.iter().any(|p| matches!(p, crate::cost::Payment::Mana(_))) || left != before;
         let parts: Vec<_> = payments.into_iter().filter(|p| !matches!(p, crate::cost::Payment::Mana(_))).collect();
         let mana = has_mana.then_some(Spend { requirement, with, on, before, left, spent });
-        let mut commitment = Self { player, source, parts, mana, order: VecDeque::new(), begun: false, bound, spent: Vec::new(),
+        let mut commitment = Self { player, source, parts, mana, order: VecDeque::new(), begun: false, ordering: OrderState::Settled, bound, spent: Vec::new(),
             paid: crate::state::PaidMana::default(), departure: None, counters: None, counter_answer: None, discard_started: false, discard_result: None };
         commitment.order = commitment.usual_order().into();
         commitment
@@ -333,7 +355,20 @@ impl Commitment {
         others.sort_by_key(|i| matches!(&self.parts[*i], crate::cost::Payment::Objects { verb, .. } if *verb != ir::Verb::Tap));
         self.mana.iter().map(|_| CostComponent::Mana).chain(others.into_iter().map(CostComponent::Other)).collect()
     }
+    /// Leave the order to be settled as the first component would be paid: as its payer
+    /// said, or by asking them where it matters (601.2h). `substitutes`: the cost is paid in
+    /// part by convoke, delve, improvise or waterbend, whose taps and exiles pay its mana.
+    pub(crate) fn open(&mut self, said: Option<Vec<CostComponent>>, substitutes: bool) {
+        self.ordering = OrderState::Open { said, substitutes };
+    }
     fn answer(&mut self, answer: crate::state::Answer) {
+        if let OrderState::Asked(orders) = &self.ordering {
+            let crate::state::Answer::CostOrder(order) = answer else { unreachable!("an answer the order question accepted") };
+            debug_assert!(orders.contains(&order), "an order offered");
+            self.order = order.into();
+            self.ordering = OrderState::Settled;
+            return;
+        }
         if self.counters.is_some() { self.counter_answer = Some(answer); }
         else { self.departure.as_mut().expect("the ordered cost part").2.answer(answer); }
     }
@@ -357,6 +392,9 @@ impl Commitment {
     fn advance(&mut self, game: &mut Game) -> crate::play::ActionResult<Option<Decision>> {
         use crate::cost::Payment as Part;
         use ir::Verb;
+        if matches!(self.ordering, OrderState::Open { .. })
+            && let OrderState::Open { said, substitutes } = std::mem::replace(&mut self.ordering, OrderState::Settled)
+            && let Some(decision) = self.settle_order(game, said, substitutes)? { return Ok(Some(decision)); }
         while let Some(component) = self.order.front().copied() {
             let part = match component {
                 CostComponent::Mana => { self.pay_mana(game)?; Part::Mana(ir::mana::ManaCost(Vec::new())) },
@@ -467,6 +505,193 @@ impl Commitment {
         }
         Ok(None)
     }
+}
+
+impl Commitment {
+    /// Settle the order the components are paid in (601.2h): the one its payer said, or,
+    /// where it can make a difference, the one they choose when asked; else the usual one.
+    ///
+    /// Whether it can make a difference is found by paying the components in each order on
+    /// a copy of the game. The mana is always paid first there: spending it changes only the
+    /// payer's pool, which no other component's payment reads. An order that can't be paid
+    /// is left out (601.2h); if only one is left, it is the order. Otherwise the payer is
+    /// asked when the orders end differently (in the abilities that trigger, life totals,
+    /// counters, pools or zones, objects being matched to what they were before; a
+    /// graveyard's order is not compared, which the usual order settles) or when an order
+    /// can't be followed to its end on the copy because a question other than the order of
+    /// cards put into a graveyard together interrupts it: what that answer does is not
+    /// known, so the order is asked rather than assumed.
+    fn settle_order(&mut self, game: &mut Game, said: Option<Vec<CostComponent>>, substitutes: bool) -> crate::play::ActionResult<Option<Decision>> {
+        let usual = self.usual_order();
+        let late: Vec<bool> = usual.iter().map(|c| self.late(game, *c)).collect();
+        let late = |c: &CostComponent| usual.iter().position(|u| u == c).is_some_and(|i| late[i]);
+        // those that move cards from a library to a public zone come after the others
+        let grouped = |order: &[CostComponent]| !order.windows(2).any(|w| late(&w[0]) && !late(&w[1]));
+        if let Some(order) = said {
+            if substitutes {
+                return Err(crate::Unsupported("an order for the components of a cost paid in part by convoke, delve, improvise or waterbend".into()).into());
+            }
+            let (mut said, mut all) = (order.clone(), usual.clone());
+            said.sort();
+            all.sort();
+            if said != all { return Err(format!("order each component of the cost once: {} (601.2h)", self.listing(game)).into()); }
+            if !grouped(&order) { return Err("the components of a cost that move cards from a library to a public zone are paid after the others (601.2h)".into()); }
+            self.order = order.into();
+            return Ok(None);
+        }
+        self.order = usual.clone().into();
+        let mana: Vec<_> = self.mana.iter().map(|_| CostComponent::Mana).collect();
+        let others: Vec<_> = usual.iter().copied().filter(|c| *c != CostComponent::Mana).collect();
+        if substitutes || others.len() < 2 || others.len() > MOST_TRIED { return Ok(None); }
+        let mut tried = Vec::new();
+        permute(others.clone(), 0, &mut tried);
+        let (mut legal, mut outcomes, mut open) = (Vec::new(), Vec::new(), false);
+        for others in tried {
+            if !grouped(&others) || self.used_after_moved(&others) { continue; }
+            let order: Vec<_> = mana.iter().chain(&others).copied().collect();
+            let mut copy = game.clone();
+            copy.payment_audit = None;
+            let mut paying = self.clone();
+            paying.order = order.into();
+            let triggers = copy.triggered.len();
+            let mut run = paying.advance(&mut copy);
+            // the order of cards a component puts into a graveyard together is asked whatever
+            // the order of the components: on the copy they keep the order they were given
+            while let Ok(Some(Decision::Choose { choice: crate::state::Choice::OrderCards { cards, .. }, .. })) = &run
+                && paying.departure.is_some() {
+                paying.answer(crate::state::Answer::Objects(cards.clone()));
+                run = paying.advance(&mut copy);
+            }
+            match run {
+                Err(crate::play::ActionError::Refused(_)) => continue,
+                Ok(None) if !copy.returning() => outcomes.push(outcome(&copy, triggers)),
+                _ => open = true,
+            }
+            legal.push(others);
+        }
+        let with_mana = |others: &[CostComponent]| -> Vec<CostComponent> { mana.iter().chain(others).copied().collect() };
+        match legal.as_slice() {
+            [] => return Ok(None),
+            [only] => { self.order = with_mana(only).into(); return Ok(None); }
+            _ => {},
+        }
+        if !open && outcomes.windows(2).all(|w| w[0] == w[1]) {
+            if !legal.iter().any(|o| with_mana(o) == usual) { self.order = with_mana(&legal[0]).into(); }
+            return Ok(None);
+        }
+        // each order found payable, with the mana anywhere before what is paid last
+        let mut orders = Vec::new();
+        for others in &legal {
+            if mana.is_empty() { orders.push(others.clone()); continue; }
+            let last = others.iter().position(late).unwrap_or(others.len());
+            for at in 0..=last {
+                let mut order = others.clone();
+                order.insert(at, CostComponent::Mana);
+                orders.push(order);
+            }
+        }
+        self.ordering = OrderState::Asked(orders.clone());
+        Ok(Some(Decision::Choose { player: self.player, choice: crate::state::Choice::CostOrder {
+            source: self.source, components: self.components(game), orders } }))
+    }
+    /// Does this component move cards from a library to a public zone (601.2h)?
+    fn late(&self, game: &Game, component: CostComponent) -> bool {
+        let CostComponent::Other(i) = component else { return false };
+        matches!(&self.parts[i], crate::cost::Payment::Objects { objects, .. } if objects.iter().any(|o| game.obj(*o).zone == crate::Zone::Library))
+    }
+    /// Would a component in this order use an object an earlier one moved out of its zone?
+    /// Then it can't be paid (601.2h), and the order is not tried.
+    fn used_after_moved(&self, order: &[CostComponent]) -> bool {
+        use crate::cost::Payment as Part;
+        let mut moved: Vec<ObjId> = Vec::new();
+        for component in order {
+            let CostComponent::Other(i) = component else { continue };
+            let part = &self.parts[*i];
+            let used: Vec<ObjId> = match part {
+                Part::Tap(o) | Part::Untap(o) | Part::Reveal(o) | Part::Loyalty(o, _) | Part::Blight { on: o, .. }
+                | Part::RemoveCounters { on: crate::Target::Object(o), .. } => vec![*o],
+                Part::Objects { objects, .. } => objects.clone(),
+                Part::Mana(_) | Part::Life(_) | Part::RemoveCounters { .. } => Vec::new(),
+            };
+            if used.iter().any(|o| moved.contains(o)) { return true; }
+            if let Part::Objects { verb: ir::Verb::Sacrifice | ir::Verb::Move | ir::Verb::Discard | ir::Verb::Exile | ir::Verb::CollectEvidence, objects, .. } = part {
+                moved.extend(objects);
+            }
+        }
+        false
+    }
+    /// Each component, and what paying it does, as the cost is written.
+    fn components(&self, game: &Game) -> Vec<(CostComponent, String)> {
+        let mana = self.mana.iter().map(|spend| (CostComponent::Mana,
+            format!("pay {}", spend.requirement.symbols.0.iter().map(|s| format!("{{{}}}", s.text())).collect::<String>())));
+        mana.chain(self.parts.iter().enumerate().map(|(i, part)| (CostComponent::Other(i), said(game, part)))).collect()
+    }
+    fn listing(&self, game: &Game) -> String {
+        self.components(game).into_iter().map(|(c, said)| match c {
+            CostComponent::Mana => format!("Mana ({said})"),
+            CostComponent::Other(i) => format!("Other({i}) ({said})"),
+        }).collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// Every order of `items[at..]` after `items[..at]`, the given order first.
+fn permute(mut items: Vec<CostComponent>, at: usize, out: &mut Vec<Vec<CostComponent>>) {
+    if at + 1 >= items.len() { out.push(items); return; }
+    for i in at..items.len() {
+        items.swap(at, i);
+        permute(items.clone(), at + 1, out);
+        items.swap(at, i);
+    }
+}
+
+/// What paying a cost part does, as its payer is told.
+fn said(game: &Game, part: &crate::cost::Payment) -> String {
+    use crate::cost::Payment as Part;
+    let name = |o: &ObjId| game.obj(*o).chars.name.clone();
+    let names = |os: &[ObjId]| os.iter().map(name).collect::<Vec<_>>().join(", ");
+    match part {
+        Part::Mana(cost) => format!("pay {}", cost.0.iter().map(|s| format!("{{{}}}", s.text())).collect::<String>()),
+        Part::Tap(o) => format!("tap {}", name(o)),
+        Part::Untap(o) => format!("untap {}", name(o)),
+        Part::Life(n) => format!("pay {n} life"),
+        Part::Reveal(o) => format!("reveal {}", name(o)),
+        Part::Objects { verb, objects, .. } => format!("{} {}", verb.entry().word, names(objects)),
+        Part::Loyalty(o, n) if *n >= 0 => format!("put {n} loyalty counter(s) on {}", name(o)),
+        Part::Loyalty(o, n) => format!("remove {} loyalty counter(s) from {}", n.unsigned_abs(), name(o)),
+        Part::RemoveCounters { on, kind, count, .. } => format!("remove {count} {kind} counter(s) from {}", match on {
+            crate::Target::Object(o) => name(o), crate::Target::Player(p) => format!("player {p}"),
+        }),
+        Part::Blight { on, count } => format!("put {count} -1/-1 counter(s) on {}", name(on)),
+    }
+}
+
+/// What paying a cost in some order came to: the abilities that triggered meanwhile, each
+/// player's life, counters, pool, hand, graveyard and library, the permanents, and exile.
+/// An object is said as the object it was before the payment and how many zone changes on,
+/// since paying in another order gives the objects it moves their new identities in another
+/// sequence (400.7).
+fn outcome(game: &Game, triggers: usize) -> Vec<String> {
+    let was: std::collections::HashMap<ObjId, ObjId> = game.every_object().filter_map(|o| Some((o.successor?, o.id))).collect();
+    let canon = |mut id: ObjId| { let mut moves = 0u32; while let Some(before) = was.get(&id) { id = *before; moves += 1; } (id, moves) };
+    let seq = |zone: &[ObjId]| zone.iter().map(|o| canon(*o)).collect::<Vec<_>>();
+    let mut out: Vec<String> = game.triggered[triggers..].iter()
+        .map(|t| format!("{:?} {} {:?} {}", t.source.map(canon), t.controller, t.origin, t.index)).collect();
+    out.sort();
+    for p in &game.players {
+        // which cards are in a graveyard, not their order: cards paid by different components
+        // keep the usual order there, as they did before the payer could order components
+        let mut graveyard = seq(&p.graveyard);
+        graveyard.sort();
+        out.push(format!("{} {:?} {:?} {:?} {:?} {:?} {}", p.life, p.counters, p.pool, seq(&p.hand), graveyard, seq(&p.library), p.lost));
+    }
+    let mut permanents: Vec<String> = game.battlefield.iter().map(|o| format!("{:?} {} {:?} {}",
+        canon(*o), game.obj(*o).tapped, game.counters(crate::Target::Object(*o)), game.controller(*o))).collect();
+    permanents.sort();
+    out.extend(permanents);
+    let mut exile = seq(&game.exile);
+    exile.sort();
+    out.push(format!("{exile:?}"));
+    out
 }
 
 /// The retained root payment and the triggered-mana choice currently interrupting it.

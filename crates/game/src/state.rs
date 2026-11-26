@@ -525,6 +525,9 @@ pub enum Choice {
     /// Which of the skip effects waiting for this step or phase replaces it (614.10a, 616.1),
     /// asked of the player whose it is before it would begin. The others wait.
     Skip { what: crate::turn::Occurrence, among: Vec<crate::turn::SkipId> },
+    /// The order the components of the total cost of `source` are paid in (601.2h): one of
+    /// `orders`, each naming every component once. `components` says what each is.
+    CostOrder { source: ObjId, components: Vec<(crate::payment::CostComponent, String)>, orders: Vec<Vec<crate::payment::CostComponent>> },
 }
 
 /// A player's answer to a [`Choice`].
@@ -566,6 +569,8 @@ pub enum Answer {
     Pay { plan: Vec<crate::legal::Step>, with: Option<Pool>, tapped: Vec<ObjId> },
     /// The skip effect that applies: one of those offered.
     Skip(crate::turn::SkipId),
+    /// The order the components of a cost are paid in: one of those offered (601.2h).
+    CostOrder(Vec<crate::payment::CostComponent>),
 }
 
 /// The creature types (205.3m): the subtypes creatures and kindreds share, as the rule lists
@@ -1231,6 +1236,8 @@ impl Game {
 
     /// Number of retained object payloads, including referenced last-known information.
     pub(crate) fn audit_retained_objects(&self) -> impl Iterator<Item = &Object> { self.objects.iter() }
+    /// Every object the game still holds, of every zone and of the past.
+    pub(crate) fn every_object(&self) -> impl Iterator<Item = &Object> { self.objects.iter() }
 
     pub fn object_count(&self) -> usize { self.objects.iter().count() }
 

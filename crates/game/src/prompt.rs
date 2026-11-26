@@ -810,6 +810,7 @@ fn question_objects(question: &Asked) -> Vec<ObjId> {
         Asked::ConstrainedObjects { among, .. } | Asked::Select { among, .. } | Asked::Objects { among, .. } | Asked::OptionalObjects { among, .. } | Asked::Discard { among, .. } | Asked::Bottom { among, .. } => among.clone(),
         Asked::OrderCards { cards, .. } | Asked::LibraryDestination { cards, .. } | Asked::Arrange { cards, .. } | Asked::Cast { cards, .. } => cards.clone(),
         Asked::Pile { piles } => piles.iter().flatten().copied().collect(),
+        Asked::CostOrder { source, .. } => vec![*source],
         Asked::Alternative { among, .. } => among.iter().flat_map(|o| match &o.body {
             crate::state::ActionOptionBody::Objects { among, .. } => among.clone(),
             crate::state::ActionOptionBody::Create { .. } => Vec::new(),
@@ -852,7 +853,7 @@ fn move_objects(m: &Move, out: &mut Vec<ObjId>) {
             Answer::OptionalObjects(objects) => out.extend(objects.iter().flatten()),
             Answer::Arrange { top, away } => out.extend(top.iter().chain(away)),
             Answer::Pay { plan, .. } => steps(plan, out),
-            Answer::CoinCall(_) | Answer::LibraryPosition(_) | Answer::Yes | Answer::No | Answer::Alternative(_) | Answer::Mana(_) | Answer::Value(_) | Answer::Player(_) | Answer::Pile(_)
+            Answer::CoinCall(_) | Answer::LibraryPosition(_) | Answer::Yes | Answer::No | Answer::Alternative(_) | Answer::Mana(_) | Answer::Value(_) | Answer::Player(_) | Answer::Pile(_) | Answer::CostOrder(_)
                 | Answer::Replacement(_) | Answer::DamageReplacement(_) | Answer::DamageOrder(_) | Answer::Prevention(_) | Answer::Skip(_) => {}
         },
         Move::WithMana(plan, inner) => { steps(plan, out); move_objects(inner, out); }
@@ -863,7 +864,7 @@ fn move_objects(m: &Move, out: &mut Vec<ObjId>) {
         }
         Move::Paying(_, inner) | Move::WithX(_, inner) | Move::WithKicks(_, inner) | Move::WithBuyback(_, inner) | Move::WithOptional(_, inner) | Move::WithEntwine(_, inner)
             | Move::WithReplicate(_, inner) | Move::CastFor(_, inner) | Move::WithDelve(_, inner) | Move::WithConvoke(_, inner) | Move::WithImprovise(_, inner)
-            | Move::GiftTo(_, inner) | Move::WithLife(_, inner) | Move::WithCostChoice(_, inner) | Move::WithCostBranches(_, inner) | Move::Adding(_, inner) | Move::Modes(_, inner) | Move::CastAs(_, inner) | Move::WithDivision(_, inner) => move_objects(inner, out),
+            | Move::GiftTo(_, inner) | Move::WithLife(_, inner) | Move::WithCostChoice(_, inner) | Move::WithCostBranches(_, inner) | Move::Adding(_, inner) | Move::Modes(_, inner) | Move::CastAs(_, inner) | Move::WithDivision(_, inner) | Move::WithCostOrder(_, inner) => move_objects(inner, out),
     }
 }
 

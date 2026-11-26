@@ -248,6 +248,7 @@ impl Trace for Choice {
             },
             Choice::Miracle { card, .. } => card.trace(visit),
             Choice::Pile { piles } => { for pile in piles { pile.trace(visit); } },
+            Choice::CostOrder { source, .. } => source.trace(visit),
             Choice::Alternative { among, .. } => { for option in among { match &option.body { super::ActionOptionBody::Objects { among, .. } => among.trace(visit), super::ActionOptionBody::Counters { on,.. } => on.trace(visit), _ => {} } } },
             Choice::LibraryDestination { cards, .. } => cards.trace(visit),
             Choice::CoinCall | Choice::May { .. } | Choice::Mana { .. } | Choice::Value(_) | Choice::Name(_) | Choice::Number { .. } | Choice::Player { .. } | Choice::Skip { .. } => {},
@@ -290,7 +291,7 @@ impl Trace for Answer {
                 tapped.trace(visit);
                 with.trace(visit);
             },
-            Answer::CoinCall(_) | Answer::LibraryPosition(_) | Answer::Alternative(_) | Answer::Yes | Answer::No | Answer::Mana(_) | Answer::Player(_) | Answer::Pile(_) | Answer::Skip(_) => {},
+            Answer::CoinCall(_) | Answer::LibraryPosition(_) | Answer::Alternative(_) | Answer::Yes | Answer::No | Answer::Mana(_) | Answer::Player(_) | Answer::Pile(_) | Answer::Skip(_) | Answer::CostOrder(_) => {},
         }
     }
 }
@@ -305,7 +306,7 @@ impl crate::retention::Players for Answer {
             Answer::CoinCall(_) | Answer::LibraryPosition(_) | Answer::SpellDestination { .. } | Answer::Alternative(_) | Answer::Yes | Answer::No
             | Answer::Objects(_) | Answer::OptionalObjects(_) | Answer::Mana(_) | Answer::Pile(_) | Answer::Arrange { .. }
             | Answer::Replacement(_) | Answer::DamageReplacement(_) | Answer::DamageOrder(_) | Answer::Prevention(_)
-            | Answer::Pay { .. } | Answer::Skip(_) => {},
+            | Answer::Pay { .. } | Answer::Skip(_) | Answer::CostOrder(_) => {},
         }
     }
 }
