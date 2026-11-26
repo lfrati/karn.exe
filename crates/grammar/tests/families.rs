@@ -1792,3 +1792,16 @@ fn r723_2_control_of_opponents_while_they_search() {
     }
     declines("You control your opponents.");
 }
+
+/// CR 601.2b, 602.2b: "{3}, {T} or {R}, {T}" is one ability with a choice of two costs, both
+/// tapping (the Shards; Crystal Shard's ruling: either cost, not both).
+#[test]
+fn r602_2b_one_ability_with_a_choice_of_two_tap_costs() {
+    for text in [
+        "{3}, {T} or {U}, {T}: Return target creature to its owner's hand unless its controller pays {1}.",
+        "{3}, {T} or {R}, {T}: ~ deals 1 damage to any target.",
+    ] {
+        let (_, printed) = read(text);
+        assert_eq!(printed, text);
+    }
+}

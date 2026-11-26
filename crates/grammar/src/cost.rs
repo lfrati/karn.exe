@@ -245,9 +245,25 @@ fn build() -> Costs {
             },
         )
     };
+    // "{3}, {T} or {U}, {T}" (Crystal Shard): one ability with a choice of two costs, paid one
+    // or the other, never both (ruling). Both tap, so it is {T} and a choice of the mana (601.2b).
+    let tap = || lit(",").then_keep(&symbol("T"));
+    let either_tap = mana_cost().skip(&tap()).skip(&lit("or")).then(&mana_cost()).skip(&tap()).map(
+        |(a, b)| {
+            let items = vec![ir::Action::PayMana(a), ir::Action::PayMana(b)];
+            Some(Cost(vec![CostPart::Joined(ir::action::Coord { items, conj: ir::Conj::Or }), CostPart::Tap]))
+        },
+        |c| match c.0.as_slice() {
+            [CostPart::Joined(j), CostPart::Tap] if j.conj == ir::Conj::Or => match j.items.as_slice() {
+                [ir::Action::PayMana(a), ir::Action::PayMana(b)] => Some((a.clone(), b.clone())),
+                _ => None,
+            },
+            _ => None,
+        },
+    );
     Costs {
-        cost: alt("cost", vec![as_cost(false), parts.clone()]),
-        granted_cost: alt("granted cost", vec![as_cost(true), parts]),
+        cost: alt("cost", vec![as_cost(false), either_tap.clone(), parts.clone()]),
+        granted_cost: alt("granted cost", vec![as_cost(true), either_tap, parts]),
     }
 }
 
@@ -298,6 +314,7 @@ mod tests {
             "{2}{G}, Pay 3 life for each velocity counter on ~",
             "Pay {1} for each +1/+1 counter on ~",
             "Pay {B} and 1 life",
+            "{3}, {T} or {U}, {T}",
             "Pay {2} or {E}{E}{E}",
             "Pay 2 life or {2}",
             "Pay {3} or discard a card",
