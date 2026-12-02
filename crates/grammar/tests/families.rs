@@ -1841,3 +1841,12 @@ fn r701_13a_exile_one_of_the_cards_just_named() {
     assert_eq!(printed, text);
     declines("Exile one target creature.");
 }
+
+/// CR 608.2d: "Put that card onto the battlefield or into your hand" (Illuna, Apex of Wishes):
+/// the player chooses where it goes, the verb said once; it prints with the move repeated.
+#[test]
+fn r608_2d_one_card_put_in_either_of_two_places() {
+    let text = "Exile the top card of your library. Put that card onto the battlefield or into your hand.";
+    let (_, printed) = read(text);
+    assert_eq!(printed, "Exile the top card of your library. Put that card onto the battlefield or put it into your hand.");
+}

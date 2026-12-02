@@ -644,10 +644,31 @@ fn predicate(form: Form, prefix: &P<()>) -> P<(bool, Chain)> {
         |a: &Act| a.may.then(|| Act { may: false, ..a.clone() }),
     );
     let chain = move |a: &P<Act>| a.then(&join().then(&alt("act", vec![a.clone(), may_act.clone()])).many());
+    // "Put that card onto the battlefield or into your hand" (Illuna, Apex of Wishes): one
+    // thing and a choice of where it goes, the verb said once; the same choice as "put that
+    // card onto the battlefield or put it into your hand", as it prints
+    let one = selectors().singular.clone();
+    let put = |to: ir::Destination, what: Selector| Act {
+        action: ir::Action::Move { verb: ir::MoveVerb::Put, moves: vec![(ir::Objects { items: vec![what], conj: ir::Conj::And }, to)], from: None },
+        mods: Vec::new(),
+        may: false,
+    };
+    let it = Selector::new(ir::Quant::Definite(ir::Ref::Anaphor(ir::selector::Anaphor::It)), ir::ObjectSet::of(ir::Domain::Object));
+    let dest = || crate::zone_move::destination(crate::words::Number::Sg, ir::MoveVerb::Put);
+    let elided = crate::event::verb(form, "puts", "put", "").then_keep(&one).then(&dest()).skip(&lit("or")).then(&dest()).map(
+        move |((what, to), other)| {
+            // two places in one library are one destination, a choice of position (401.4)
+            let library = |d: &ir::Destination| matches!(d, ir::Destination::Library(_));
+            (to != other && !(library(&to) && library(&other)) && matches!(what.quant, ir::Quant::Definite(_)))
+                .then(|| (put(to, what), vec![(Join::Or, put(other, it.clone()))]))
+        },
+        |_: &Chain| None,
+    ).alias();
     alt(
         "predicate",
         vec![
             prefix.then_keep(&chain(&act(form))).map(|c| Some((false, c)), |(may, c)| (!may).then(|| c.clone())),
+            prefix.then_keep(&elided).map(|c| Some((false, c)), |_| None).alias(),
             lit("may").then_keep(prefix).then_keep(&chain(&act(Form::Base))).map(|c| Some((true, c)), |(may, c)| may.then(|| c.clone())),
         ],
     )
