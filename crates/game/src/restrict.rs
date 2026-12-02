@@ -292,6 +292,9 @@ enum Says {
     CrewPower { by: Option<u32>, crew_only: bool },
     /// "Damage can't be prevented" (615.12): said of all damage, whatever would prevent it.
     Unpreventable,
+    /// "… this spell can't be countered and the damage can't be prevented." (615.12): of the
+    /// damage its subject deals.
+    DealsUnpreventable,
     /// "If that creature would die this turn, exile it instead." (614.1a): where it would go
     /// from the battlefield to a graveyard, it is exiled.
     ExiledInsteadOfDying,
@@ -600,6 +603,11 @@ impl Rule {
         let all = ir::Prevention { amount: ir::Prevented::All, kind: ir::event::DamageKind::Any, to: None, by: None, to_or_by: false, this_turn: None };
         if *damage != all { return unsupported("unpreventable: of some damage only"); }
         Ok(Rule(Says::Unpreventable))
+    }
+
+    /// The damage its subject deals can't be prevented (615.12).
+    pub(crate) fn deals_unpreventable() -> Rule {
+        Rule(Says::DealsUnpreventable)
     }
 
     /// The chosen values the rule's descriptions read, for checking they are produced
@@ -1000,7 +1008,8 @@ impl Game {
         for id in self.battlefield.iter().chain(&self.stack).chain(&self.command).chain(entering.iter()) {
             let o = self.obj(*id);
             if o.ability.is_some() { continue; }
-            let ctx = Ctx::new(self.controller(*id), *id);
+            // a spell's static ability reads the X announced for it (107.3a)
+            let ctx = Ctx { x: o.x, ..Ctx::new(self.controller(*id), *id) };
             // where the ability functions, and each rule it states whose condition holds now
             let mut says = |ctx: Ctx<'static>, r: &'a Restriction, keyword: Option<ir::Keyword>| {
                 if !(if o.emblem.is_some() { o.zone == crate::Zone::Command } else { r.scope.contains(o.zone) }) { return; }
@@ -1222,6 +1231,11 @@ impl Game {
     /// be prevented: what prevents it then does not (702.16e).
     pub fn unpreventable(&self) -> bool {
         self.in_force().iter().any(|r| r.rule.0 == Says::Unpreventable)
+    }
+
+    /// Is a rule in force that the damage this source deals can't be prevented (615.12)?
+    pub(crate) fn deals_unpreventable(&self, source: ObjId) -> bool {
+        self.in_force().iter().any(|r| r.rule.0 == Says::DealsUnpreventable && r.affects(self, Target::Object(source)))
     }
 
     /// The permanents' prevention abilities in force that prevent this damage (615.1): a

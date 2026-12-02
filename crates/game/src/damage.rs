@@ -985,6 +985,7 @@ impl Proposals {
                     && h.amount > 0
                     && !h.prevented.contains(&DamageOption::Shield(id.clone()))
                     && effect.matches(game, h.source, h.to, self.combat)
+                    && !game.deals_unpreventable(h.source)
             })
             .map(|h| ProposedHit {
                 id: h.id,
@@ -1005,7 +1006,8 @@ impl Proposals {
         if self.unpreventable || game.unpreventable() {
             return options;
         }
-        for hit in self.hits.iter().filter(|h| h.to == on && h.amount > 0) {
+        // the damage a source deals that can't be prevented is offered to no prevention
+        for hit in self.hits.iter().filter(|h| h.to == on && h.amount > 0 && !game.deals_unpreventable(h.source)) {
             let protection = DamageOption::Protection {
                 hit: hit.id,
                 source: hit.source,

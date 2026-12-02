@@ -24,6 +24,7 @@ pub(crate) fn spell_instructions(a: &Ability) -> bool {
 }
 
 pub(crate) fn stack_static(a: &Ability) -> bool {
+    if sure_spell(a).is_some() { return true; }
     let Some(s) = crate::statement::read(a) else { return false };
     if !matches!(s.subject, ir::Subject::Selector(selector) if selector.quant == Quant::Definite(Ref::This))
         || s.acts.is_empty() { return false; }
@@ -36,6 +37,32 @@ pub(crate) fn stack_static(a: &Ability) -> bool {
                     item.within.is_none() && matches!(&item.event, ir::EventAction::Deed(d)
                         if d.verb == ir::Verb::Counter && d.passive && d.args.is_empty())))
         })
+}
+
+/// "If X is 5 or more, this spell can't be countered and the damage can't be prevented.",
+/// "Hellbent — If you have no cards in hand, …": a static ability of a spell, functioning on
+/// the stack (113.6g). While its condition holds, the spell can't be countered (701.6) and
+/// the damage it deals can't be prevented (615.12). The condition, if any, and the act that
+/// says it can't be countered.
+pub(crate) fn sure_spell(a: &Ability) -> Option<(Option<&ir::Condition>, &ir::Act)> {
+    let Ability::Text(Effect(rows)) = a else { return None };
+    let (condition, rule) = match rows.as_slice() {
+        [Sentence::Led { lead: ir::effect::Lead::Modifier(ir::effect::Modifier::If(c)), rest }] => match rest.as_ref() {
+            Sentence::Static(s) => (Some(c), s),
+            _ => return None,
+        },
+        [Sentence::Static(s)] => (None, s),
+        _ => return None,
+    };
+    let ir::statics::Static::After { body, join: ir::effect::Join::And, rest } = rule.as_ref() else { return None };
+    let that = ir::Prevention { amount: ir::Prevented::That, kind: ir::event::DamageKind::Any, to: None, by: None, to_or_by: false, this_turn: None };
+    if !matches!(rest.as_ref(), ir::statics::Static::Unpreventable { damage, this_turn: false, redirect: false } if *damage == that) { return None; }
+    let ir::Body { first, rest } = body;
+    let ir::Clause { subject: Some(ir::Subject::Selector(subject)), may: false, also: false, first: act, rest: more } = first else { return None };
+    let countered = matches!(&act.action, Action::Cant(items) if items.len() == 1 && items.iter().all(|item|
+        item.within.is_none() && matches!(&item.event, ir::EventAction::Deed(d) if d.verb == ir::Verb::Counter && d.passive && d.args.is_empty())));
+    (rest.is_empty() && more.is_empty() && subject.quant == Quant::Definite(Ref::This) && act.mods.is_empty() && !act.may && countered)
+        .then_some((condition, act))
 }
 
 /// An unconditional mandatory additional casting cost, functioning on the stack

@@ -240,6 +240,20 @@ impl Restriction {
                 Ok(Restriction { scope: crate::functions::scope(a, modes)?, subject, acts: vec![(When::Always, rule)] })
             })());
         }
+        // "If X is 5 or more, this spell can't be countered and the damage can't be
+        // prevented.": while that holds, two rules of the spell (113.6g, 615.12)
+        if let Some((condition, act)) = crate::functions::sure_spell(a) {
+            return Some((|| {
+                let when = match condition {
+                    Some(c) => When::compile(&crate::statement::When::AsLongAs(c), support, &mut linked(support))?,
+                    None => When::Always,
+                };
+                Ok(Restriction {
+                    scope: crate::functions::scope(a, modes)?, subject: Subject::Source,
+                    acts: vec![(when.clone(), Rule::compile(&act.action, support, &mut linked(support))?), (when, Rule::deals_unpreventable())],
+                })
+            })());
+        }
         if let Ability::Text(ir::Effect(rows)) = a
             && let [ir::Sentence::Static(stated)] = rows.as_slice()
             && let ir::statics::Static::Unpreventable { damage, this_turn: false, redirect } = stated.as_ref()
