@@ -46,8 +46,9 @@ pub struct Combat {
     /// The blocks (blocker, attacker) a creature was in as it left the battlefield: what an
     /// effect reads of it as it last existed, "each creature blocking it" (608.2h).
     pub(crate) departed_blocks: Vec<(ObjId, ObjId)>,
-    /// The creatures that were attacking or blocking as they left the battlefield: "if it was
-    /// attacking", "if it wasn't blocking", asked of one as it last existed (608.2h).
+    /// The creatures that were attacking, blocking, blocked or unblocked as they left the
+    /// battlefield: "if it was attacking", "if it wasn't blocking", asked of one as it last
+    /// existed (608.2h).
     pub(crate) departed_in_combat: Vec<(ObjId, ir::Status)>,
 }
 
@@ -93,7 +94,12 @@ impl Combat {
     /// was in are kept as it last existed (608.2h).
     pub(crate) fn depart(&mut self, o: ObjId) {
         self.departed_blocks.extend(self.blockers.iter().filter(|(b, a)| *b == o || *a == o).copied());
-        if self.attacking(o) { self.departed_in_combat.push((o, ir::Status::Attacking)); }
+        if self.attacking(o) {
+            self.departed_in_combat.push((o, ir::Status::Attacking));
+            // blocked or unblocked as it last existed (509.1h, 506.4)
+            if self.blocked.contains(&o) { self.departed_in_combat.push((o, ir::Status::Blocked)); }
+            else if self.blockers_declared { self.departed_in_combat.push((o, ir::Status::Unblocked)); }
+        }
         if self.blocking(o) { self.departed_in_combat.push((o, ir::Status::Blocking)); }
         self.remove(o);
     }
@@ -732,7 +738,7 @@ pub fn status(game: &Game, o: ObjId, status: ir::Status) -> Option<bool> {
     // from combat); asked of the layers, this would ask the layers asking it
     let creature = game.obj(o).zone == crate::state::Zone::Battlefield;
     // one that has left the battlefield, as it last existed there (608.2h)
-    if game.obj(o).zone == crate::state::Zone::Gone && matches!(status, ir::Status::Attacking | ir::Status::Blocking) {
+    if game.obj(o).zone == crate::state::Zone::Gone && matches!(status, ir::Status::Attacking | ir::Status::Blocking | ir::Status::Blocked | ir::Status::Unblocked) {
         return Some(c.departed_in_combat.contains(&(o, status)));
     }
     Some(match status {
@@ -759,5 +765,24 @@ impl crate::retention::Trace for Combat {
         for (departed, _) in departed_in_combat { departed.trace(visit); }
         // first_strikers is only an identity-membership query when the next damage
         // step begins; a creature that left combat contributes no payload root.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An attacker that leaves keeps whether it was blocked or unblocked as it last existed
+    /// (509.1h, 506.4, 608.2h); a blocker, that it was blocking.
+    #[test]
+    fn a_departed_attacker_keeps_its_blocked_status() {
+        let (a, b, c) = (ObjId(1), ObjId(2), ObjId(3));
+        let mut combat = Combat { attackers: vec![(a, Target::Player(1)), (b, Target::Player(1))], blockers: vec![(c, a)], blocking: vec![c],
+            blocked: vec![a], blockers_declared: true, ..Combat::default() };
+        combat.depart(a);
+        combat.depart(b);
+        combat.depart(c);
+        assert_eq!(combat.departed_in_combat, vec![(a, ir::Status::Attacking), (a, ir::Status::Blocked),
+            (b, ir::Status::Attacking), (b, ir::Status::Unblocked), (c, ir::Status::Blocking)]);
     }
 }
