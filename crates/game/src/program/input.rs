@@ -285,6 +285,20 @@ pub(super) fn cost_defender(support: &Support<'_>, selector: &Selector) -> Res<I
     }
 }
 
+/// "Whenever a Dragon you control becomes the target of a spell or ability an opponent
+/// controls, this creature deals 3 damage to that player.": a player the occurrence names
+/// only as the controller of one of its participants. That participant's controller is
+/// "that player"; none where no single participant is said so.
+pub(super) fn controller_of(support: &Support<'_>, selector: &Selector) -> Option<Input> {
+    if selector.quant != Quant::Definite(Ref::Anaphor(ir::Anaphor::That)) || selector.set != ir::ObjectSet::of(ir::Domain::Player)
+        || selector.chooser.is_some() || selector.random.is_some() { return None; }
+    let said = |set: &ir::ObjectSet| set.controller.as_ref().is_some_and(|r| !r.negated && !r.past
+        && r.who.quant == Quant::Indefinite(Count::Exactly(Amount::Const(1))) && r.who.set.domain == ir::Domain::Player);
+    let found: Vec<_> = schema(support).into_iter()
+        .filter(|p| !p.players && p.max == 1 && p.said && !p.described.is_empty() && p.described.iter().all(said)).collect();
+    match found.as_slice() { [one] => Some(one.input), _ => None }
+}
+
 /// What of the occurrence the reference names; none where nothing of it can be meant.
 pub(super) fn find(support: &Support<'_>, selector: &Selector) -> Res<Option<Input>> {
     let Quant::Definite(Ref::Anaphor(form)) = selector.quant else { return unsupported("input reference: unsupported form"); };

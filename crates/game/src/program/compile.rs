@@ -135,6 +135,9 @@ enum Referent {
     /// "The chosen player" of "as this enters, choose a player": what the permanent keeps
     /// (607.2d).
     Chosen(Scalar),
+    /// "That player" of "becomes the target of a spell or ability an opponent controls": the
+    /// controller of what took part in the occurrence ([`input::controller_of`]).
+    ControllerOf(input::Input),
 }
 
 /// Only the last completed clause can establish the new source-relative proof.
@@ -328,6 +331,7 @@ impl expr::Binding for Scoped<'_, '_> {
                 _ => unsupported("reference: several named things where one is read"),
             },
             Referent::Input(input) => Ok(expr::Subject::Input(input)),
+            Referent::ControllerOf(input) => Ok(expr::Subject::ControllerOf(Box::new(expr::Subject::Input(input)))),
             Referent::Source => Ok(expr::Subject::Source),
             Referent::Chosen(scalar) => Ok(expr::Subject::Chosen(scalar)),
         }
@@ -361,6 +365,7 @@ impl expr::Binding for Scoped<'_, '_> {
                 _ => unsupported("reference: several named things where one is read"),
             },
             Referent::Input(input) => Ok(expr::Subject::Input(input)),
+            Referent::ControllerOf(input) => Ok(expr::Subject::ControllerOf(Box::new(expr::Subject::Input(input)))),
             Referent::Source => Ok(expr::Subject::Source),
             Referent::Chosen(scalar) => Ok(expr::Subject::Chosen(scalar)),
         }
@@ -763,7 +768,10 @@ impl Binder {
         if source.is_some() { return source_fallback(); }
         match input::find(support, selector)? {
             Some(input) => Ok(Referent::Input(input)),
-            None => input::resolve(support, selector).map(Referent::Input),
+            None => match input::controller_of(support, selector) {
+                Some(input) => Ok(Referent::ControllerOf(input)),
+                None => input::resolve(support, selector).map(Referent::Input),
+            },
         }
     }
     /// The existing lexical source/named precedence, also used for rejected-target proof.
@@ -2619,6 +2627,7 @@ impl Emit {
             // an object pronoun for the source this effect moved: what it became (400.7j)
             Referent::Source => Ok(binder.source_entered.map_or(Operand::Source, Operand::Reference)),
             Referent::Chosen(scalar) => Ok(self.keep(Operand::Subject(expr::Subject::Chosen(scalar)), ObjectSet::of(Domain::Player), 1, binder)),
+            Referent::ControllerOf(input) => Ok(self.keep(Operand::Subject(expr::Subject::ControllerOf(Box::new(expr::Subject::Input(input)))), ObjectSet::of(Domain::Player), 1, binder)),
             Referent::Input(input) => {
                 let out = self.slot();
                 self.instrs.push(Instr::Input { input, out });
@@ -2682,7 +2691,7 @@ impl Emit {
                             || binder.result.as_ref().is_some_and(|(out, set, _)| out == slot && kinds(set).0)
                     }),
                     Referent::Source => false,
-                    Referent::Chosen(_) => true,
+                    Referent::Chosen(_) | Referent::ControllerOf(_) => true,
                     Referent::Input(input) => input::signature(support, *input)?.0,
                 };
                 operands.push(self.reference_operand(s, referent, support, binder)?);
