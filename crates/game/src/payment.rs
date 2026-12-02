@@ -545,9 +545,15 @@ impl Commitment {
         if substitutes || others.len() < 2 || others.len() > MOST_TRIED { return Ok(None); }
         let mut tried = Vec::new();
         permute(others.clone(), 0, &mut tried);
+        tried.retain(|others| grouped(others) && !self.used_after_moved(others));
+        // one order the rules leave: paid as it is, with no copy to see whether it is refused,
+        // since the payment itself says so
+        if let [only] = tried.as_slice() {
+            self.order = mana.iter().chain(only).copied().collect::<Vec<_>>().into();
+            return Ok(None);
+        }
         let (mut legal, mut outcomes, mut open) = (Vec::new(), Vec::new(), false);
         for others in tried {
-            if !grouped(&others) || self.used_after_moved(&others) { continue; }
             let order: Vec<_> = mana.iter().chain(&others).copied().collect();
             let mut copy = game.clone();
             copy.payment_audit = None;
@@ -669,7 +675,12 @@ fn said(game: &Game, part: &crate::cost::Payment) -> String {
 /// amount of the event each is about, each player's life, counters, pool, hand, graveyard and
 /// library, the permanents, exile, and what each permanent that left the battlefield was as it
 /// last existed there, which what triggered on its leaving may read (608.2h): a creature
-/// sacrificed after life is paid can have another power than one sacrificed before.
+/// sacrificed after life is paid can have another power than one sacrificed before. Of that,
+/// only what continuous effects give it (its power, toughness, types and colors) can differ
+/// between two orders both payable: its counters, being tapped and its attachments change only
+/// by a component acting on it, which in the other order finds it gone, so the permanents
+/// left differ too. They are compared all the same, as cheap. Nothing resolves while a cost
+/// is paid, so a trigger reads nothing more than its event and what it last saw.
 /// An object is said as the object it was before the payment and how many zone changes on,
 /// since paying in another order gives the objects it moves their new identities in another
 /// sequence (400.7).
@@ -680,9 +691,13 @@ fn outcome(game: &Game, triggers: usize) -> Vec<String> {
     let mut out: Vec<String> = game.triggered[triggers..].iter()
         .map(|t| format!("{:?} {} {:?} {} {:?}", t.source.map(canon), t.controller, t.origin, t.index, t.bound.event_amount)).collect();
     out.sort();
+    let on = |to: Option<crate::Target>| match to { Some(crate::Target::Object(o)) => Some(Ok(canon(o))), Some(crate::Target::Player(p)) => Some(Err(p)), None => None };
+    // and the rest it was there that an object keeps when it moves, which what looks back at
+    // it reads (608.2h): its counters, whether it was tapped, what it was attached to, its damage
     let mut departed: Vec<String> = game.every_object().filter(|o| o.successor.is_some()).filter_map(|o| {
         let last = o.last.as_ref()?;
-        Some(format!("{:?} {} {:?} {:?} {:?} {:?}", canon(o.id), last.controller, last.types, last.subtypes, last.colors, last.pt))
+        Some(format!("{:?} {} {:?} {:?} {:?} {:?} {:?} {} {:?} {}", canon(o.id), last.controller, last.types, last.subtypes, last.colors, last.pt,
+            o.counters, o.tapped, on(o.attached_to), o.damage))
     }).collect();
     departed.sort();
     out.extend(departed);
@@ -691,10 +706,13 @@ fn outcome(game: &Game, triggers: usize) -> Vec<String> {
         // keep the usual order there, as they did before the payer could order components
         let mut graveyard = seq(&p.graveyard);
         graveyard.sort();
-        out.push(format!("{} {:?} {:?} {:?} {:?} {:?} {}", p.life, p.counters, p.pool, seq(&p.hand), graveyard, seq(&p.library), p.lost));
+        // which cards are in a hand, not their order: a card returned to it is not anywhere in it
+        let mut hand = seq(&p.hand);
+        hand.sort();
+        out.push(format!("{} {:?} {:?} {:?} {:?} {:?} {}", p.life, p.counters, p.pool, hand, graveyard, seq(&p.library), p.lost));
     }
-    let mut permanents: Vec<String> = game.battlefield.iter().map(|o| format!("{:?} {} {:?} {}",
-        canon(*o), game.obj(*o).tapped, game.counters(crate::Target::Object(*o)), game.controller(*o))).collect();
+    let mut permanents: Vec<String> = game.battlefield.iter().map(|o| format!("{:?} {} {:?} {} {:?}",
+        canon(*o), game.obj(*o).tapped, game.counters(crate::Target::Object(*o)), game.controller(*o), on(game.obj(*o).attached_to))).collect();
     permanents.sort();
     out.extend(permanents);
     let mut exile = seq(&game.exile);
