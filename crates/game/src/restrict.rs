@@ -996,11 +996,18 @@ impl Game {
 
     pub(crate) fn begin_turn_rules(&mut self) {
         let active = self.active;
-        self.lasting.retain(|l| l.lifetime != Lifetime::UntilYourNextTurn || l.ctx.controller != active);
+        self.end_until_next_turn_of(active);
         // "during that player's next turn": this one, when it is theirs
         for l in &mut self.lasting {
             if let Lifetime::NextTurnOf { player: Some(player), began } = &mut l.lifetime && *player == active { *began = true; }
         }
+    }
+
+    /// What lasts "until your next turn" of this player is over: their turn has begun, or,
+    /// when they have left the game, it would have begun (800.4m).
+    pub(crate) fn end_until_next_turn_of(&mut self, player: crate::PlayerId) {
+        self.lasting.retain(|l| l.lifetime != Lifetime::UntilYourNextTurn || l.ctx.controller != player);
+        self.delayed.retain(|d| (d.lasts, d.controller) != (crate::state::Lasts::UntilYourNextTurn, player));
     }
 
     /// Does an effect keep this permanent from untapping as its controller's untap step has

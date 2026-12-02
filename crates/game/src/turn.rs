@@ -454,9 +454,6 @@ impl Game {
         let state = self.state_mut();
         state.players[state.active].turn_began = state.turn;
         state.players[state.active].turns_taken += 1;
-        // "until your next turn" ends as that turn begins
-        let active = self.active;
-        self.delayed.retain(|d| (d.lasts, d.controller) != (crate::state::Lasts::UntilYourNextTurn, active));
         for p in &mut self.players {
             p.land_played = false;
         }

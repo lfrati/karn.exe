@@ -114,12 +114,14 @@ impl Game {
         let schedule = &mut state.turn_schedule;
         schedule.current = None;
         if !schedule.extra { schedule.normal_from = state.active; }
+        // the players who have left the game whose turns would have begun here (800.4m)
+        let mut passed = Vec::new();
         let next = loop {
             let candidate = {
                 let state = self.state_mut();
                 let schedule = &mut state.turn_schedule;
                 if let Some(turn) = schedule.turns.pop() {
-                    if state.players[turn.player].lost { continue; }
+                    if state.players[turn.player].lost { passed.push(turn.player); continue; }
                     schedule.extra = true;
                     let player = turn.player;
                     schedule.current = Some(turn);
@@ -127,7 +129,9 @@ impl Game {
                 } else {
                     schedule.extra = false;
                     let n = state.players.len();
-                    (1..=n).map(|i| (schedule.normal_from + i) % n)
+                    let from = schedule.normal_from;
+                    passed.extend((1..=n).map(|i| (from + i) % n).take_while(|p| state.players[*p].lost));
+                    (1..=n).map(|i| (from + i) % n)
                         .find(|p| !state.players[*p].lost).unwrap_or(state.active)
                 }
             };
@@ -154,6 +158,7 @@ impl Game {
             } else { remaining.push(pending); }
         }
         schedule.pending = remaining;
+        for player in passed { self.end_until_next_turn_of(player); }
         next
     }
 }
