@@ -886,7 +886,16 @@ impl Game {
 fn said(a: &Ability) -> String {
     let Ability::Text(Effect(sentences)) = a else { return name(a) };
     match sentences.first() {
-        Some(Sentence::Do(body)) => {
+        Some(sentence) => said_sentence(sentence),
+        None => "no text".to_string(),
+    }
+}
+
+/// What a sentence of a static ability says, for its refusal: of one led by a modifier ("As
+/// long as …, …", "During your turn, …"), the modifier and what it leads.
+fn said_sentence(sentence: &Sentence) -> String {
+    match sentence {
+        Sentence::Do(body) => {
             let act = &body.first.first;
             match &act.action {
                 Action::Static(s) => format!("static: {}", name(s.as_ref())),
@@ -898,10 +907,10 @@ fn said(a: &Ability) -> String {
                 a => format!("statement: {}", name(a)),
             }
         }
-        Some(Sentence::Static(s)) => format!("sentence: {}", name(s.as_ref())),
-        Some(Sentence::Led { lead, .. }) => format!("lead: {}", name(lead)),
-        Some(other) => format!("sentence: {}", name(other)),
-        None => "no text".to_string(),
+        Sentence::Static(s) => format!("sentence: {}", name(s.as_ref())),
+        Sentence::Led { lead: ir::Lead::Modifier(m), rest } => format!("{}, then {}", name(m), said_sentence(rest)),
+        Sentence::Led { lead, .. } => format!("lead: {}", name(lead)),
+        other => format!("sentence: {}", name(other)),
     }
 }
 

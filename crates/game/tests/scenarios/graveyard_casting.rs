@@ -167,7 +167,7 @@ fn r113_6f_unmodeled_casting_permissions_are_refused_instead_of_losing_their_res
         ("You may cast this card from exile.", "ability on a permanent: statement: Cast"),
         ("You may cast this card from your graveyard without paying its mana cost.", "ability on a permanent: statement: Cast"),
         ("You may cast this card from your graveyard this turn.", "ability on a permanent: Cast with modifier Duration"),
-        ("As long as you control a Zombie, you may cast this card from your graveyard.", "ability on a permanent: lead: Modifier"),
+        ("As long as you control a Zombie, you may cast this card from your graveyard.", "ability on a permanent: AsLongAs, then statement: Cast"),
         ("You may cast creature cards from your graveyard.", "ability on a permanent: static: PlayFrom"),
         ("You may play this card from your graveyard.", "ability on a permanent: statement: Cast"),
     ] {
