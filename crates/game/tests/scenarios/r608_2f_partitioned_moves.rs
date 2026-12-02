@@ -206,3 +206,45 @@ fn r608_2c_each_later_one_of_a_partition_is_chosen_among_the_cards_not_yet_chose
     cite!(["608.2c"];assert_eq!((hand.len(),grave.len()),(1,1)));
     cite!(["608.2c"];assert_ne!(hand,grave));
 }
+
+#[test]
+fn r608_2c_moment_of_truth_and_telling_time_put_three_different_cards_in_three_places() {
+    // Full pinned texts of Moment of Truth and Telling Time: the three cards looked at go one
+    // to each destination; each later "one" is offered only the cards not yet chosen (608.2c).
+    const MOMENT:&str="Look at the top three cards of your library. Put one of those cards into your hand, one into your graveyard, and one on the bottom of your library.";
+    const TELLING:&str="Look at the top three cards of your library. Put one of those cards into your hand, one on top of your library, and one on the bottom of your library.";
+    for text in [MOMENT,TELLING] {
+        let (mut g,cards,_)=setup(text,0);
+        let mut chosen=Vec::new();
+        for left in [3,2] {
+            let Some(Decision::Choose{choice:Choice::Objects{among,count:1,..},..})=g.decision.clone() else {panic!("{:?}",g.decision)};
+            cite!(["608.2c"];assert_eq!(among.len(),left,"{among:?}"));
+            assert!(among.iter().all(|c|!chosen.contains(c)));
+            chosen.push(among[0]);
+            choose(&mut g,vec![among[0]]);
+        }
+        // the last "one" has a single card left to name: it is not asked (or asked of one)
+        if let Some(Decision::Choose{choice:Choice::Objects{among,..},..})=g.decision.clone() {
+            assert_eq!(among.len(),1);
+            choose(&mut g,among.clone());
+        }
+        chosen.push(*cards[1..].iter().find(|c|!chosen.contains(c)).unwrap());
+        for _ in 0..4 { if g.stack.is_empty() && g.decision.is_none() {break;} g.act(g.priority,Move::Pass).unwrap(); }
+        let id=|c:ObjId|g.physical_card_identity(c);
+        let [hand,second,bottom]=[chosen[0],chosen[1],chosen[2]].map(|c|id(c));
+        let lib=physical(&g,&g.players[0].library);
+        cite!(["608.2c"];assert_eq!(physical(&g,&g.players[0].hand),vec![hand]));
+        let grave:Vec<_>=g.players[0].graveyard.iter().copied().filter(|c|g.obj(*c).chars.name!="Partition").map(|c|id(c)).collect();
+        // the library is stored bottom first; the card not looked at stays where it was
+        cite!(["401.4"];assert_eq!(lib[0],bottom));
+        if text==MOMENT {
+            cite!(["608.2c"];assert_eq!(grave,vec![second]));
+            assert_eq!(lib.len(),2);
+        } else {
+            cite!(["608.2c"];assert!(grave.is_empty()));
+            cite!(["401.4"];assert_eq!(lib.last().copied(),Some(second)));
+            assert_eq!(lib.len(),3);
+        }
+        assert!(lib.contains(&id(cards[0])),"the fourth card is not moved");
+    }
+}

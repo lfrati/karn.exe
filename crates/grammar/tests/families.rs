@@ -1815,3 +1815,15 @@ fn r603_6a_an_object_that_entered_or_was_cast_from_a_zone() {
     let (_, printed) = read(text);
     assert_eq!(printed, "When ~ enters, draw a card. If it entered from your library or it was cast from your library, draw two cards instead.");
 }
+
+/// CR 401.4, 608.2c: one look, three moves of its cards, said as a list with the serial comma
+/// (Moment of Truth); "one" after the first is another of the cards looked at.
+#[test]
+fn r608_2c_three_moves_of_the_cards_looked_at() {
+    let text = "Look at the top three cards of your library. Put one of those cards into your hand, one into your graveyard, and one on the bottom of your library.";
+    let (_, printed) = read(text);
+    assert_eq!(printed, text);
+    let text = "Look at the top two cards of your library. Put one of them into your hand and the other into your graveyard.";
+    let (_, printed) = read(text);
+    assert_eq!(printed, text);
+}

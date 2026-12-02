@@ -280,13 +280,20 @@ pub fn zone_move(form: Form, objects: &P<Objects>) -> P<Action> {
         let sg = objects.map(|o| (!plural(&o)).then_some(o), |o| (!plural(o)).then(|| o.clone()));
         let pl = objects.map(|o| plural(&o).then_some(o), |o| plural(o).then(|| o.clone()));
         let pair = alt("move", vec![sg.then(&destination(Number::Sg, mv)), pl.then(&destination(Number::Pl, mv))]);
-        pair.then(&lit("and").then_keep(&pair).many()).map(
+        let joined = pair.then(&lit("and").then_keep(&pair).many()).map(
             |(first, mut rest)| {
                 rest.insert(0, first);
                 Some(rest)
             },
             |v: &Vec<(Objects, Destination)>| v.split_first().map(|(f, r)| (f.clone(), r.to_vec())),
-        )
+        );
+        // "Put one of those cards into your hand, one into your graveyard, and one on the
+        // bottom of your library" (Moment of Truth): three or more, with the serial comma
+        let listed = pair.list("and").map(
+            |v| (v.len() >= 3).then_some(v),
+            |v: &Vec<(Objects, Destination)>| (v.len() >= 3).then(|| v.clone()),
+        );
+        alt("moves", vec![listed, joined])
     };
     let one = |mv: MoveVerb, third: &str, base: &str| {
         verb(form, third, base, "").then_keep(&pairs(mv)).then(&origin().opt()).map(
