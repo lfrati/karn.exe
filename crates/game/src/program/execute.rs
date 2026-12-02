@@ -561,13 +561,27 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
                 }
             }
         },
-        Instr::Alternative { actions, options } => {
-            let Answer::Alternative(index) = f.ask(f.ctx.controller, Choice::Alternative { among: options.clone(), optional: false })? else {
-                unreachable!("validated instruction alternative answer");
+        Instr::Alternative { actions, options, optional } => {
+            let mut requests = actions.iter().map(|a| action::evaluate(game, f, a)).collect::<crate::Res<Vec<_>>>()?;
+            let mut among = options.clone();
+            for (option, request) in among.iter_mut().zip(&requests) {
+                // what tapping or untapping is done to, as it is followed: its targets still legal
+                if let (crate::state::ActionOptionBody::Objects { among, count, .. }, crate::perform::Action::Tap { objects, .. }) = (&mut option.body, request) {
+                    (*among, *count) = (objects.clone(), objects.len());
+                }
+            }
+            // nothing left to tap or untap: the instruction does nothing, and nothing is asked (608.2b)
+            if among.iter().all(|o| matches!(&o.body, crate::state::ActionOptionBody::Objects { among, .. } if among.is_empty())) {
+                return Ok(());
+            }
+            let index = match f.ask(f.ctx.controller, Choice::Alternative { among, optional: *optional })? {
+                Answer::Alternative(index) => index,
+                Answer::No => return Ok(()),
+                _ => unreachable!("validated instruction alternative answer"),
             };
             f.choices.push(crate::state::PublicChoice::Alternative { player: f.ctx.controller,
                 source: f.ctx.object_source(), ability: f.ctx.ability.clone(), instruction: f.occurrence_base + f.pc, index });
-            let request = action::evaluate(game, f, &actions[index])?;
+            let request = requests.swap_remove(index);
             match crate::perform::run(game, request)? {
                 Ok(result) => f.operation_result(game,result, None),
                 Err(decision) => {

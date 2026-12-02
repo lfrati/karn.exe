@@ -34,13 +34,13 @@ fn every_refusal_of_a_card_is_listed_after_the_first() {
 
 #[test]
 fn r113_2c_each_paragraph_is_its_own_ability_and_each_refused_one_is_a_blocker() {
-    // Banding (702.22) and "tap or untap" are both unimplemented: each paragraph is a separate
-    // ability (113.2c), lowered on its own, so the second is analyzed past the first's refusal.
-    // Neither hides anything: the first paragraph is the one keyword, and the second's one
-    // instruction is the one refused
-    let d = CardDef::new("Odd", "{2}", "Creature — Bear", "Banding\n{T}: Tap or untap target permanent.", Some((2, 2))).expect("the grammar reads it");
+    // Banding (702.22) and venturing into the dungeon (701.49) are both unimplemented: each
+    // paragraph is a separate ability (113.2c), lowered on its own, so the second is analyzed
+    // past the first's refusal. Neither hides anything: the first paragraph is the one keyword,
+    // and the second's one instruction is the one refused
+    let d = CardDef::new("Odd", "{2}", "Creature — Bear", "Banding\n{T}: Venture into the dungeon.", Some((2, 2))).expect("the grammar reads it");
     let all = blockers(&d);
-    cite!(["113.2c"]; assert_eq!(reasons(&all), ["keyword: Banding", "program: action not lowered: TapOrUntap"]));
+    cite!(["113.2c"]; assert_eq!(reasons(&all), ["keyword: Banding", "program: action not lowered: Keyword"]));
     assert_eq!(check(&d).unwrap_err().0, all[0].reason);
     assert!(all.iter().all(|b| b.unanalyzed.is_empty()), "{all:?}");
 }
@@ -60,15 +60,15 @@ fn r113_2c_each_keyword_strung_on_one_line_is_its_own_ability_and_blocker() {
 fn r608_2c_a_refused_instruction_leaves_those_written_after_it_unanalyzed() {
     // instructions are followed in the order written (608.2c), and lowered so: past a refused
     // one, lowering of that ability stops, so "Draw a card." written after it is not analyzed
-    let d = CardDef::new("Odd", "{2}", "Creature — Bear", "{T}: Tap or untap target permanent. Draw a card.", Some((2, 2))).expect("the grammar reads it");
+    let d = CardDef::new("Odd", "{2}", "Creature — Bear", "{T}: Venture into the dungeon. Draw a card.", Some((2, 2))).expect("the grammar reads it");
     let all = blockers(&d);
-    cite!(["608.2c"]; assert_eq!(reasons(&all), ["program: action not lowered: TapOrUntap"]));
+    cite!(["608.2c"]; assert_eq!(reasons(&all), ["program: action not lowered: Keyword"]));
     assert_eq!(all[0].unanalyzed, ["Odd, ability 1, 1 instruction its lowering did not reach: it stops at its first refusal"]);
     // written before it, the same instruction was lowered: the refused one is the last, and
     // hides nothing
-    let d = CardDef::new("Odd", "{2}", "Creature — Bear", "{T}: Draw a card. Tap or untap target permanent.", Some((2, 2))).expect("the grammar reads it");
+    let d = CardDef::new("Odd", "{2}", "Creature — Bear", "{T}: Draw a card. Venture into the dungeon.", Some((2, 2))).expect("the grammar reads it");
     let all = blockers(&d);
-    assert_eq!(reasons(&all), ["program: action not lowered: TapOrUntap"]);
+    assert_eq!(reasons(&all), ["program: action not lowered: Keyword"]);
     assert!(all[0].unanalyzed.is_empty(), "{all:?}");
 }
 
@@ -76,13 +76,13 @@ fn r608_2c_a_refused_instruction_leaves_those_written_after_it_unanalyzed() {
 fn r700_2_a_refused_mode_leaves_the_modes_after_it_unanalyzed() {
     // each mode is its own instructions (700.2), lowered in printed order: past a refused one
     // the modes after it are not analyzed; refused last, it hides nothing
-    let d = CardDef::new("Odd", "{2}", "Sorcery", "Choose one —\n• Tap or untap target permanent.\n• Draw a card.", None).expect("the grammar reads it");
+    let d = CardDef::new("Odd", "{2}", "Sorcery", "Choose one —\n• Venture into the dungeon.\n• Draw a card.", None).expect("the grammar reads it");
     let all = blockers(&d);
-    cite!(["700.2"]; assert_eq!(reasons(&all), ["program: action not lowered: TapOrUntap"]));
+    cite!(["700.2"]; assert_eq!(reasons(&all), ["program: action not lowered: Keyword"]));
     assert_eq!(all[0].unanalyzed, ["Odd, ability 1, 1 instruction its lowering did not reach: it stops at its first refusal"]);
-    let d = CardDef::new("Odd", "{2}", "Sorcery", "Choose one —\n• Draw a card.\n• Tap or untap target permanent.", None).expect("the grammar reads it");
+    let d = CardDef::new("Odd", "{2}", "Sorcery", "Choose one —\n• Draw a card.\n• Venture into the dungeon.", None).expect("the grammar reads it");
     let all = blockers(&d);
-    assert_eq!(reasons(&all), ["program: action not lowered: TapOrUntap"]);
+    assert_eq!(reasons(&all), ["program: action not lowered: Keyword"]);
     assert!(all[0].unanalyzed.is_empty(), "{all:?}");
 }
 
@@ -109,9 +109,9 @@ fn r113_3a_a_triggered_ability_of_a_sorcery_does_not_hide_its_spell_abilities() 
     assert_eq!(check(&d).unwrap_err().0, all[0].reason);
     assert_eq!(all[0].unanalyzed, ["the rest of Odd, ability 2: its checks are skipped"]);
     // its spell ability refused too, that is a blocker of its own, after the one admission gives
-    let d = CardDef::new("Odd", "{W}{B}", "Sorcery", &format!("Tap or untap target permanent.\n{trigger}"), None).expect("the grammar reads it");
+    let d = CardDef::new("Odd", "{W}{B}", "Sorcery", &format!("Venture into the dungeon.\n{trigger}"), None).expect("the grammar reads it");
     let all = blockers(&d);
-    assert_eq!(reasons(&all), ["ability on a spell: Triggered", "program: action not lowered: TapOrUntap"]);
+    assert_eq!(reasons(&all), ["ability on a spell: Triggered", "program: action not lowered: Keyword"]);
     assert_eq!(check(&d).unwrap_err().0, all[0].reason);
     assert_eq!(all[0].unanalyzed, ["the rest of Odd, ability 2: its checks are skipped"]);
     assert!(all[1].unanalyzed.is_empty(), "{all:?}");
@@ -122,9 +122,9 @@ fn r702_42a_a_refused_mode_leaves_whether_an_entwine_spell_is_modal_unanalyzed()
     // entwine is a static ability of modal spells (702.42a): whether the spell is modal is read
     // of its bodies, so with a mode refused, that check, like the modes after it (700.2), is
     // not reached
-    let d = CardDef::new("Odd", "{2}", "Sorcery", "Choose one —\n• Tap or untap target permanent.\n• Draw a card.\nEntwine {2}", None).expect("the grammar reads it");
+    let d = CardDef::new("Odd", "{2}", "Sorcery", "Choose one —\n• Venture into the dungeon.\n• Draw a card.\nEntwine {2}", None).expect("the grammar reads it");
     let all = blockers(&d);
-    cite!(["702.42a", "700.2"]; assert_eq!(reasons(&all), ["program: action not lowered: TapOrUntap"]));
+    cite!(["702.42a", "700.2"]; assert_eq!(reasons(&all), ["program: action not lowered: Keyword"]));
     assert_eq!(check(&d).unwrap_err().0, all[0].reason);
     assert_eq!(all[0].unanalyzed, [
         "Odd, its spell's modes, whether it is modal, as entwine requires (702.42): checked of its bodies",
@@ -185,10 +185,10 @@ fn r722_2_a_prepare_spell_refusal_is_a_blocker_of_its_card() {
     // a preparation card is one card whose prepare spell is part of it (722.2, 722.2c): the
     // card is refused for its prepare spell's refusal, and lists it
     let normal = CardDef::new("Chaser", "{1}{R}", "Creature — Elf", "", Some((2, 2))).expect("the grammar reads it");
-    let spell = CardDef::new("Arc", "{R}", "Sorcery", "Tap or untap target permanent.", None).expect("the grammar reads it");
+    let spell = CardDef::new("Arc", "{R}", "Sorcery", "Venture into the dungeon.", None).expect("the grammar reads it");
     let d = CardDef::preparation(normal, spell).expect("a preparation card");
-    cite!(["722.2"]; assert_eq!(check(&d).unwrap_err().0, "program: action not lowered: TapOrUntap"));
-    assert_eq!(reasons(&blockers(&d)), ["program: action not lowered: TapOrUntap"]);
+    cite!(["722.2"]; assert_eq!(check(&d).unwrap_err().0, "program: action not lowered: Keyword"));
+    assert_eq!(reasons(&blockers(&d)), ["program: action not lowered: Keyword"]);
 }
 
 #[test]

@@ -4162,7 +4162,13 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             continue;
         }
         if !follows.is_empty() { return unsupported("delayed instruction: what follows it is not after a delayed return"); }
-        e.relative_targets = matches!(act.action, Action::DealDamage(_) | Action::MoveCounters { .. }).then_some(e.targets.len());
+        // "then you may tap or untap another target permanent": another than each target the
+        // text named before it (Toils of Night and Day)
+        e.relative_targets = match act.action {
+            Action::DealDamage(_) | Action::MoveCounters { .. } => Some(e.targets.len()),
+            Action::TapOrUntap(_) => Some(0),
+            _ => None,
+        };
         let player_control = matches!(&act.action,Action::GainControl(of) if of.items.iter().all(|s|s.set.domain==Domain::Player));
         let extra_turn = matches!(act.action,Action::Keyword(ir::KeywordAction::ExtraTurn));
         if !after_turns.is_empty() && !extra_turn { return unsupported("after turn: only extra turns are scheduled at that boundary"); }
@@ -4605,7 +4611,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
         // "you may attach an Equipment you control to it": whether and which are one choice
         // (608.2d), made where the Equipment is chosen
         let attach_choice = optional && matches!(&act.action, Action::Attach { what, .. } if what.items.iter().any(|s| matches!(s.quant, Quant::Indefinite(_))));
-        let optional_branch = if optional && !flash_permission && !optional_top && !optional_choice && !attach_choice && !matches!(act.action, Action::Scry(_) | Action::Surveil(_)) && !ordinary_attempt && !result_move && !named_exile && !matches!(act.action, Action::Discard(_) | Action::Sacrifice(_) | Action::PayMana(_) | Action::PayLife(_) | Action::Numbered(ir::NumberedAction::CollectEvidence, _) | Action::OnObjects(ir::action::ObjectAction::Behold, _)) {
+        let optional_branch = if optional && !matches!(act.action, Action::TapOrUntap(_)) && !flash_permission && !optional_top && !optional_choice && !attach_choice && !matches!(act.action, Action::Scry(_) | Action::Surveil(_)) && !ordinary_attempt && !result_move && !named_exile && !matches!(act.action, Action::Discard(_) | Action::Sacrifice(_) | Action::PayMana(_) | Action::PayLife(_) | Action::Numbered(ir::NumberedAction::CollectEvidence, _) | Action::OnObjects(ir::action::ObjectAction::Behold, _)) {
             if !alone || !controller_only(clause.subject.as_ref()) {
                 return unsupported("program: optional compound clause or other chooser not lowered");
             }
@@ -5809,6 +5815,27 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 Some(action::Action::LoseLife { players: e.operand(who,support,&mut binder)?, amount: player_quantity(n,support,&binder)? })
             }
             Action::LoseLife(n) => Some(action::Action::LoseLife { players: e.clause_subject(clause, support, &mut binder)?, amount: player_quantity(n, support, &binder)? }),
+            // "you may tap or untap target permanent": whether it is tapped or untapped is chosen
+            // as the instruction is followed (608.2d), and "you may" chooses neither
+            Action::TapOrUntap(objects) => {
+                if each.is_some() || !act.mods.is_empty() || !controller_only(clause.subject.as_ref()) || binder.actor.is_some() {
+                    return unsupported("tap or untap: the controller's own instruction, unmodified");
+                }
+                if objects.items.iter().any(|s| matches!(s.quant, Quant::Indefinite(_))) {
+                    return unsupported("tap or untap: a permanent chosen as it is followed");
+                }
+                let operands = e.objects(objects, support, &mut binder)?;
+                let (actions, options) = [true, false].into_iter().enumerate().map(|(index, tapped)| (
+                    action::Action::Tap { objects: operands.clone(), tapped },
+                    crate::state::ActionOption { index, body: crate::state::ActionOptionBody::Objects {
+                        verb: if tapped { Verb::Tap } else { Verb::Untap }, among: Vec::new(), count: 0 } },
+                )).unzip();
+                binder.result = None;
+                binder.alternative_result = true;
+                e.instrs.push(Instr::Alternative { actions, options, optional });
+                e.end_act(false, None);
+                continue;
+            }
             Action::Tap(objects) | Action::Untap(objects) => {
                 let operands = if let [selector] = objects.items.as_slice()
                     && matches!(selector.quant, Quant::Indefinite(_)) {
@@ -6144,7 +6171,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     }
                     binder.result = None;
                     binder.alternative_result = true;
-                    e.instrs.push(Instr::Alternative { actions, options });
+                    e.instrs.push(Instr::Alternative { actions, options, optional: false });
                     e.end_act(true, None);
                     continue;
                 }

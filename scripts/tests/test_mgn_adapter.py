@@ -520,6 +520,20 @@ class ResolutionKindTests(unittest.TestCase):
                 self.assertEqual("boar" in reply["state"]["zones"]["battlefield"], regenerated)
                 self.assertEqual(sorted(reply["state"]["zones"]["A.graveyard"]), ["murder"] if regenerated else ["boar", "murder"])
 
+    def test_tap_or_untap_is_a_choice_of_alternatives_or_neither(self):
+        # Twiddle: "You may tap or untap target artifact, creature, or land." Tapping is the
+        # first action printed, untapping the second; "you may" declines both (608.2d)
+        for do, tapped in (({"alternative": 1}, True), ({"alternative": 2}, False), ({"decline": True}, True)):
+            with self.subTest(do=do):
+                cards = {"tw": ("Twiddle", "A"), "i1": ("Island", "A"), "bb": ("Grizzly Bears", "B"), "la": ("Forest", "A"), "lb": ("Island", "B")}
+                self.start(cards, {"A.hand": ["tw"], "battlefield": ["i1", "bb"], "A.library": ["la"], "B.library": ["lb"]},
+                           objects={"bb": {"controller": "B", "tapped": do != {"alternative": 1}}})
+                self.act(1, "A", {"kind": "cast", "card": "tw", "targets": [["bb"]], "pay": _mana("i1", mana="U")})
+                reply = self.default()
+                self.assertEqual(reply["state"]["pending"], {"seat": "A", "kind": "choose_alternative", "about": {"object": "tw"}})
+                reply = self.act(2, "A", {"kind": "choose_alternative", **do})
+                self.assertEqual(bool(reply["state"]["objects"]["bb"].get("tapped")), tapped)
+
     def test_creature_type_choice_uses_rules_spelling_on_both_sides_of_native_io(self):
         # Cavern's entry choice (614.1c); C’tan is a creature type in CR 205.3m.
         cards = {"cavern": ("Cavern of Souls", "A"), "la": ("Forest", "A"), "lb": ("Island", "B")}

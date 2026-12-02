@@ -255,8 +255,10 @@ pub enum Instr {
     Endure { permanent: action::Operand, amount: expr::Amount },
     /// A typed ordinary action with operands evaluated once before execution.
     Action { action: action::Action, created: Option<Slot>, attempt: Option<Attempt> },
-    /// 608.2d: choose one result-free token instruction during resolution.
-    Alternative { actions: Vec<action::Action>, options: Vec<crate::state::ActionOption> },
+    /// 608.2d: choose one result-free instruction during resolution: a token to create, or
+    /// whether to tap or untap ("you may tap or untap target permanent"). `optional`: "you
+    /// may", declined by choosing neither.
+    Alternative { actions: Vec<action::Action>, options: Vec<crate::state::ActionOption>, optional: bool },
     /// 603.12: queue a captured occurrence when what this resolution did is as it says:
     /// its payment completed ("When you do"), or the event happened ("When you discard a
     /// nonland card this way").
@@ -766,13 +768,24 @@ impl Program {
                     make(&mut kinds, *paid, Kind::Consent)?;
                     make(&mut kinds, *possible, Kind::Consent)?;
                 }
-                Instr::Alternative { actions, options } => {
+                Instr::Alternative { actions, options, .. } => {
                     if actions.len() < 2 || actions.len() != options.len() { return unsupported("instruction alternatives require matching options"); }
                     for (index, (action, option)) in actions.iter().zip(options).enumerate() {
                         action.check()?;
-                        if option.index != index || !matches!(action, action::Action::Create { players: action::Operand::Controller, .. })
-                            || !matches!(option.body, crate::state::ActionOptionBody::Create { .. }) || !action.scalars().is_empty() {
-                            return unsupported("only controller literal token alternatives are implemented");
+                        let tokens = matches!(action, action::Action::Create { players: action::Operand::Controller, .. })
+                            && matches!(option.body, crate::state::ActionOptionBody::Create { .. });
+                        let tap = matches!((action, &option.body), (action::Action::Tap { tapped, .. },
+                            crate::state::ActionOptionBody::Objects { verb, .. }) if *verb == if *tapped { ir::Verb::Tap } else { ir::Verb::Untap });
+                        if option.index != index || !(tokens || tap) || tokens && !action.scalars().is_empty() {
+                            return unsupported("only controller literal token and tap or untap alternatives are implemented");
+                        }
+                        for scalar in action.scalars() {
+                            if let Scalar::Local { slot, kind } = scalar { need(&kinds, slot, kind)?; }
+                        }
+                        for operand in action.operands() {
+                            if let action::Operand::Targets(index) = operand && *index >= targets.len() {
+                                return unsupported("instruction reads an undeclared target group");
+                            }
                         }
                     }
                 }
