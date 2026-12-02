@@ -2643,10 +2643,12 @@ fn relative(n: Number) -> P<Post> {
         [x] => Some(x.clone()),
         _ => None,
     });
+    // "that's both red and white" (Battlegate Mimic): each of the two, the same as without "both"
+    let both = lit("both").then_keep(&two).alias();
     let complement = alt(
         "complement",
         vec![
-            alt("adjectives", vec![one, two]).map(
+            alt("adjectives", vec![one, two, both]).map(
                 |v| Some(Complement::Adjectives(v)),
                 |c| match c {
                     Complement::Adjectives(v) => Some(v.clone()),

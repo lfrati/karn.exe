@@ -1947,3 +1947,11 @@ fn r701_17a_a_card_that_was_milled_this_turn() {
         assert_eq!(read(text).1, text);
     }
 }
+
+/// CR 105.2, 202.2: "a spell that's both red and white" (Battlegate Mimic and its cycle): each
+/// of the two colors, the same as "a red white spell".
+#[test]
+fn r105_2_a_spell_thats_both_of_two_colors() {
+    let text = "Whenever you cast a spell that's both red and white, ~ gains first strike until end of turn.";
+    assert_eq!(read(text).1, "Whenever you cast a red white spell, ~ gains first strike until end of turn.");
+}
