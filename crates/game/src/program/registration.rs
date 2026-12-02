@@ -263,17 +263,25 @@ impl Restriction {
                 acts: vec![(When::Always, Rule::unpreventable(damage, *redirect)?)],
             }))());
         }
-        // "Prevent all damage that would be dealt to this creature." (615.1)
+        // "Prevent all damage that would be dealt to this creature." (615.1), also while
+        // something holds: "During your turn, prevent all damage that would be dealt to you."
+        // (611.3a)
         if let Ability::Text(ir::Effect(rows)) = a
-            && let [ir::Sentence::Do(body)] = rows.as_slice()
+            && let [row] = rows.as_slice()
+            && let (ir::Sentence::Do(body), leading) = led_by(row)
             && let ir::Clause { subject: None, may: false, also: false, first, rest } = &body.first
             && rest.is_empty() && body.rest.is_empty() && !first.may && first.mods.is_empty()
             && let Action::Prevent(prevention) = &first.action
         {
-            return Some((|| Ok(Restriction {
-                scope: crate::functions::scope(a, modes)?, subject: Subject::Source,
-                acts: vec![(When::Always, Rule::prevent(prevention, support, &mut linked(support))?)],
-            }))());
+            return Some((|| {
+                let mut held = linked(support);
+                let mut bind = expr::SourceBinding { parent: &mut held, source: true };
+                let when = match leading.len() { 0 => crate::statement::When::Always, 1 => leading[0].clone(), _ => crate::statement::When::All(leading.clone()) };
+                Ok(Restriction {
+                    scope: crate::functions::scope(a, modes)?, subject: Subject::Source,
+                    acts: vec![(When::compile(&when, support, &mut bind)?, Rule::prevent(prevention, support, &mut linked(support))?)],
+                })
+            })());
         }
         if let Some(payment) = Rule::attack_payment(a, support, &mut linked(support)) {
             return Some((|| {
@@ -312,6 +320,21 @@ impl Restriction {
             }
             Ok(Restriction { scope, subject, acts })
         })())
+    }
+}
+
+/// The sentence a row says after the modifiers that lead it ("As long as …,", "During your
+/// turn,"), and when each of them says it holds.
+fn led_by(row: &ir::Sentence) -> (&ir::Sentence, Vec<crate::statement::When<'_>>) {
+    let (mut row, mut when) = (row, Vec::new());
+    loop {
+        match row {
+            ir::Sentence::Led { lead: ir::Lead::Modifier(ir::Modifier::AsLongAs(c) | ir::Modifier::If(c)), .. } => when.push(crate::statement::When::AsLongAs(c)),
+            ir::Sentence::Led { lead: ir::Lead::Modifier(ir::Modifier::During(d)), .. } => when.push(crate::statement::When::During(d)),
+            _ => return (row, when),
+        }
+        let ir::Sentence::Led { rest, .. } = row else { unreachable!() };
+        row = rest;
     }
 }
 
