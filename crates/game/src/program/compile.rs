@@ -1743,6 +1743,9 @@ fn text_steps<'a>(effect: &'a Effect, support: &Support<'_>) -> Res<Vec<TextStep
                 let (who, exiled) = crate::restrict::Rule::exiled_instead_of(rule).expect("read as one");
                 out.push(TextStep::ExiledInstead(who, exiled));
             }
+            // "If Nexus of Fate would be put into a graveyard from anywhere, …": a static
+            // ability of the card (113.6), registered as its replacement, not an instruction
+            Sentence::Static(rule) if crate::replace::own_graveyard_replacement(rule) => {}
             Sentence::Static(rule) if next_time_prevention(rule).is_some() => {
                 let (source, to, kind) = next_time_prevention(rule).expect("matched");
                 out.push(TextStep::NextTime(source, to, kind));

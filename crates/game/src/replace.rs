@@ -537,7 +537,14 @@ fn elsewhere(a: &Ability, support: &Support<'_>) -> Option<Res<Replacement>> {
     use ir::{Domain, EventAction, ObjectSet, Whose};
     use ir::statics::{Static, Substitute};
     let Ability::Text(Effect(sentences)) = a else { return None };
-    let Some(Sentence::Static(statement)) = sentences.first() else { return None };
+    // "Take an extra turn after this one. If Nexus of Fate would be put into a graveyard from
+    // anywhere, …": the last sentence of a spell's text, a static ability of the card that
+    // functions in every zone (113.6), its own
+    let (statement, sentences) = match sentences.as_slice() {
+        [Sentence::Static(statement), ..] => (statement, sentences.as_slice()),
+        [.., Sentence::Static(statement)] if own_graveyard_replacement(statement) => (statement, std::slice::from_ref(sentences.last().expect("matched"))),
+        _ => return None,
+    };
     let Static::Replacement(r) = statement.as_ref() else { return None };
     let event = r.single_event()?;
     if r.next_time || r.this_turn || r.while_.is_some() || event.counted() || event.during.is_some()
@@ -605,6 +612,14 @@ fn elsewhere(a: &Ability, support: &Support<'_>) -> Option<Res<Replacement>> {
         _ => unreachable!("the event was matched above"),
     }))();
     Some(moved.map(|moved| Replacement::Elsewhere { moved, instead, gain, then }))
+}
+
+/// "If this card would be put into a graveyard from anywhere, …": a replacement of where the
+/// card itself goes, said in its own text.
+pub(crate) fn own_graveyard_replacement(statement: &ir::Static) -> bool {
+    let ir::Static::Replacement(r) = statement else { return false };
+    r.single_event().is_some_and(|event| matches!(event.subjects.as_slice(), [who] if who.quant == Quant::Definite(Ref::This))
+        && matches!(event.actions.as_slice(), [ir::EventAction::PutIntoGraveyard { from: None, .. }]))
 }
 
 /// Discard replaces only this card's destination, not the discard itself. The
