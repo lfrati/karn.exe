@@ -1624,6 +1624,7 @@ mod tests {
             "You get {E}{E}",
             "You get an experience counter",
             "Create a token that's a copy of target artifact",
+            "For each opponent, create a token that's a copy of ~ that attacks that opponent this turn if able",
             "You may have it deal 2 damage to target creature",
             "Put a number of +1/+1 counters equal to its power on it",
             "Target opponent reveals their hand",

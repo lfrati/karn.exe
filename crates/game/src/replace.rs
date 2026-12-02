@@ -766,6 +766,8 @@ pub(crate) struct Entry {
     pub enters_prepared: bool,
     pub attached_to: Option<Target>,
     pub attacking: Option<Target>,
+    /// Required to attack one of these that turn, if able (702.141a, 508.1d).
+    pub must_attack: Option<crate::creation::Defending>,
     pub tapped: bool,
     /// The counters it enters with, by kind.
     pub counters: Vec<(String, u32)>,
@@ -975,6 +977,8 @@ pub(crate) struct Choices {
     pub choose_defender: bool,
     /// Of what its controller chooses it attacks, what the effect that made it allows (508.4).
     pub defending: Option<crate::creation::Defending>,
+    /// What it attacks that turn if able, as the effect that made it says (702.141a).
+    pub must_attack: Option<crate::creation::Defending>,
     pub arrivals: Vec<Enters>,
     pub values: Vec<Record>,
     /// What a replacement being applied asks next (614.12a): asked of it as it began, not
@@ -1227,6 +1231,7 @@ impl Game {
         let mut entry = Entry::default();
         entry.attached_to = chosen.attached_to;
         entry.attacking = chosen.attacking;
+        entry.must_attack = chosen.must_attack.clone();
         if let Some(object) = object {
             let ctx = Ctx::new(controller, object);
             for arrival in &chosen.arrivals {

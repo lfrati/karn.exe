@@ -317,10 +317,14 @@ pub enum Action {
     /// "create a token that's a copy of target creature" (707.2); "two tokens", "a tapped token".
     /// `attacking`: "a tapped and attacking token" (508.4). `defender`: what it is attacking,
     /// where the effect says ("that's tapped and attacking that player or a planeswalker they
-    /// control"); none, its controller chooses (508.4).
+    /// control"); none, its controller chooses (508.4). `must_attack`: "a token that's a copy of
+    /// this card that attacks that opponent this turn if able" (702.141a): it enters as usual,
+    /// and is required to attack that player that turn (508.1d).
     CreateCopy { count: Amount, tapped: bool, attacking: bool, of: Box<Selector>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        defender: Option<Box<Objects>> },
+        defender: Option<Box<Objects>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        must_attack: Option<Box<Objects>> },
     /// "have it deal 2 damage to target creature": the actor has another object or player act.
     Have { who: Box<Selector>, action: Box<Action> },
     /// A static verb phrase: "has flying", "enters tapped", "costs {1} less to cast"

@@ -1811,6 +1811,7 @@ impl Game {
             self.alternative_resolved(id, permanent);
         }
         let attacking = entry.attacking;
+        let must_attack = entry.must_attack.clone();
         let frozen_counters = entry.frozen_counters.clone();
         let counters = match now {
             Some(now) if to == Zone::Battlefield => { self.record_control_entry(now); self.arrive(now, entry) },
@@ -1836,6 +1837,9 @@ impl Game {
             }
         }
         if let (Some(permanent), Some(defender)) = (now, attacking) { self.enter_attacking(permanent, defender); }
+        // "a token … that attacks that opponent this turn if able": the requirement the effect
+        // that made it puts on it, for that turn (702.141a, 508.1d)
+        if let (Some(permanent), Some(defending)) = (now.filter(|_| to == Zone::Battlefield), must_attack) { self.required_to_attack(permanent, defending); }
         // Entering counters and combat status are part of the entry event (122.6, 508.4).
         // Event-time characteristic history must observe the complete entrant.
         self.note(&moved);

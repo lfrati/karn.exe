@@ -34,6 +34,9 @@ enum Noun {
     Attached,
     You,
     In(expr::Set),
+    /// What an effect made a token to attack: these players, or a planeswalker they control
+    /// (702.141a).
+    Defending(crate::creation::Defending),
 }
 
 impl Noun {
@@ -59,6 +62,7 @@ impl Noun {
             }
             Noun::You => t == Target::Player(ctx.controller),
             Noun::In(set) => set.contains(game, ctx, locals, t),
+            Noun::Defending(defending) => defending.allows(game, t),
         }
     }
 
@@ -312,6 +316,11 @@ enum Says {
 pub struct Rule(Says);
 
 impl Rule {
+    /// "attacks that opponent this turn if able", said of a token as it is made (702.141a):
+    /// a requirement to attack one of these (508.1d).
+    pub(crate) fn must_attack(defending: crate::creation::Defending) -> Self {
+        Rule(Says::MustAttack(vec![Noun::Defending(defending)]))
+    }
     /// Recognize a per-attacker payment from typed grammar, checking that the payer and
     /// multiplier refer to precisely the creatures the prohibition describes.
     pub(crate) fn attack_payment(a: &Ability, support: &Support<'_>, bind: Bind<'_>) -> Option<Res<(ir::Subject, Self)>> {
@@ -887,6 +896,13 @@ impl Game {
     /// A resolving spell or ability puts a rule in force, said of these and lasting this
     /// long. `locals`: what its frame holds now, by slot, which is what the rule's
     /// descriptions read from then on.
+    /// "a token … that attacks that opponent this turn if able": the requirement the effect
+    /// that made it puts on it as it enters, for that turn (702.141a, 508.1d).
+    pub(crate) fn required_to_attack(&mut self, permanent: ObjId, defending: crate::creation::Defending) {
+        let ctx = Ctx::new(self.controller(permanent), permanent);
+        self.keep(ctx, Affected::Things(vec![Target::Object(permanent)]), Rule::must_attack(defending), Lifetime::ThisTurn, Vec::new());
+    }
+
     pub(crate) fn keep(&mut self, ctx: Ctx<'static>, affected: Affected, rule: Rule, lifetime: Lifetime, locals: Vec<Option<Value>>) {
         let untap_steps = (lifetime == Lifetime::NextUntap).then(Vec::new);
         // "this combat": the combat phase it is put in force in, or the next one (500.5a)

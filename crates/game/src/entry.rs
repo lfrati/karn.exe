@@ -37,6 +37,11 @@ impl EntryRequest {
         if let Self::Token { chosen, .. } = &mut self { chosen.defending = defending; }
         self
     }
+    /// What it attacks that turn if able, as the effect that made it says (702.141a).
+    pub(crate) fn must_attack(mut self, defending: Option<crate::creation::Defending>) -> Self {
+        if let Self::Token { chosen, .. } = &mut self { chosen.must_attack = defending; }
+        self
+    }
     /// A token put onto the battlefield attached to this (303.4f): an Aura's choice made by
     /// the effect, its legality checked as it enters (303.4i).
     pub(crate) fn attached(mut self, to: Option<Target>) -> Self {
@@ -167,6 +172,7 @@ impl Game {
         let mut entry = Entry::default();
         entry.attached_to = chosen.attached_to;
         entry.attacking = chosen.attacking;
+        entry.must_attack = chosen.must_attack.clone();
         entry.values = chosen.values.clone();
         let ctx = Ctx::new(controller, card);
         for arrival in &chosen.arrivals { arrival.apply(self, &ctx, &mut entry); }
@@ -282,6 +288,7 @@ impl EntryEvent {
         entry.prepared = Some(on);
         entry.attached_to = chosen.attached_to;
         entry.attacking = chosen.attacking;
+        entry.must_attack = chosen.must_attack.clone();
         entry.tapped = tapped;
         entry.values = chosen.values;
         let ctx = Ctx::new(controller, on);
@@ -347,12 +354,14 @@ impl EntryEvent {
                 game.battlefield.push(self.on);
                 game.record_control_entry(self.on);
                 let attacking = self.entry.attacking;
+                let must_attack = self.entry.must_attack.clone();
                 let inventory = self.entry.frozen_counters.clone();
                 game.arrive(self.on, self.entry);
                 let created = Event::Created { token: self.on };
                 game.log.push(created.clone());
                 if let Some(inventory) = inventory { inventory.install(game,self.on); }
                 if let Some(defender) = attacking { game.enter_attacking(self.on, defender); }
+                if let Some(defending) = must_attack { game.required_to_attack(self.on, defending); }
                 game.note(&created);
                 Some(self.on)
             }

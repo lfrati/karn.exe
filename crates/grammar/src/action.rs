@@ -1279,22 +1279,32 @@ fn build(form: Form, base: &P<Action>) -> P<Action> {
     let copy = |number: Number, head: &P<(Amount, (bool, bool))>| v("creates", "create").then_keep(head)
         .then(&np(Verb::CreateCopy, Role::Of)).then(&crate::token::placement(number).opt()).map(
         |(((count, (tapped, attacking)), of), late)| match late {
-            None => Some(Action::CreateCopy { count, tapped, attacking, of: Box::new(of), defender: None }),
+            None => Some(Action::CreateCopy { count, tapped, attacking, of: Box::new(of), defender: None, must_attack: None }),
             Some((late_tapped, ir::token::Combat::Attacking(Some(who)))) if !tapped && !attacking =>
-                Some(Action::CreateCopy { count, tapped: late_tapped, attacking: true, of: Box::new(of), defender: Some(who) }),
+                Some(Action::CreateCopy { count, tapped: late_tapped, attacking: true, of: Box::new(of), defender: Some(who), must_attack: None }),
             Some(_) => None,
         },
         |a| match a {
-            Action::CreateCopy { count, tapped, attacking, of, defender: None } => {
+            Action::CreateCopy { count, tapped, attacking, of, defender: None, must_attack: None } => {
                 Some((((count.clone(), (*tapped, *attacking)), (**of).clone()), None))
             }
-            Action::CreateCopy { count, tapped, attacking: true, of, defender: Some(who) } => {
+            Action::CreateCopy { count, tapped, attacking: true, of, defender: Some(who), must_attack: None } => {
                 Some((((count.clone(), (false, false)), (**of).clone()), Some((*tapped, ir::token::Combat::Attacking(Some(who.clone()))))))
             }
             _ => None,
         },
     );
-    let create_copy = alt("create copy", vec![copy(Number::Sg, &one_copy), copy(Number::Pl, &copies)]);
+    // "create a token that's a copy of this card that attacks that opponent this turn if
+    // able" (702.141a): it enters as usual, with a requirement to attack that player (508.1d)
+    let copy_if_able = v("creates", "create").skip(&lit("a token that's a copy of")).then_keep(&np(Verb::CreateCopy, Role::Of))
+        .skip(&lit("that attacks")).then(&crate::token::defenders()).skip(&lit("this turn if able")).map(
+            |(of, who)| Some(Action::CreateCopy { count: Amount::Const(1), tapped: false, attacking: false, of: Box::new(of), defender: None, must_attack: Some(Box::new(who)) }),
+            |a| match a {
+                Action::CreateCopy { count: Amount::Const(1), tapped: false, attacking: false, of, defender: None, must_attack: Some(who) } => Some(((**of).clone(), (**who).clone())),
+                _ => None,
+            },
+        );
+    let create_copy = alt("create copy", vec![copy(Number::Sg, &one_copy), copy(Number::Pl, &copies), copy_if_able]);
     // "create a token that's a copy of that card and that's tapped and attacking", "… that
     // card that's tapped and attacking": the state said after what is copied
     let create_copy_late = v("creates", "create")
@@ -1302,7 +1312,7 @@ fn build(form: Form, base: &P<Action>) -> P<Action> {
         .then_keep(&np(Verb::CreateCopy, Role::Of))
         .skip(&alt("late state", vec![lit("and that's tapped and attacking"), lit("that's tapped and attacking")]))
         .map(
-            |of| Some(Action::CreateCopy { count: Amount::Const(1), tapped: true, attacking: true, of: Box::new(of), defender: None }),
+            |of| Some(Action::CreateCopy { count: Amount::Const(1), tapped: true, attacking: true, of: Box::new(of), defender: None, must_attack: None }),
             |_: &Action| None,
         )
         .alias();

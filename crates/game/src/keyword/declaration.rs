@@ -349,7 +349,7 @@ pub(crate) fn declare(item: &KeywordInstance) -> Res<Declared> {
             let Some((cost, filter)) = cycling_cost(item) else { return refused(item) };
             generated(cycling(cost, filter), true, vec![Context::PrintedOnly])
         }
-        "Transmute" | "Scavenge" | "Reinforce" | "Embalm" | "Eternalize" => generated(ability(item)?, true, vec![Context::PrintedOnly]),
+        "Transmute" | "Scavenge" | "Reinforce" | "Embalm" | "Eternalize" | "Encore" => generated(ability(item)?, true, vec![Context::PrintedOnly]),
         "Unearth" => generated(ability(item)?, true, vec![Context::PrintedOnly, Context::PermanentsOnly]),
         // "Awaken N—[cost]" means "You may pay [cost] rather than pay this spell's mana cost
         // as you cast this spell" and "If this spell's awaken cost was paid, put N +1/+1

@@ -486,10 +486,11 @@ fn other_than_players(set: &ObjectSet) -> (ObjectSet, Vec<Selector>) {
 }
 
 /// "create a token that's tapped and attacking that player …": a creation whose tokens attack
-/// what it names (508.4).
+/// what it names (508.4), or must attack it that turn ("… that attacks that opponent this
+/// turn if able", 702.141a).
 fn attacking_that_player(action: &Action) -> bool {
     match action {
-        Action::CreateCopy { defender: Some(_), .. } => true,
+        Action::CreateCopy { defender: Some(_), .. } | Action::CreateCopy { must_attack: Some(_), .. } => true,
         Action::Create(tokens) => matches!(tokens.items.as_slice(), [ir::token::TokenSpec { combat: Some(ir::token::Combat::Attacking(Some(_))), .. }]),
         _ => false,
     }
@@ -2733,10 +2734,10 @@ impl Emit {
         match binder.each {
             Some(each) if players == action::Operand::Reference(each) => {
                 let players = action::Operand::Reference(binder.each_chosen.unwrap_or(each));
-                Ok(action::Defenders { players, planeswalkers, each: true })
+                Ok(action::Defenders { players, planeswalkers, each: true, if_able: false })
             }
             Some(_) => unsupported("for each player: tokens attacking other than that player"),
-            None => Ok(action::Defenders { players, planeswalkers, each: false }),
+            None => Ok(action::Defenders { players, planeswalkers, each: false, if_able: false }),
         }
     }
     fn chosen_copy_source(&mut self, of: &Selector, clause: &Clause, optional: bool, support: &Support<'_>, binder: &mut Binder) -> Res<action::Operand> {
@@ -5927,7 +5928,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 Some(action::Action::Create { players: e.clause_subject(clause, support, &mut binder)?,
                     tokens: vec![(action::Token::Copy { of: Box::new(from), changes: Vec::new() }, expr::Amount::constant(1), false)], attacking: false, attached: None, defenders: None })
             }
-            Action::CreateCopy { count, tapped, attacking, of, defender }
+            Action::CreateCopy { count, tapped, attacking, of, defender, must_attack }
                 if matches!(of.quant, Quant::Definite(Ref::This | Ref::Anaphor(ir::Anaphor::That | ir::Anaphor::It)) | Quant::Target(Count::Exactly(Amount::Const(1)) | Count::UpTo(Amount::Const(1))))
                     || (of.quant == Quant::Indefinite(Count::Exactly(Amount::Const(1)))
                         && (expr::linked_exile_filter(&of.set.filter).is_some() || chosen_on_resolution(&of.set) == Some(Zone::Battlefield))) => {
@@ -5953,6 +5954,13 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     return unsupported("tokens entering attacking: created by the controller, no per-member quantity");
                 }
                 let defenders = defender.as_deref().map(|who| e.defenders(who, support, &mut binder)).transpose()?;
+                // "that attacks that opponent this turn if able": it enters as usual, required
+                // to attack what it is made for (702.141a, 508.1d)
+                let defenders = match must_attack.as_deref() {
+                    Some(_) if defenders.is_some() => return unsupported("token copy: entering attacking and required to attack"),
+                    Some(who) => Some(action::Defenders { if_able: true, ..e.defenders(who, support, &mut binder)? }),
+                    None => defenders,
+                };
                 moves = true;
                 Some(action::Action::Create { players,
                     tokens: vec![(action::Token::Copy { of: Box::new(from), changes }, quantity(count, support, &binder)?, *tapped)], attacking: *attacking, attached: None, defenders })

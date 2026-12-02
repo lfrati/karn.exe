@@ -63,9 +63,11 @@ pub struct Matching { pub(super) of: Box<Operand>, pub(super) filter: Box<expr::
 /// "that's tapped and attacking that player or a planeswalker they control" (508.4): what a
 /// token entering attacking may attack, of these players. `each`: "for each opponent, create
 /// …": the tokens are made for each of these players, all at once, those made for one
-/// attacking that player or, with `planeswalkers`, a planeswalker they control.
+/// attacking that player or, with `planeswalkers`, a planeswalker they control. `if_able`:
+/// they enter as usual, and each attacks what it is made for that turn if able (702.141a,
+/// 508.1d).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Defenders { pub(super) players: Operand, pub(super) planeswalkers: bool, pub(super) each: bool }
+pub struct Defenders { pub(super) players: Operand, pub(super) planeswalkers: bool, pub(super) each: bool, pub(super) if_able: bool }
 
 /// A compiled player projection; construction stays with the typed result binder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -750,7 +752,7 @@ pub(super) fn evaluate(game: &Game, f: &Frame, action: &Action) -> crate::Res<pe
             // (508.4); "for each opponent": a creation for each of them, all at once
             let defending = match defenders {
                 None => vec![None],
-                Some(Defenders { players: named, planeswalkers, each }) => {
+                Some(Defenders { players: named, planeswalkers, each, .. }) => {
                     let named = players(game, f, named);
                     let of = |players: Vec<PlayerId>| Some(crate::creation::Defending { players, planeswalkers: *planeswalkers });
                     if *each { named.into_iter().map(|p| of(vec![p])).collect() } else { vec![of(named)] }
@@ -770,7 +772,8 @@ pub(super) fn evaluate(game: &Game, f: &Frame, action: &Action) -> crate::Res<pe
                 for p in &who {
                     let n = n.checked_for_actor(game, &f.ctx, f, *p)?;
                     let mut request=crate::creation::Request::new(*p,n,values.clone(),*tapped);
-                    request.choose_defender=*attacking;request.attached=attached;request.defending=defending.clone();
+                    request.choose_defender=*attacking;request.attached=attached;
+                    if defenders.as_ref().is_some_and(|d| d.if_able) { request.must_attack=defending.clone(); } else { request.defending=defending.clone(); }
                     requests.push(request);
                 }
             } }

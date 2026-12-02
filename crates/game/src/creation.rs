@@ -22,6 +22,8 @@ pub(crate) struct Request {
     pub choose_defender: bool,
     /// Of what its controller chooses it attacks, what the effect allows (508.4).
     pub defending: Option<Defending>,
+    /// What it attacks that turn if able, as the effect that made it says (702.141a, 508.1d).
+    pub must_attack: Option<Defending>,
     pub attached: Option<Target>,
 }
 /// "Attacking that player or a planeswalker they control": what a token put onto the
@@ -39,11 +41,11 @@ impl Defending {
 }
 impl Request {
     pub(crate) fn new(player:PlayerId,count:u32,values:crate::copy::Token,tapped:bool)->Self {
-        Self { player,count,values,tapped,attacking:None,choose_defender:false,defending:None,attached:None }
+        Self { player,count,values,tapped,attacking:None,choose_defender:false,defending:None,must_attack:None,attached:None }
     }
     fn entries(&self)->impl Iterator<Item=EntryRequest> + '_ {
         (0..self.count).map(|_|EntryRequest::token(self.player,self.values.clone(),self.tapped)
-            .attacking(self.attacking).choose_defender(self.choose_defender).defending(self.defending.clone()).attached(self.attached))
+            .attacking(self.attacking).choose_defender(self.choose_defender).defending(self.defending.clone()).must_attack(self.must_attack.clone()).attached(self.attached))
     }
 }
 
@@ -51,9 +53,9 @@ impl Request {
 /// A heterogeneous inventory retains each original specification; append-one currently
 /// refuses differing instruction sets rather than guessing which applies to the extra token.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Instructions { tapped:bool, attacking:Option<Target>, choose_defender:bool, defending:Option<Defending>, attached:Option<Target> }
+struct Instructions { tapped:bool, attacking:Option<Target>, choose_defender:bool, defending:Option<Defending>, must_attack:Option<Defending>, attached:Option<Target> }
 impl Request {
-    fn instructions(&self)->Instructions { Instructions {tapped:self.tapped,attacking:self.attacking,choose_defender:self.choose_defender,defending:self.defending.clone(),attached:self.attached} }
+    fn instructions(&self)->Instructions { Instructions {tapped:self.tapped,attacking:self.attacking,choose_defender:self.choose_defender,defending:self.defending.clone(),must_attack:self.must_attack.clone(),attached:self.attached} }
 }
 #[derive(Debug, Clone)]
 pub(crate) struct Event {
@@ -99,7 +101,7 @@ impl Replaced for Event {
             self.inventory.iter().try_fold(1u32,|total,r|total.checked_add(r.count))
                 .ok_or_else(||crate::Unsupported("token creation exceeds the engine numerical range".into()))?;
             let mut request=Request::new(self.player,1,values,instructions.tapped);
-            request.choose_defender=instructions.choose_defender;request.attached=instructions.attached;request.attacking=instructions.attacking;request.defending=instructions.defending.clone();
+            request.choose_defender=instructions.choose_defender;request.attached=instructions.attached;request.attacking=instructions.attacking;request.defending=instructions.defending.clone();request.must_attack=instructions.must_attack.clone();
             self.inventory.push(request);self.modified=true;return Ok(());
         };
         let counts=self.inventory.iter().map(|request|if scope.matches(&request.values) {

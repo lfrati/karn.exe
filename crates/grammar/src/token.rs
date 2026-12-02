@@ -146,14 +146,20 @@ fn selector() -> P<ir::Selector> {
 /// that opponent" (508.4: its controller chooses what it attacks unless the effect specifies),
 /// "that's blocking that creature" (506.3e). The late "tapped" is part of the phrase. Public so
 /// that other creations of tokens (copies) can say the same.
+/// What a token attacks, where the effect says: "that player or a planeswalker they control"
+/// (508.4), "that opponent" (702.141a): a player, or a permanent (planeswalker, battle).
+pub fn defenders() -> P<ir::Objects> {
+    let defender = |s: &ir::Selector| ir::lexicon::of_kind(s, ir::Verb::Attack.kinds(ir::Role::To));
+    crate::action::objects(&selector()).map(
+        move |s| ((s.items.len() == 1 || s.conj == ir::Conj::Or) && s.items.iter().all(defender)).then_some(s),
+        move |s: &ir::Objects| ((s.items.len() == 1 || s.conj == ir::Conj::Or) && s.items.iter().all(defender)).then(|| s.clone()),
+    )
+}
+
 pub fn placement(n: Number) -> P<(bool, Combat)> {
     let that = if n == Number::Sg { "that's" } else { "that are" };
     // what it attacks: a player, or a permanent (planeswalker, battle); what it blocks: a permanent
-    let defender = |s: &ir::Selector| ir::lexicon::of_kind(s, ir::Verb::Attack.kinds(ir::Role::To));
-    let defenders = crate::action::objects(&selector()).map(
-        move |s| ((s.items.len() == 1 || s.conj == ir::Conj::Or) && s.items.iter().all(defender)).then_some(s),
-        move |s: &ir::Objects| ((s.items.len() == 1 || s.conj == ir::Conj::Or) && s.items.iter().all(defender)).then(|| s.clone()),
-    );
+    let defenders = defenders();
     let attacking = move |tapped: bool| {
         let words = if tapped { "tapped and attacking" } else { "attacking" };
         lit(&format!("{that} {words}")).then_keep(&defenders.opt()).map(
