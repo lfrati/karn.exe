@@ -207,9 +207,34 @@ def deck_report(snapshot: list[dict], roster: list[dict], corpus: list[dict]) ->
     return counted, totals
 
 
+# the faces a card reaches only through another: the back face of a transforming card (712.2)
+# and the flipped half of a flip card (710.1), turned up only from the front
+REACHED_THROUGH_FRONT = ("transform", "flip")
+
+
+def playable(rows: dict) -> set:
+    """The admitted faces a card can reach: a back face reached only through its front (a
+    transforming or flip card's) or a melded card reached only through its two halves (712.4a)
+    counts only when what it is reached through is admitted too, as nothing else puts it in
+    play. A modal double-faced card's faces are independent (712.3) and count alone."""
+    admitted = {k for k, r in rows.items() if r["stage"] == "admitted"}
+    by_name = {r["name"]: k for k, r in rows.items() if r["face"] == 0}
+    def reached(k):
+        r = rows[k]
+        if r["face"] > 0 and r.get("layout") in REACHED_THROUGH_FRONT:
+            return (r["oracle_id"], 0) in admitted
+        halves = MELD_RESULTS.get(r["name"])
+        if halves is not None and r.get("layout") == "meld":
+            return all(by_name.get(half) in admitted for half in halves)
+        return True
+    return {k for k in admitted if reached(k)}
+
+
 def compare(baseline: list[dict], current: list[dict]) -> dict:
     """The admitted faces, and each face's stage and first refusal, of two snapshots of one
-    corpus."""
+    corpus. `admitted`, `newly_admitted` and `no_longer_admitted` count the faces a card can
+    reach (`playable`); `admitted_identical` is of every face's stage as the snapshot says it,
+    so that a change behind a refused front face still shows there."""
     key = lambda row: (row["oracle_id"], row["face"])
     before, after = {key(r): r for r in baseline}, {key(r): r for r in current}
     admitted = lambda rows: {k for k, r in rows.items() if r["stage"] == "admitted"}
@@ -218,10 +243,11 @@ def compare(baseline: list[dict], current: list[dict]) -> dict:
     return {
         "faces": [len(before), len(after)],
         "only_before": sorted(before.keys() - after.keys()), "only_after": sorted(after.keys() - before.keys()),
-        "admitted": [len(admitted(before)), len(admitted(after))],
+        "admitted": [len(playable(before)), len(playable(after))],
+        "admitted_unreachable": [len(admitted(before) - playable(before)), len(admitted(after) - playable(after))],
         "admitted_identical": admitted(before) == admitted(after) and before.keys() == after.keys(),
-        "newly_admitted": sorted(admitted(after) - admitted(before)),
-        "no_longer_admitted": sorted(admitted(before) - admitted(after)),
+        "newly_admitted": sorted(playable(after) - playable(before)),
+        "no_longer_admitted": sorted(playable(before) - playable(after)),
         "stage_or_reason_changed": [{"face": list(k), "before": [before[k]["stage"], before[k]["reason"]],
                                      "after": [after[k]["stage"], after[k]["reason"]]} for k in changed],
     }

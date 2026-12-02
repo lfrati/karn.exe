@@ -4,6 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import blocker_report
+from progress_dashboard import MELD_RESULTS
 
 
 def row(oracle_id, face, stage, blockers=(), unanalyzed=(), name=None):
@@ -73,6 +74,30 @@ class ReportTests(unittest.TestCase):
         self.assertFalse(diff["admitted_identical"])
         self.assertEqual(diff["newly_admitted"], [("c", 0)])
         self.assertEqual(diff["stage_or_reason_changed"][0]["before"], ["engine", "defense"])
+
+    def test_compare_counts_a_back_face_or_melded_card_only_with_what_it_is_reached_through(self):
+        def face(oracle_id, n, stage, layout, name=None):
+            return {**row(oracle_id, n, stage, [] if stage == "admitted" else [("engine", "x", None, ())], name=name), "layout": layout}
+        halves = MELD_RESULTS["Chittering Host"]
+        baseline = [face("t", 0, "engine", "transform"), face("t", 1, "engine", "transform"),
+                    face("f", 0, "engine", "flip"), face("f", 1, "engine", "flip"),
+                    face("m", 0, "engine", "modal_dfc"), face("m", 1, "engine", "modal_dfc"),
+                    face("h1", 0, "admitted", "meld", halves[0]), face("h2", 0, "engine", "meld", halves[1]),
+                    face("r", 0, "engine", "meld", "Chittering Host")]
+        # every back face and the melded card become admitted; no front face nor the other half
+        backs = {("t", 1), ("f", 1), ("m", 1), ("r", 0)}
+        current = [face(r["oracle_id"], r["face"], "admitted", r["layout"], r["name"]) if (r["oracle_id"], r["face"]) in backs else r for r in baseline]
+        diff = blocker_report.compare(baseline, current)
+        # only the modal double-faced card's back face is played on its own
+        self.assertEqual(diff["newly_admitted"], [("m", 1)])
+        self.assertEqual((diff["admitted"], diff["admitted_unreachable"]), ([1, 2], [0, 3]))
+        self.assertFalse(diff["admitted_identical"], "a change behind a refused front face still shows")
+        # once the fronts and the other half run, the faces reached through them count
+        fronts = {("t", 0), ("f", 0), ("h2", 0)}
+        running = [face(r["oracle_id"], r["face"], "admitted", r["layout"], r["name"]) if (r["oracle_id"], r["face"]) in fronts else r for r in current]
+        diff = blocker_report.compare(current, running)
+        self.assertEqual(diff["newly_admitted"], [("f", 0), ("f", 1), ("h2", 0), ("r", 0), ("t", 0), ("t", 1)])
+        self.assertEqual(diff["admitted_unreachable"], [3, 0])
 
 
 def deck(name, main, **parts):
