@@ -72,7 +72,7 @@ impl Game {
         // decision here. Procedures/prospective state are guarded before this function.
         let super::GameState { objects, players, battlefield, phased_out, exile, command, stack, until, combat, lasting, log,
             triggered, delayed, decision, this_turn, lookbacks, completed_choices,
-            defs: _, active: _, turn_schedule: _, starting_life: _, part: _, turn: _, monarch: _, another_cleanup: _, parts_begun: _,
+            defs: _, active: _, turn_schedule: _, starting_life: _, part: _, turn: _, monarch: _, day_night: _, another_cleanup: _, parts_begun: _,
             // the turn plan names phases and players, never objects; a skip effect keeps the
             // object whose effect it is, by which it is named (614.10, 616.1)
             plan: _, skips, skip_ids: _, ask_forced: _,

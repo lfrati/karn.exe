@@ -491,6 +491,8 @@ impl Game {
             Part::Untap => {
                 // first, phasing (502.1)
                 self.untap_step_phasing();
+                // second, day and night (502.2)
+                self.untap_step_day_night();
                 let untap: Vec<ObjId> =
                     self.battlefield.iter().copied().filter(|id| self.controller(*id) == self.active && !self.kept_tapped(*id)).collect();
                 // all at once: one event (502.3, 603.2c)

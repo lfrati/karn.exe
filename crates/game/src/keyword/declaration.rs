@@ -342,6 +342,9 @@ pub(crate) fn declare(item: &KeywordInstance) -> Res<Declared> {
         // whose permanent has it gets speed 1, a state-based action (704.5aa): asked of the
         // battlefield ([`crate::Game::starting_engines`])
         "Start Your Engines!" if plain => one(bf, Gives::Asked, vec![Context::PermanentsOnly]),
+        // what day and night ask of the battlefield, and of a double-faced card as it enters
+        // at night (702.145b-g): [`crate::day_night`]
+        "Daybound" | "Nightbound" if plain => one(bf, Gives::Asked, vec![Context::PermanentsOnly, Context::PrintedOnly]),
         "Rebound" if plain => Ok(Declared::new(vec![
             (stack, Gives::Asked),
             (stack, Gives::Destination { when: Departure::Resolution, to: Zone::Exile, then: Some(Then::Rebound) }),

@@ -162,6 +162,14 @@ game-serve and MGN's `additional`), the count carried onto the permanent, whose 
 makes that many token copies at once. A squad cost that is not mana alone (Ruthless Radrat,
 Thrill-Kill Disciple) and several squad instances (702.157b) remain refused.
 
+Day and night (731, 702.145) are a designation of the game (`crate::day_night`): a daybound
+permanent makes it day and a nightbound one, with no daybound, night (702.145d, g); the untap
+step's second part asks the previous turn's active player's casts (502.2); as it becomes night
+or day the daybound or nightbound permanents turn over, a daybound card enters transformed at
+night, and nothing else transforms them (702.145b-f). game-serve and MGN report it
+(`day_night`). Not yet read: "it becomes day/night" said by other effects (731.1) and triggers
+on day becoming night.
+
 #### Lane 2: deck closers (worktree `closers`)
 
 Mechanisms in the program and binding owner (`crates/game/src/program.rs` and `program/`),

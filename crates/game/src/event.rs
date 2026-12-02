@@ -160,6 +160,8 @@ pub enum Event {
     /// began, and nothing triggered at its beginning.
     Skipped { player: PlayerId, what: crate::turn::Occurrence, skip: crate::turn::SkipId },
     MonarchChanged { player: Option<PlayerId>, previous: Option<PlayerId> },
+    /// It became day or night (731.1); `was` is what it had been, if anything.
+    DayNight { now: crate::day_night::Time, was: Option<crate::day_night::Time> },
     /// A player's speed became this (702.179a, 702.179d).
     SpeedChanged { player: PlayerId, speed: u8, previous: Option<u8> },
     /// A player conceded the game (104.3a); [`Event::Lost`] follows.
@@ -186,6 +188,7 @@ impl Event {
             Event::Saddles { .. } => Verb::Saddle,
             Event::MonarchChanged { player: Some(_), .. } => Verb::BecomeMonarch,
             Event::MonarchChanged { player: None, .. } => return None,
+            Event::DayNight { .. } => return None,
             Event::Milled { .. } => Verb::Mill,
             Event::Revealed { .. } => Verb::Reveal,
             Event::Beheld { .. } => Verb::Behold,
@@ -323,7 +326,7 @@ impl crate::retention::Trace for Event {
             Self::BecameBlocked { attacker } => attacker.trace(visit),
             Self::BecameBlocking { blocker } => blocker.trace(visit),
             Self::CrimeCommitted { .. } | Self::EvidenceCollected { .. } | Self::Discovered { .. } | Self::Shuffled { .. } | Self::Arranged { .. } | Self::LifeGained { .. } | Self::LifeLost { .. }
-            | Self::MonarchChanged { .. } | Self::SpeedChanged { .. } | Self::AttackersDeclared { .. } | Self::TurnBegan { .. } | Self::Began { .. } | Self::Skipped { .. } | Self::Conceded { .. } | Self::Lost { .. } => {},
+            | Self::MonarchChanged { .. } | Self::DayNight { .. } | Self::SpeedChanged { .. } | Self::AttackersDeclared { .. } | Self::TurnBegan { .. } | Self::Began { .. } | Self::Skipped { .. } | Self::Conceded { .. } | Self::Lost { .. } => {},
         }
     }
 }

@@ -887,6 +887,8 @@ pub struct GameState {
     pub turn: u32,
     /// The sole player with the monarch designation (725.1), if established.
     pub monarch: Option<PlayerId>,
+    /// Day or night, once the game has become either (731.1).
+    pub day_night: crate::day_night::DayNight,
     /// Players received priority in this cleanup step, so another follows it (514.3a).
     pub(crate) another_cleanup: bool,
     /// How many steps and main phases have begun this game: which occurrence of one the game
@@ -1198,6 +1200,7 @@ impl Game {
                 part: Part::PrecombatMain,
                 turn: 1,
                 monarch: None,
+                day_night: crate::day_night::DayNight::default(),
                 another_cleanup: false,
                 parts_begun: 0,
                 plan: crate::turn::TurnPlan::at(1, Part::PrecombatMain, 0),
@@ -2314,6 +2317,15 @@ impl Game {
     pub fn transform(&mut self, object: ObjId, since: Option<u32>) -> bool {
         let o = self.obj(object);
         if o.zone != Zone::Battlefield || since.is_some_and(|put| o.transformed_at > put) { return false; }
+        // it can't transform except due to its daybound or nightbound ability (702.145b, e)
+        if self.has(object, "Daybound") || self.has(object, "Nightbound") { return false; }
+        self.turn_over(object)
+    }
+    /// Turn a permanent to its other face (701.27a), as [`Game::transform`] does once what
+    /// may transform it has been asked.
+    pub(crate) fn turn_over(&mut self, object: ObjId) -> bool {
+        let o = self.obj(object);
+        if o.zone != Zone::Battlefield { return false; }
         // A face-down permanent has no other face to turn to (708.2a, 701.27c).
         if matches!(o.face, crate::face::Face::Down(_)) { return false; }
         let turned = !o.transformed;
@@ -2532,6 +2544,12 @@ impl Game {
     pub(crate) fn advance_state_based(&mut self, mut state: StateBased) -> bool {
         let parent = self.procedures.len();
         loop {
+            // daybound and nightbound act at once, not as state-based actions, but whenever
+            // these are checked (702.145c-g)
+            if state.batch.is_none() && self.day_night_check() {
+                state.changed = true;
+                self.check_triggers();
+            }
             let batch = state.batch.get_or_insert_with(|| self.sba_batch());
             let apnap = |player: PlayerId| (player + self.players.len() - self.active) % self.players.len();
             if let Some((player, object)) = batch.commander_returns.first()

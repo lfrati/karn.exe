@@ -230,6 +230,8 @@ impl Payment {
                 game.suspend_cast_completed(self.player, self.source);
                 game.record_completed_cast(self.source, self.player)?;
                 let cast = Event::Cast { spell: self.source, by: self.player };
+                // what the next untap step asks of this turn (502.2)
+                game.count_cast(self.player);
                 game.note(&cast);
                 game.log.push(cast);
                 game.announcement_crime(self.player, self.source);

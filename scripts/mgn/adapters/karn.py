@@ -90,7 +90,7 @@ VALUE_KINDS = {"color": "color", "creature_type": "creature_type", "card_name": 
 # color of your choice", "from artifacts or ..." (702.16a)
 QUALITIES = ("colorless", "artifacts")
 # facts of the projection the engine does not model at all: declared once, never defaulted
-UNSUPPORTED_FACTS = ["game.initiative", "game.day_night", "players.*.designations",
+UNSUPPORTED_FACTS = ["game.initiative", "players.*.designations",
                      "objects.*.flipped", "objects.*.phased_out", "objects.*.in_combat"]
 MANA_TYPES = ("W", "U", "B", "R", "G", "C")
 # the steps of a turn after the precombat main phase that a position may be constructed in by
@@ -2961,7 +2961,7 @@ class KarnAdapter:
         state = {"turn": self._turn(), "pending": pending, "result": self._result(), "players": self._players(), "zones": {}, "objects": {}}
         if self.tier == 2:
             monarch = self.state.get("monarch")
-            state["game"] = {"monarch": self.seats[monarch] if monarch is not None else None, "initiative": None, "day_night": None}
+            state["game"] = {"monarch": self.seats[monarch] if monarch is not None else None, "initiative": None, "day_night": self.state.get("day_night")}
         listings = {}
         for index, seat in enumerate(self.seats):
             listings[f"{seat}.library"] = list(self.libraries[index])

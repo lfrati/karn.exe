@@ -169,6 +169,8 @@ pub(crate) fn facts(game: &Game, e: &Event) -> Vec<Fact> {
         Event::Attached { .. } => Vec::new(), // attachment triggers are not accepted yet
         Event::Drew { player, card, ordinal, in_draw_step } => vec![Fact { ordinal: Some(*ordinal), in_draw_step: *in_draw_step, ..Fact::new(Verb::Draw, Some(P(*player)), what(O(*card))) }],
         Event::MonarchChanged { player, .. } => player.iter().map(|p| Fact::new(Verb::BecomeMonarch, Some(P(*p)), vec![])).collect(),
+        // "whenever day becomes night or night becomes day" is not read yet
+        Event::DayNight { .. } => Vec::new(),
         Event::Plotted { player, card } => vec![Fact::new(Verb::Plot, Some(P(*player)), what(O(*card)))],
         Event::Foretold { player, card } => vec![Fact::new(Verb::Foretell, Some(P(*player)), what(O(*card)))],
         // each creature crews the Vehicle (702.122b); the Vehicle becomes crewed once, as its

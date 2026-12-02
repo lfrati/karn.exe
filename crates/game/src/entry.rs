@@ -154,6 +154,12 @@ impl Game {
         let transformed = chosen.transformed;
         let o = self.obj(card);
         let back = transformed || ((o.transformed || o.cast_as==crate::card::CastAs::Face(1)) && (o.zone == Zone::Stack || o.zone == Zone::Gone && o.token()));
+        // at night a double-faced daybound card or token enters transformed (702.145b)
+        let back = back || match (o.card, &o.token_faces) {
+            (Some(index), _) => self.enters_at_night(Some(&self.defs[index]), self.defs[index].back.is_some()),
+            (None, Some(faces)) => self.enters_at_night(faces.front.definition(self), faces.back.is_some()),
+            (None, None) => false,
+        };
         let chars = if let Some(index) = o.card {
             let def = &self.defs[index];
             if back { def.back()?.chars() } else { def.room(self.entering_unlocked(card)).chars() }

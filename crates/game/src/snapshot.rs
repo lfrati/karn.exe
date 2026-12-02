@@ -211,6 +211,8 @@ pub struct Snapshot {
     pub viewer: Option<PlayerId>,
     pub turn: u32,
     pub monarch: Option<PlayerId>,
+    /// Day or night, if the game has become either (731.1).
+    pub day_night: Option<crate::day_night::Time>,
     pub part: Part,
     pub active: PlayerId,
     pub priority: PlayerId,
@@ -310,6 +312,7 @@ impl Snapshot {
             publicly_revealed,
             turn: g.turn,
             monarch: g.monarch,
+            day_night: g.day_night(),
             part: g.part,
             active: g.active,
             priority: g.priority,
