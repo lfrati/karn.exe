@@ -123,7 +123,8 @@ fn r109_5_klaw_counts_its_controllers_graveyard() {
 // This creature deals X damage to any target, where X is the number of cards revealed this way.")
 // and holds Lightning Bolt and Shock.
 // When: player 0 activates it at player 1, revealing none; on another board, both.
-// Expect: none deals 0 (its ruling): 20; both deal 2: 18.
+// Expect: none deals 0 (its ruling): 20; both deal 2: 18; the cards revealed stay in the hand, and
+// player 0 is dealt nothing.
 #[test]
 fn r701_20a_cinder_seer_deals_as_many_as_it_reveals_even_none() {
     for reveal in [false, true] {
@@ -134,5 +135,6 @@ fn r701_20a_cinder_seer_deals_as_many_as_it_reveals_even_none() {
         let Boundary::Question(0, Asked::Select { among, .. }) = t.settle() else { panic!("player 0 chooses: {:?}", t.asked()) };
         t.answer(0, Answer::Objects(if reveal { among } else { vec![] })).unwrap().resolve();
         cite!(["701.20a", "107.3"]; case: reveal; assert_eq!(t.g.players[1].life, if reveal { 18 } else { 20 }));
+        cite!(["701.20a"]; case: reveal; assert_eq!((t.g.players[0].hand.len(), t.g.players[0].life), (2, 20)));
     }
 }

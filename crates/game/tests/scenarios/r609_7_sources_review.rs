@@ -30,26 +30,33 @@ fn ping_then_murder(t: &mut T, p: usize, at: Target) {
 // Rules: 113.7a, 609.7, 615.1
 // Given: Luminesce ("Prevent all damage that black sources and red sources would deal this
 // turn.") has resolved; player 0 controls Prodigal Pyromancer (red); player 1 holds Murder.
-// When: the Pyromancer pings player 1, and player 1 Murders it in response.
-// Expect: the ability's source is the Pyromancer as it last existed, red: the 1 is prevented.
+// When: the Pyromancer pings player 1, and player 1 Murders it in response; on another board, the
+// same without Luminesce.
+// Expect: the ability's source is the Pyromancer as it last existed, red: the 1 is prevented, 20;
+// without Luminesce the ability still resolves, 19.
 #[test]
 fn r113_7a_luminesce_prevents_damage_from_an_ability_whose_red_source_has_left() {
-    let mut t = Board::new(2).fill(10).at(Part::PrecombatMain).hand(0, &["Luminesce"]).battlefield(0, &["Prodigal Pyromancer"]).hand(1, &["Murder"]).build();
-    t.mana(0, "{W}").cast(0, "Luminesce", vec![], mana_pool("W")).unwrap();
-    t.resolve();
-    ping_then_murder(&mut t, 0, Target::Player(1));
-    cite!(["113.7a", "609.7", "615.1"]; assert_eq!(t.g.players[1].life, 20));
+    for luminesce in [true, false] {
+        let mut t = Board::new(2).fill(10).at(Part::PrecombatMain).hand(0, &["Luminesce"]).battlefield(0, &["Prodigal Pyromancer"]).hand(1, &["Murder"]).build();
+        if luminesce {
+            t.mana(0, "{W}").cast(0, "Luminesce", vec![], mana_pool("W")).unwrap();
+            t.resolve();
+        }
+        ping_then_murder(&mut t, 0, Target::Player(1));
+        cite!(["113.7a", "609.7", "615.1"]; case: luminesce; assert_eq!(t.g.players[1].life, if luminesce { 20 } else { 19 }));
+    }
 }
 
 // Rules: 609.7, 120.3
 // Given: player 0 controls Phyrexian Obliterator (5/5; "Whenever a source deals damage to this
-// creature, that source's controller sacrifices that many permanents."); player 1 controls three
-// Islands and a Swamp and holds Lightning Bolt.
+// creature, that source's controller sacrifices that many permanents.") and two Swamps; player 1
+// controls three Islands and a Swamp and holds Lightning Bolt.
 // When: player 1 Bolts the Obliterator.
-// Expect: the Bolt is the source, player 1 its controller: player 1 sacrifices three permanents.
+// Expect: the Bolt is the source, player 1 its controller: player 1 sacrifices three permanents,
+// and player 0 none.
 #[test]
 fn r609_7_obliterator_makes_a_spells_controller_sacrifice() {
-    let mut t = Board::new(2).fill(10).at(Part::PrecombatMain).battlefield(0, &["Phyrexian Obliterator"]).battlefield(1, &["Island", "Island", "Island", "Swamp"])
+    let mut t = Board::new(2).fill(10).at(Part::PrecombatMain).battlefield(0, &["Phyrexian Obliterator", "Swamp", "Swamp"]).battlefield(1, &["Island", "Island", "Island", "Swamp"])
         .hand(1, &["Lightning Bolt"]).build();
     let obliterator = t.find_in_battlefield("Phyrexian Obliterator");
     t.g.act(0, Move::Pass).unwrap();
@@ -63,8 +70,8 @@ fn r609_7_obliterator_makes_a_spells_controller_sacrifice() {
             Some(other) => panic!("unexpected {other:?}"),
         }
     }
-    let left = t.g.battlefield.iter().filter(|o| t.g.controller(**o) == 1).count();
-    cite!(["609.7", "120.3"]; assert_eq!(left, 1));
+    let left = |p: usize| t.g.battlefield.iter().filter(|o| t.g.controller(**o) == p).count();
+    cite!(["609.7", "120.3"]; assert_eq!((left(0), left(1)), (3, 1)));
     assert_eq!(t.g.obj(obliterator).damage, 3);
 }
 

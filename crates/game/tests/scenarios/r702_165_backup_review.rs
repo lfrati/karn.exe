@@ -21,7 +21,7 @@ fn granted(t: &T, o: ObjId) -> [bool; 3] { ["Flying", "First strike", "Lifelink"
 // on the battlefield.").
 // When: player 0 casts Clone as a copy of the Valkyrie; its backup trigger targets the Bears.
 // Expect: the copy has backup and the abilities printed below it: the Bears get a +1/+1 counter
-// and flying, first strike and lifelink.
+// and flying, first strike and lifelink; neither the copy nor the Valkyrie gets a counter.
 #[test]
 fn r702_165b_a_copy_of_a_backup_creature_grants_the_copied_abilities() {
     let mut t = Board::new(2).fill(10).at(Part::PrecombatMain).hand(0, &["Clone"]).battlefield(0, &["Boon-Bringer Valkyrie", "Grizzly Bears"]).build();
@@ -39,6 +39,8 @@ fn r702_165b_a_copy_of_a_backup_creature_grants_the_copied_abilities() {
     }
     cite!(["702.165b", "707.2"]; assert_eq!(plus(&t, bears), 1));
     cite!(["702.165b", "702.165a"]; assert_eq!(granted(&t, bears), [true; 3]));
+    let copy = *t.g.battlefield.iter().find(|o| **o != valkyrie && t.g.obj(**o).chars.name == "Boon-Bringer Valkyrie").expect("the copy");
+    cite!(["702.165a"]; assert_eq!((plus(&t, copy), plus(&t, valkyrie)), (0, 0)));
 }
 
 // Rules: 702.165d, 113.7a
