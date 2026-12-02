@@ -1195,6 +1195,42 @@ fn their(e: &mut Emit, clause: &Clause, support: &Support<'_>, binder: &mut Bind
     e.operand(&they, support, binder)
 }
 
+/// "Their hand and graveyard": the cards in each of those zones, one zone at a time.
+fn zone_by_zone(what: &ir::Objects) -> ir::Objects {
+    let mut out = ir::Objects { items: Vec::new(), ..what.clone() };
+    for item in &what.items {
+        match &item.set.zone {
+            Some(zone) if zone.zones.items.len() > 1 && zone.zones.conj == ir::Conj::And && zone.slice.is_none() && item.quant == Quant::The => {
+                for one in &zone.zones.items {
+                    let mut single = item.clone();
+                    if let Some(z) = &mut single.set.zone { z.zones.items = vec![*one]; }
+                    out.items.push(single);
+                }
+            }
+            _ => out.items.push(item.clone()),
+        }
+    }
+    out
+}
+
+/// "Each player … their hand and graveyard": what "their" says of each of a group of players
+/// is, all together, of every one of them. The cards with "their" owner said as that group;
+/// None where the subject is not a group of players or nothing says "their".
+fn each_their(subject: Option<&Subject>, what: &ir::Objects) -> Option<ir::Objects> {
+    let Some(Subject::Selector(group) | Subject::Each(group)) = subject else { return None };
+    if !matches!(group.quant, Quant::Each | Quant::All) || group.set.domain != Domain::Player || group.chooser.is_some() || group.random.is_some() { return None; }
+    let they = |s: &Selector| s.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::They)) && s.set == ObjectSet::of(Domain::Player);
+    let mut out = what.clone();
+    let mut said = false;
+    for item in &mut out.items {
+        if let Some(zone) = &mut item.set.zone && let Some(owner) = &mut zone.owner && they(owner) {
+            *owner = Box::new(Selector { quant: Quant::All, ..group.clone() });
+            said = true;
+        }
+    }
+    said.then_some(out)
+}
+
 fn single_actor(subject: Option<&Subject>) -> bool {
     match subject {
         None => true,
@@ -1914,7 +1950,10 @@ impl Emit {
                 let Some(owner) = zone.owner_of(ir::Zone::Hand).filter(|_| zone.slice.is_none()) else {
                     return unsupported("discard: only the acting player's whole hand");
                 };
-                if self.operand(owner, support, binder)? != players {
+                // "Each player discards their hand": the possessive is each acting player's,
+                // as "they" of a sacrifice is
+                let actors = owner.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::They)) && owner.set == ObjectSet::of(Domain::Player);
+                if !actors && self.operand(owner, support, binder)? != players {
                     return unsupported("discard: the named hand is not the acting player's");
                 }
                 let mut cards = selector.set.clone(); cards.zone = None;
@@ -5181,6 +5220,11 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             // Read the subject first: a nested target in "the owner of target
             // creature" supplies the following "it", and that owner is retained.
             e.clause_subject(clause, support, &mut binder)?;
+            // "Each player shuffles their hand and graveyard into their library": each one's
+            // own, which together are every such player's; each card goes to its owner's
+            // library, each shuffled (701.24a)
+            let each = each_their(clause.subject.as_ref(), what);
+            let what = &zone_by_zone(each.as_ref().unwrap_or(what));
             // Capture both the moved objects and their owners before moving anything (701.24).
             // Placement order is immaterial because each destination library is shuffled.
             let objects = e.objects(what, support, &mut binder)?;
@@ -5190,6 +5234,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             let named = match whose {
                 Whose::You => Some(action::Operand::Controller),
                 Whose::Player(player) => Some(e.operand(player, support, &mut binder)?),
+                Whose::Their if each.is_some() => Some(e.clause_subject(clause, support, &mut binder)?),
                 Whose::Their => Some(their(&mut e, clause, support, &mut binder)?),
                 _ => None,
             };
@@ -5707,6 +5752,12 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             Action::Exile(objects) if !objects.items.iter().any(|s| mention(s).is_some()) && objects.items.iter().all(|s| s.quant != Quant::The
                 || (s.set.domain == Domain::Card && s.set.zone.as_ref().is_some_and(|zone| zone.slice.is_none()))) => {
                 moves = true;
+                // "Target player exiles all land cards from their graveyard": the player is
+                // named first, whose "their" it is
+                if clause.subject.is_some() && single_actor(clause.subject.as_ref()) && !controller_only(clause.subject.as_ref())
+                    && objects.items.iter().all(|s| s.quant == Quant::All) {
+                    e.clause_subject(clause, support, &mut binder)?;
+                }
                 Some(action::Action::Move { groups: vec![(e.chosen_objects(objects, clause, optional, Verb::Exile, ir::Role::What, false, support, &mut binder)?, action::Destination::Zone(Zone::Exile))], said: ir::action::MoveVerb::Put })
             }
             Action::Destroy(objects) => {
@@ -5755,7 +5806,14 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     }
                     vec![e.select_permanents(selector, Who::Controller,
                         if matches!(act.action, Action::Tap(_)) { Verb::Tap } else { Verb::Untap }, support, &mut binder)?]
-                } else { e.objects(objects, support, &mut binder)? };
+                } else {
+                    // "Target player untaps all lands they control": the player is named first,
+                    // whose "they" it is; who taps or untaps changes nothing (701.26)
+                    if clause.subject.is_some() && single_actor(clause.subject.as_ref()) && !controller_only(clause.subject.as_ref()) {
+                        e.clause_subject(clause, support, &mut binder)?;
+                    }
+                    e.objects(objects, support, &mut binder)?
+                };
                 Some(action::Action::Tap { objects: operands, tapped: matches!(act.action, Action::Tap(_)) })
             },
             Action::DealDamage(hits) => {
