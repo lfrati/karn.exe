@@ -665,8 +665,11 @@ fn said(game: &Game, part: &crate::cost::Payment) -> String {
     }
 }
 
-/// What paying a cost in some order came to: the abilities that triggered meanwhile, each
-/// player's life, counters, pool, hand, graveyard and library, the permanents, and exile.
+/// What paying a cost in some order came to: the abilities that triggered meanwhile and the
+/// amount of the event each is about, each player's life, counters, pool, hand, graveyard and
+/// library, the permanents, exile, and what each permanent that left the battlefield was as it
+/// last existed there, which what triggered on its leaving may read (608.2h): a creature
+/// sacrificed after life is paid can have another power than one sacrificed before.
 /// An object is said as the object it was before the payment and how many zone changes on,
 /// since paying in another order gives the objects it moves their new identities in another
 /// sequence (400.7).
@@ -675,8 +678,14 @@ fn outcome(game: &Game, triggers: usize) -> Vec<String> {
     let canon = |mut id: ObjId| { let mut moves = 0u32; while let Some(before) = was.get(&id) { id = *before; moves += 1; } (id, moves) };
     let seq = |zone: &[ObjId]| zone.iter().map(|o| canon(*o)).collect::<Vec<_>>();
     let mut out: Vec<String> = game.triggered[triggers..].iter()
-        .map(|t| format!("{:?} {} {:?} {}", t.source.map(canon), t.controller, t.origin, t.index)).collect();
+        .map(|t| format!("{:?} {} {:?} {} {:?}", t.source.map(canon), t.controller, t.origin, t.index, t.bound.event_amount)).collect();
     out.sort();
+    let mut departed: Vec<String> = game.every_object().filter(|o| o.successor.is_some()).filter_map(|o| {
+        let last = o.last.as_ref()?;
+        Some(format!("{:?} {} {:?} {:?} {:?} {:?}", canon(o.id), last.controller, last.types, last.subtypes, last.colors, last.pt))
+    }).collect();
+    departed.sort();
+    out.extend(departed);
     for p in &game.players {
         // which cards are in a graveyard, not their order: cards paid by different components
         // keep the usual order there, as they did before the payer could order components
