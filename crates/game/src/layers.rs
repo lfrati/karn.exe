@@ -823,7 +823,7 @@ impl Seen {
 /// Is this act one that changes what its subject is while an effect lasts?
 pub(crate) fn changes(a: &Action) -> bool {
     matches!(a, Action::Gets { .. } | Action::Gains(_) | Action::SetStat { of: None, .. })
-        || matches!(a, Action::Static(s) if matches!(**s, StaticAct::Has(_) | StaticAct::Loses(_) | StaticAct::IsNot(Becoming::Is(_))))
+        || matches!(a, Action::Static(s) if matches!(**s, StaticAct::Has(_) | StaticAct::Loses(_) | StaticAct::IsNot(Becoming::Is(_)) | StaticAct::GetsAdditional { .. }))
         || matches!(a, Action::Is(Becoming::Is(_) | Becoming::Colors { .. } | Becoming::ChosenType(_)) | Action::Becomes(Becoming::Is(_) | Becoming::Colors { .. }))
 }
 

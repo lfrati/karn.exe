@@ -133,6 +133,11 @@ impl Change {
                 StaticAct::Has(granted) => gains(layers::granted_bound(granted, support, bind)?),
                 StaticAct::Loses(lost) => fixed(layers::lost(lost, support)?),
                 StaticAct::IsNot(Becoming::Is(c)) => fixed(vec![layers::not_types(c)?]),
+                // "gets an additional +1/+1": one more change to its power and toughness,
+                // beside another the text makes (613.4c)
+                StaticAct::GetsAdditional { power, toughness } => {
+                    vec![Change::Pt { power: Delta::compile(power, support, &mut *bind)?, toughness: Delta::compile(toughness, support, bind)? }]
+                }
                 other => return unsupported(format!("static: {}", name(other))),
             },
             other => return unsupported(format!("change: {}", name(other))),
