@@ -349,6 +349,9 @@ impl crate::program::expr::Locals for TargetValues<'_> {
 }
 struct TargetBinding<'a,'s>{support:&'a crate::select::Support<'s>,earlier:&'a [TargetSpec],reads:Vec<usize>,attached:bool,sentence:usize}
 impl crate::program::expr::Binding for TargetBinding<'_,'_> {
+    fn defending_player(&mut self)->Res<crate::program::expr::Subject>{
+        crate::program::input::Binding(self.support).defending_player()
+    }
     fn other_subject(&self) -> Option<crate::program::expr::Subject> {
         self.attached.then_some(crate::program::expr::Subject::Attached)
     }

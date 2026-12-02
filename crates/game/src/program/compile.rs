@@ -280,6 +280,10 @@ struct Binder {
 /// object quantity is not evaluated.
 struct Scoped<'a, 's> { binder: &'a Binder, support: &'a Support<'s>, actor: bool, object_actor: bool, to_players: bool }
 impl expr::Binding for Scoped<'_, '_> {
+    fn defending_player(&mut self) -> Res<expr::Subject> {
+        if self.support.spell_text() { return unsupported("defending player: of a spell's text"); }
+        Ok(expr::Subject::DefendingPlayer)
+    }
     fn cast_payment_available(&self) -> bool { true }
     fn singular_read(&self, subject: &expr::Subject) -> Res<()> {
         if matches!(subject, expr::Subject::Local(slot) if self.binder.created_groups.contains(slot)) {

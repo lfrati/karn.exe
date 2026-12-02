@@ -359,6 +359,10 @@ pub(super) fn stack_reference(support: &Support<'_>, selector: &Selector) -> Opt
 /// Earlier body-local results are unavailable at announcement and remain refused.
 pub(crate) struct Binding<'a, 's>(pub &'a Support<'s>);
 impl super::expr::Binding for Binding<'_, '_> {
+    fn defending_player(&mut self) -> Res<super::expr::Subject> {
+        if self.0.spell_text() { return unsupported("defending player: of a spell's text"); }
+        Ok(super::expr::Subject::DefendingPlayer)
+    }
     fn scalar(&mut self, r: &ir::reference::UnresolvedRef) -> Res<crate::binding::Scalar> {
         let (link,kind)=self.0.choice(r.expected)?;Ok(crate::binding::Scalar::Linked{link,kind})
     }

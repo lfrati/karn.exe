@@ -96,6 +96,9 @@ pub trait Binding {
         Subject::fixed(s)
     }
 
+    /// "Defending player": of an ability, not a spell's text (508.5).
+    fn defending_player(&mut self) -> Res<Subject> { unsupported("defending player: no ability in scope") }
+
     /// Characteristic amounts read from the named card preserve its earlier identity
     /// (608.2h). Other predicates/actions may name its completed public-zone successor.
     fn amount_subject(&mut self, s: &ir::Selector) -> Res<Subject> { self.subject(s) }
@@ -247,6 +250,9 @@ pub enum Subject {
     ControllerOf(Box<Subject>),
     OwnerOf(Box<Subject>),
     Attached,
+    /// "defending player", said by an attacking creature's ability: the player the creature
+    /// the occurrence names is attacking, else the one its source is (506.2, 508.5).
+    DefendingPlayer,
     LinkedExile(crate::binding::AbilityKey),
     /// The player a choice retained: "the chosen player" of "as this enters, choose a
     /// player" (607.2d). Nothing once that player has left the game (800.4a).
@@ -281,6 +287,7 @@ impl Subject {
             Quant::Definite(Ref::Either(items)) => Ok(Subject::Union(items.iter().map(|s|Self::compile_read(s,bind,amount)).collect::<Res<_>>()?)),
             Quant::Definite(Ref::This | Ref::You) => Subject::fixed(s),
             Quant::Definite(Ref::AttachedTo(_)) => Ok(Subject::Attached),
+            Quant::Definite(Ref::DefendingPlayer) if s.set == ir::ObjectSet::of(ir::Domain::Player) && s.chooser.is_none() && s.random.is_none() => bind.defending_player(),
             Quant::Definite(Ref::ControllerOf(of)) => Ok(Subject::ControllerOf(Box::new(Self::compile_read(of, bind, amount)?))),
             Quant::Definite(Ref::OwnerOf(of)) => Ok(Subject::OwnerOf(Box::new(Self::compile_read(of, bind, amount)?))),
             // "the chosen player": what this text chose, else the player chosen as the
@@ -324,6 +331,18 @@ impl Subject {
             },
             Subject::Source => ctx.source.into_iter().map(Target::Object).collect(),
             Subject::Attached => ctx.source.and_then(|source| game.obj(source).attached_to).into_iter().collect(),
+            Subject::DefendingPlayer => {
+                let mut of_subject = Vec::new();
+                for o in locals.input(Input::Subject).unwrap_or_default().iter().filter_map(|t| if let Target::Object(o) = t { Some(*o) } else { None }) {
+                    if let Some(player) = game.defending_player_of(o) && !of_subject.contains(&player) { of_subject.push(player); }
+                }
+                match of_subject.as_slice() {
+                    [player] => vec![Target::Player(*player)],
+                    // creatures attacking different players: the controller would choose one
+                    // (508.5a), which is not asked
+                    _ => ctx.source.and_then(|source| game.defending_player_of(source)).map(Target::Player).into_iter().collect(),
+                }
+            }
             Subject::LinkedExile(writer) => game.exiled_with.iter().filter_map(|(source, ability, card, generation)|
                 (Some(*source) == ctx.source && *ability == Some(ctx.link(writer.clone())) && *generation == ctx.link_generation
                     && game.linked_generation_live(*source, &ctx.link(writer.clone()), *generation)
@@ -371,7 +390,7 @@ impl Subject {
             Subject::Local(slot) => out.push(Scalar::Local { slot: *slot, kind: Kind::Subjects }),
             Subject::ControllerOf(of) | Subject::OwnerOf(of) | Subject::Commanders(of) => of.scalars(out),
             Subject::Chosen(scalar) => out.push(scalar.clone()),
-            Subject::Source | Subject::Controller | Subject::Actor | Subject::ObjectActor | Subject::Input(_) | Subject::MovedInput(_) | Subject::Attached | Subject::LinkedExile(_) => {}
+            Subject::Source | Subject::Controller | Subject::Actor | Subject::ObjectActor | Subject::Input(_) | Subject::MovedInput(_) | Subject::Attached | Subject::DefendingPlayer | Subject::LinkedExile(_) => {}
         }
     }
 }
