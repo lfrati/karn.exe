@@ -523,6 +523,12 @@ impl Game {
         (self.this_turn.draws[player], in_draw_step)
     }
 
+    /// Which draw of this draw step the player's next draw would be, as [`Self::note_draw`]
+    /// would count it: only the active player's draws in their draw step are counted.
+    pub(crate) fn next_draw_in_draw_step(&self, player: crate::PlayerId) -> Option<u32> {
+        (self.part == ir::Part::Draw && self.active == player).then(|| self.this_turn.draw_step + 1)
+    }
+
     /// A step or phase begins: each draw step, an extra one too, counts its own draws.
     pub(crate) fn forget_step(&mut self) { self.this_turn.draw_step = 0; }
 

@@ -188,8 +188,10 @@ impl Drawing {
                 let ctx = crate::select::Ctx::new(game.controller(*source), *source);
                 for (key, replacement) in game.replacements(*source) {
                     let id = ReplacementId::from_ability(*source, key.clone(), 0);
-                    if let Replacement::Draw { who, count } = replacement
+                    if let Replacement::Draw { who, count, except_in_draw_step } = replacement
                         && !self.applied.contains(&id)
+                        // "except the first one you draw in each of your draw steps"
+                        && except_in_draw_step.is_none_or(|n| game.next_draw_in_draw_step(player) != Some(n))
                         && who.is(game, &ctx.clone().with_key(key), Target::Player(player))
                     { options.push((id, Change::Draw(*count))); }
                 }

@@ -134,8 +134,13 @@ pub(crate) enum Replacement {
     /// Umbra armor (702.89a), the instance's part of its row: "If enchanted permanent would be
     /// destroyed, instead remove all damage marked on it and destroy this Aura."
     UmbraArmor(usize),
-    /// Replace each individual draw with this many draws by the same player (614.1a).
-    Draw { who: Noun, count: u32 },
+    /// "If an opponent would search a library, that player searches the top four cards of
+    /// that library instead": of a library they search, these players find only among its top
+    /// cards (701.23).
+    SearchTop { who: Noun, count: u32 },
+    /// Replace each individual draw with this many draws by the same player (614.1a),
+    /// "except the first one you draw in each of your draw steps": all but that one.
+    Draw { who: Noun, count: u32, except_in_draw_step: Option<u32> },
     /// The choice its permanent's controller makes as it enters (614.12a).
     AsEnters(Asked),
     CopyEntry(crate::copy::Entry),
@@ -283,8 +288,11 @@ impl Replacement {
         if let Some(cause) = discard_to_battlefield(a) {
             return Some(cause.map(|cause| Replacement::DiscardToBattlefield { cause }));
         }
-        if let Some((who, count)) = draw_replacement(a) {
-            return Some(Noun::compile(who, support).map(|who| Replacement::Draw { who, count }));
+        if let Some((who, count)) = search_top(a) {
+            return Some(Noun::compile(who, support).map(|who| Replacement::SearchTop { who, count }));
+        }
+        if let Some((who, count, except_in_draw_step)) = draw_replacement(a) {
+            return Some(Noun::compile(who, support).map(|who| Replacement::Draw { who, count, except_in_draw_step }));
         }
         if let Some((who, change)) = life_gain_change(a) {
             return Some(Noun::compile(who, support).map(|who| Replacement::LifeGain { who, change }));
@@ -407,6 +415,18 @@ impl Game {
     pub(crate) fn replacements(&self, source: ObjId) -> impl Iterator<Item = (AbilityKey, &Replacement)> {
         self.origins(source, crate::ability::View::Effective { membership_changed: self.membership_changed() }).into_iter().flat_map(move |(origin, def)|
             def.replacements.iter().filter_map(move |r| Some((AbilityKey { origin: origin.clone(), index: r.ability }, match r.result.as_ref().ok()? { Replacement::Solved(inner) if self.obj(source).solved => inner.as_ref(), Replacement::Solved(_) => return None, other => other }))))
+    }
+
+    /// How many of a library's top cards this player searching it may find among, when a
+    /// replacement says they search only those (701.23): the fewest any says.
+    pub(crate) fn searched_top(&self, player: PlayerId) -> Option<u32> {
+        self.battlefield.iter().flat_map(|source| {
+            let ctx = Ctx::new(self.controller(*source), *source);
+            self.replacements(*source).filter_map(move |(key, r)| match r {
+                Replacement::SearchTop { who, count } if who.is(self, &ctx.clone().with_key(key), Target::Player(player)) => Some(*count),
+                _ => None,
+            })
+        }).min()
     }
 
     /// This permanent's own preventions of the damage that would be dealt to it now (615.1):
@@ -575,10 +595,34 @@ fn discard_to_battlefield(a: &Ability) -> Option<Res<Option<expr::Controller>>> 
     Some(cause.set.controller.as_ref().map(expr::Controller::compile).transpose())
 }
 
+/// "If an opponent would search a library, that player searches the top four cards of that
+/// library instead": of whichever library, by the player described.
+fn search_top(a: &Ability) -> Option<(&Selector, u32)> {
+    use ir::statics::{Static, Substitute};
+    use ir::{Count, Domain, EventAction, ObjectSet};
+    let Ability::Text(Effect(sentences)) = a else { return None };
+    let [Sentence::Static(statement)] = sentences.as_slice() else { return None };
+    let Static::Replacement(r) = statement.as_ref() else { return None };
+    let event = r.single_event()?;
+    if r.next_time || r.this_turn || r.while_.is_some() || r.instead_first || event.counted() || event.during.is_some()
+        || event.condition.is_some() || event.cause.is_some() { return None; }
+    let [who] = event.subjects.as_slice() else { return None };
+    if who.set.domain != Domain::Player || who.quant != Quant::Indefinite(Count::Exactly(Amount::Const(1))) { return None; }
+    let a_library = |zone: &ir::selector::ZoneSpec| zone.zones.items == [ir::Zone::Library];
+    let [EventAction::Searches { zone }] = event.actions.as_slice() else { return None };
+    let any_player = Selector::new(Quant::Indefinite(Count::Exactly(Amount::Const(1))), ObjectSet::of(Domain::Player));
+    if !a_library(zone) || zone.slice.is_some() || zone.owner.as_deref() != Some(&any_player) { return None; }
+    let Substitute::Searches(instead) = &r.with else { return None };
+    let that = Selector::new(Quant::Definite(Ref::ThatZone), ObjectSet::of(Domain::Player));
+    if !a_library(instead) || instead.owner.as_deref() != Some(&that) { return None; }
+    let Some(ir::selector::Slice::Top(Amount::Const(count))) = instead.slice else { return None };
+    Some((who, count))
+}
+
 /// One unconditional individual draw replaced by a fixed number of draws (121.2, 614.1a).
 /// The body must draw for the same player; delayed, conditional and compound bodies remain
 /// explicit admission refusals, rather than partially executing their instructions.
-fn draw_replacement(a: &Ability) -> Option<(&Selector, u32)> {
+fn draw_replacement(a: &Ability) -> Option<(&Selector, u32, Option<u32>)> {
     use ir::statics::{Static, Substitute};
     use ir::{Count, Domain, EventAction, ObjectSet, Verb};
     let Ability::Text(Effect(sentences)) = a else { return None };
@@ -586,9 +630,13 @@ fn draw_replacement(a: &Ability) -> Option<(&Selector, u32)> {
     let Static::Replacement(r) = statement.as_ref() else { return None };
     let event = r.single_event()?;
     if r.next_time || r.this_turn || r.while_.is_some()
-        || event.counted() || event.during.is_some()
-        || event.nth_each_turn.is_some() || event.except_nth_in_step.is_some()
+        || event.during.is_some() || event.nth_each_turn.is_some()
         || event.condition.is_some() || event.cause.is_some() { return None; }
+    let except_in_draw_step = match event.except_nth_in_step {
+        None => None,
+        Some((n, ir::event::Step::Draw)) => Some(n),
+        Some(_) => return None,
+    };
     let card = Selector::new(Quant::Indefinite(Count::Exactly(Amount::Const(1))), ObjectSet::of(Domain::Card));
     if event.actions.as_slice() != [EventAction::does(Verb::Draw, card)] { return None; }
     let [who] = event.subjects.as_slice() else { return None };
@@ -600,7 +648,7 @@ fn draw_replacement(a: &Ability) -> Option<(&Selector, u32)> {
         || !rest.is_empty() || !body.rest.is_empty() || first.may { return None; }
     if !(first.mods.as_slice() == [Modifier::Instead] || r.instead_first && first.mods.is_empty()) { return None; }
     let Action::Draw(Amount::Const(count)) = first.action else { return None };
-    Some((who, count))
+    Some((who, count, except_in_draw_step))
 }
 
 /// An unconditional scaling of one player's life gain, keeping the recipient (119.10): read

@@ -34,13 +34,19 @@ impl Action {
     pub(super) fn begin(&self, searches: Vec<(PlayerId, PlayerId)>) -> Pending {
         Pending { player: searches.first().map_or(0, |(p, _)| *p), libraries: searches, choice: None, found: Vec::new() }
     }
-    fn choice(&self, game: &Game, frame: &Frame, whose: PlayerId) -> Choice {
+    /// `searcher` searches `whose` zones: of a library, only its top cards where a replacement
+    /// says so; the rest are not seen and can't be found (701.23).
+    fn choice(&self, game: &Game, frame: &Frame, searcher: PlayerId, whose: PlayerId) -> Choice {
         let p = &game.players[whose];
+        let library: Vec<ObjId> = match game.searched_top(searcher) {
+            Some(n) => game.top_cards(whose, n as usize),
+            None => p.library.clone(),
+        };
         let cards: Vec<_> = self.zones.iter().flat_map(|z| match z {
-            crate::Zone::Graveyard => p.graveyard.iter(),
-            crate::Zone::Hand => p.hand.iter(),
-            _ => p.library.iter(),
-        }).copied().filter(|o| game.is(Target::Object(*o), ir::Sort::Card)).collect();
+            crate::Zone::Graveyard => p.graveyard.clone(),
+            crate::Zone::Hand => p.hand.clone(),
+            _ => library.clone(),
+        }).filter(|o| game.is(Target::Object(*o), ir::Sort::Card)).collect();
         let among: Vec<_> = cards.iter().copied().filter(|o| self.set.contains(game, &frame.ctx, frame, *o)).collect();
         let min = if self.qualified { 0 } else { (self.min.evaluate(game, &frame.ctx, frame) as usize).min(among.len()) };
         let max = (self.max.evaluate(game, &frame.ctx, frame) as usize).min(among.len());
@@ -58,7 +64,7 @@ impl Pending {
         if self.choice.is_some() || self.libraries.is_empty() { return None; }
         let (player, whose) = self.libraries.remove(0);
         self.player = player;
-        let choice = action.choice(game, frame, whose);
+        let choice = action.choice(game, frame, player, whose);
         let Choice::Search { cards, .. } = &choice else { unreachable!() };
         let cards = cards.clone();
         self.choice = Some(choice);

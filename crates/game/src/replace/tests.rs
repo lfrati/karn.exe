@@ -182,10 +182,10 @@ fn r614_12a_a_kept_entry_choice_is_asked_with_its_number_counted() {
 #[test]
 fn r614_1a_draw_replacements_compile_once_and_refuse_unimplemented_qualifiers() {
     let reflection = card("Thought Reflection", "Enchantment", "If you would draw a card, draw two cards instead.", None);
-    assert!(matches!(replacement(&reflection), Replacement::Draw { who: Noun::You, count: 2 }));
+    assert!(matches!(replacement(&reflection), Replacement::Draw { who: Noun::You, count: 2, except_in_draw_step: None }));
     crate::play::check(&reflection).unwrap();
     let explicit = card("Explicit", "Enchantment", "If you would draw a card, you draw three cards instead.", None);
-    assert!(matches!(replacement(&explicit), Replacement::Draw { who: Noun::You, count: 3 }));
+    assert!(matches!(replacement(&explicit), Replacement::Draw { who: Noun::You, count: 3, except_in_draw_step: None }));
     crate::play::check(&explicit).unwrap();
     for text in [
         "If you would draw a card while you control a creature, draw two cards instead.",
