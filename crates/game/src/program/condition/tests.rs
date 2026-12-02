@@ -149,12 +149,12 @@ fn r119_1_compared_life_totals_stay_signed_and_keep_their_determiner() {
 fn what_is_not_asked_of_the_state_is_refused_as_the_text_is_lowered() {
     let (game, source, ctx) = game();
     let refused = |c: ir::Condition| compile(&game, source, &c).unwrap_err().0;
-    let and = ir::Condition::Controls {
+    let and_or = ir::Condition::Controls {
         player: Box::new(Selector::you()),
-        what: Coord { items: vec![count(Count::Exactly(n(1)), creatures()), count(Count::Exactly(n(1)), creatures())], conj: Conj::And },
+        what: Coord { items: vec![count(Count::Exactly(n(1)), creatures()), count(Count::Exactly(n(1)), creatures())], conj: Conj::AndOr },
         negated: false,
     };
-    assert_eq!(refused(and), "condition: control of a conjunction of noun phrases");
+    assert_eq!(refused(and_or), "condition: control of noun phrases joined by and/or");
     let it = Selector::new(Quant::Definite(Ref::Granting), ObjectSet::of(Domain::Permanent));
     assert_eq!(refused(ir::Condition::Is { what: Box::new(it), pred: Predicate::A(creatures()), negated: false }), "condition: is, of \"Definite\"");
     let this = Selector::new(Quant::Definite(Ref::This), ObjectSet::of(Domain::Permanent));

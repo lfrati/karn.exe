@@ -1,4 +1,4 @@
-//! Conditional noun-phrase alternatives execute; conjunctions remain an explicit admission gap.
+//! Conditional noun phrases: alternatives ask for either, conjunctions for each (608.2c).
 use game::{CardDef, Game, Move, Zone};
 use crate::support::cite;
 
@@ -16,9 +16,8 @@ fn gain(condition: &str, artifact: bool) -> i32 {
     g.players[0].life - 20
 }
 #[test]
-fn r608_2c_alternatives_run_and_conjunctions_are_refused() {
+fn r608_2c_alternatives_ask_for_either() {
     assert_eq!(gain("you control no creatures", false), 3);
     cite!(["608.2c"]; assert_eq!(gain("you control an artifact or an enchantment", false), 0));
     cite!(["608.2c"]; assert_eq!(gain("you control an artifact or an enchantment", true), 3));
-    assert_eq!(game::play::check(&definition("you control an artifact and an enchantment")).unwrap_err().0,"condition: control of a conjunction of noun phrases");
 }

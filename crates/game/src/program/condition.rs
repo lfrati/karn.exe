@@ -288,8 +288,10 @@ enum Asks {
     Outcome { paid: usize, possible: usize, outcome: ir::condition::Outcome },
     Coin { slot: usize, won: bool },
     /// "you control a Swamp", "you control no creatures", "an opponent controls two or more
-    /// artifacts": several noun phrases are alternatives.
-    Controls { players: Players, what: Vec<(expr::Set, Quantity)>, negated: bool },
+    /// artifacts": several noun phrases are alternatives, or with `all` each is asked of what
+    /// the player controls: "if you control an artifact and an enchantment", which one artifact
+    /// enchantment answers (Banishing Slash ruling).
+    Controls { players: Players, what: Vec<(expr::Set, Quantity)>, all: bool, negated: bool },
     /// "If you controlled that permanent": who controlled one object named before, as it
     /// last existed on the battlefield if it has left (608.2h).
     Controlled { players: Players, what: expr::Subject, negated: bool },
@@ -549,16 +551,19 @@ impl Asks {
                 Asks::Targets { what: expr::Subject::compile(what, &mut *bind)?, target: expr::Set::compile(&target.set, support, bind)? }
             }
             ir::Condition::Controls { player, what, negated } => {
-                // only alternatives run; "an artifact and an enchantment" is read, not run
-                if what.conj != ir::Conj::Or && what.items.len() > 1 {
-                    return unsupported("condition: control of a conjunction of noun phrases");
-                }
+                // "an artifact or an enchantment": either; "an artifact and an enchantment": each
+                let all = match what.conj {
+                    _ if what.items.len() <= 1 => false,
+                    ir::Conj::Or => false,
+                    ir::Conj::And => true,
+                    ir::Conj::AndOr => return unsupported("condition: control of noun phrases joined by and/or"),
+                };
                 let players = Players::compile(player, support, &mut *bind)?;
                 let mut said = Vec::new();
                 for s in &what.items {
                     said.push((expr::Set::controlled_root(&s.set, player, support, &mut *bind)?, Quantity::compile(&s.quant, support, &mut *bind)?));
                 }
-                Asks::Controls { players, what: said, negated: *negated }
+                Asks::Controls { players, what: said, all, negated: *negated }
             }
             ir::Condition::Exists { what } => {
                 Asks::Exists { what: expr::Set::compile_root(&what.set, support, &mut *bind)?, count: Quantity::compile(&what.quant, support, bind)? }
@@ -953,13 +958,13 @@ impl Asks {
                 let yes = |slot| matches!(locals.local(slot), Some(crate::binding::Value::Consent(true)));
                 match outcome { ir::condition::Outcome::Did => yes(*paid), ir::condition::Outcome::Didnt => !yes(*paid), ir::condition::Outcome::Couldnt => !yes(*possible) }
             }
-            Asks::Controls { players, what, negated } => {
+            Asks::Controls { players, what, all, negated } => {
                 let controls = |p: PlayerId| {
-                    let any = what.iter().any(|(set, count)| {
+                    let one = |(set, count): &(expr::Set, Quantity)| {
                         let controlled = ctx.permanents(game).iter().filter(|o| ctx.controlled_by(game, **o) == p && set.contains(game, ctx, locals, Target::Object(**o)));
                         count.is(game, ctx, locals, controlled.count())
-                    });
-                    any != *negated
+                    };
+                    (if *all { what.iter().all(one) } else { what.iter().any(one) }) != *negated
                 };
                 players.hold(players.players(game, ctx, locals).into_iter().map(controls))
             }
