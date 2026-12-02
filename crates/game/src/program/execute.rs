@@ -455,6 +455,7 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
                     game.obj(*now).zone != Zone::Gone && match from {
                         CastOrigin::Fixed(zone) => game.obj(*now).zone == *zone
                             && (*zone != Zone::Graveyard || game.players[player].graveyard.contains(now)),
+                        CastOrigin::Targeted(zone) => game.obj(*now).zone == *zone,
                         CastOrigin::Produced(slot) => f.cast_results.iter().any(|(out, arrived)| out == slot && arrived.contains(now)),
                         CastOrigin::Retained { original, .. } => action::moved(game, f, &[action::Operand::Reference(*original)]).contains(now),
                     } && faces(game, f, *now).is_none_or(|faces| !faces.is_empty())
@@ -476,7 +477,10 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
             if f.pending.is_none() {
                 for card in &left { if !game.offered(player, *card) {
                     let faces = faces(game, f, *card);
-                    let permission = game.offer(player, *card, *costs, rider.clone().map(|r| crate::permission::Rider { by: Some((f.ctx.source, f.ctx.ability.clone())), ..r }), ceiling.map(|slot| match f.slots[slot] { Some(Value::Number(n)) => n, _ => unreachable!("typed cast ceiling") }));
+                    let permission = game.offer(player, *card, *costs, rider.clone().map(|r| crate::permission::Rider {
+                        by: Some((f.ctx.source, f.ctx.ability.clone())),
+                        into: if r.into == crate::permission::Graveyard::Yours { crate::permission::Graveyard::Of(f.ctx.controller) } else { r.into },
+                        ..r }), ceiling.map(|slot| match f.slots[slot] { Some(Value::Number(n)) => n, _ => unreachable!("typed cast ceiling") }));
                     permission.haste = *haste;
                     permission.faces = faces;
                 } }

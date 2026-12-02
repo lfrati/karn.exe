@@ -230,6 +230,9 @@ pub enum CastOrigin {
     /// original survives a failed move; only this occurrence's public transitions
     /// may supply its successor (609.3, 400.7j).
     Retained { original: Slot, moved: Slot },
+    /// "Cast target instant card from a graveyard": a target, in the one zone its group may
+    /// target in, whoever's that zone is; a target gone from it is no longer legal (608.2b).
+    Targeted(Zone),
 }
 
 /// One instruction. Operands are slots; every slot an instruction reads is produced by an

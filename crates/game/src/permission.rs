@@ -108,6 +108,8 @@ impl Deadline {
 pub struct Rider {
     /// Empty for a singular identified "that spell"; otherwise the printed type filter.
     pub(crate) types: Vec<ir::CardType>,
+    /// Which graveyard it would be put into.
+    pub(crate) into: Graveyard,
     /// The object and ability whose effect made the offer, once it is made: the identity of
     /// the replacement effect the rider is (616.1). An identity label, owning nothing.
     pub(crate) by: Option<(Option<ObjId>, Option<crate::binding::AbilityKey>)>,
@@ -117,9 +119,21 @@ impl Rider {
     /// Is the spell, as it is about to leave the stack for its owner's graveyard, exiled
     /// instead?
     pub(crate) fn exiles(&self, game: &Game, spell: ObjId) -> bool {
+        if let Graveyard::Of(player) = self.into && game.obj(spell).owner != player { return false; }
         let seen = game.seen_for(spell, crate::layers::Aspect::Types);
         self.types.is_empty() || self.types.iter().any(|t| seen.is(*t))
     }
+}
+
+/// "… would be put into a graveyard", "… into your graveyard": a spell goes to its owner's
+/// graveyard (404.2), so "your graveyard" is of a spell you own only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Graveyard {
+    Any,
+    /// As written, before the offer is made.
+    Yours,
+    /// Of the player who was "you" as the offer was made.
+    Of(PlayerId),
 }
 
 /// When a permission lets its card be cast.

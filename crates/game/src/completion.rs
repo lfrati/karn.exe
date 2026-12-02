@@ -152,7 +152,7 @@ mod tests {
         crate::play::check(&d).unwrap();let mut g=Game::new(vec![d],2,20);let card=g.put(0,0,Zone::Hand);
         g.act(0,Move::WithBuyback(true,Box::new(Move::Cast{card,targets:vec![]}))).unwrap();let spell=g.stack[0];
         // Explicit typed fixture: test the three existing replacement roles without inventing a text producer.
-        g.obj_mut(spell).cast_rider=Some(crate::permission::Rider{types:vec![],by:None});(g,spell)
+        g.obj_mut(spell).cast_rider=Some(crate::permission::Rider{types:vec![],into:crate::permission::Graveyard::Any,by:None});(g,spell)
     }
     fn resolve(g:&mut Game){for _ in 0..2 {g.act(g.priority,Move::Pass).unwrap();}}
     #[test]

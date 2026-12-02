@@ -1335,32 +1335,42 @@ enum TextStep<'a> { Reflexive(&'a Sentence, &'a [Sentence], Option<&'a ir::Event
 /// "If an instant or sorcery spell cast this way would be put into your graveyard, exile it
 /// instead": the card types of the spells cast under the offer before it that are exiled
 /// instead of being put into their owner's graveyard (614.1a).
-fn cast_rider(rule: &ir::statics::Static) -> Option<Vec<ir::CardType>> {
+/// Its card types (none: any spell), whether it is a singular "that spell", and whether the
+/// graveyard is "your graveyard" rather than "a graveyard".
+fn cast_rider(rule: &ir::statics::Static) -> Option<(Vec<ir::CardType>, bool, bool)> {
     let ir::statics::Static::Replacement(r) = rule else { return None };
     if r.next_time || r.while_.is_some() || r.this_turn || r.instead_first { return None; }
     let p = r.single_event()?;
     if p.counted() || p.during.is_some() || p.condition.is_some() || p.cause.is_some() { return None; }
     let ([s], [ir::EventAction::PutIntoGraveyard { into, from: None }]) = (p.subjects.as_slice(), p.actions.as_slice()) else { return None };
-    if !crate::select::is_you(into) || !matches!(s.quant, Quant::Indefinite(Count::Exactly(Amount::Const(1))) | Quant::Definite(Ref::Anaphor(ir::Anaphor::That))) || s.set.domain != Domain::Spell
+    // "your graveyard", "a graveyard"
+    let yours = crate::select::is_you(into);
+    if !yours && (into.quant != Quant::Indefinite(Count::Exactly(Amount::Const(1))) || into.set != ObjectSet::of(Domain::Player) || into.chooser.is_some() || into.random.is_some()) { return None; }
+    if !matches!(s.quant, Quant::Indefinite(Count::Exactly(Amount::Const(1))) | Quant::Definite(Ref::Anaphor(ir::Anaphor::That | ir::Anaphor::Those))) || s.set.domain != Domain::Spell
         || s.set != (ObjectSet { filter: s.set.filter.clone(), ..ObjectSet::of(Domain::Spell) }) || s.chooser.is_some() || s.random.is_some() { return None; }
     // "an instant or sorcery spell", "cast this way"
     let ir::Filter::All(atoms) = &s.set.filter else { return None };
     let this_way = ir::Filter::Atom(Atom::Reference(UnresolvedRef { expected: Kind::Cards, form: RefForm::ActionResult, qualifiers: vec![Qualifier::ThisWay(Verb::Cast)] }));
-    let referred = s.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::That));
+    let referred = matches!(s.quant, Quant::Definite(Ref::Anaphor(_)));
     let type_of = |f: &ir::Filter| match f { ir::Filter::Atom(Atom::Type(t)) => Some(*t), _ => None };
-    let types = if referred && atoms.is_empty() { Vec::new() } else {
-        let [types, cast] = atoms.as_slice() else { return None };
-        if *cast != this_way { return None; }
-        match types {
-        ir::Filter::Any(arms) => arms.iter().map(type_of).collect::<Option<Vec<_>>>()?,
-        one => vec![type_of(one)?],
-    }};
+    let types = match atoms.as_slice() {
+        // "that spell", "those spells"
+        [] if referred => Vec::new(),
+        // "a spell cast this way"
+        [cast] if !referred && *cast == this_way => Vec::new(),
+        [types, cast] if *cast == this_way => match types {
+            ir::Filter::Any(arms) => arms.iter().map(type_of).collect::<Option<Vec<_>>>()?,
+            one => vec![type_of(one)?],
+        },
+        _ => return None,
+    };
+    let singular = s.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::That));
     // "exile it instead"
     let ir::statics::Substitute::Body(body) = &r.with else { return None };
     let ir::effect::Body { first: Clause { subject: None, may: false, also: false, first: ir::effect::Act { action: Action::Exile(it), mods, may: false }, rest }, rest: more } = body.as_ref() else { return None };
     let [it] = it.items.as_slice() else { return None };
-    (matches!(it.quant, Quant::Definite(Ref::Anaphor(ir::Anaphor::It))) && matches!(mods.as_slice(), [ir::effect::Modifier::Instead]) && rest.is_empty() && more.is_empty())
-        .then_some(types)
+    (matches!(it.quant, Quant::Definite(Ref::Anaphor(ir::Anaphor::It | ir::Anaphor::Them))) && matches!(mods.as_slice(), [ir::effect::Modifier::Instead]) && rest.is_empty() && more.is_empty())
+        .then_some((types, singular, yours))
 }
 
 /// Is the condition said of something the text names ("if it's blue", "if that creature is
@@ -2628,6 +2638,14 @@ impl Emit {
                 action::Place::Shared(zone) => *zone,
             })),
             Operand::Subject(expr::Subject::LinkedExile(_)) => Some(CastOrigin::Fixed(Zone::Exile)),
+            Operand::Targets(group) => {
+                let zones = &self.targets.get(*group)?.selector.set.zone.as_ref()?.zones.items;
+                match zones.as_slice() {
+                    [ir::Zone::Graveyard] => Some(CastOrigin::Targeted(Zone::Graveyard)),
+                    [ir::Zone::Exile] => Some(CastOrigin::Targeted(Zone::Exile)),
+                    _ => None,
+                }
+            }
             Operand::Union(parts) => {
                 let mut zones = parts.iter().map(|part| self.cast_origin(part));
                 let first = zones.next()??;
@@ -4158,14 +4176,15 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 continue;
             }
             TextStep::CastRider(stated) => {
-                let types = cast_rider(stated).expect("read as a rider");
+                let (types, singular, yours) = cast_rider(stated).expect("read as a rider");
                 // the cast offered just before, and not yet said of
                 let Some(Instr::Cast { rider, one, .. }) = e.instrs.iter_mut().rev().find(|i| matches!(i, Instr::Cast { .. })) else {
                     return unsupported("program: a spell \"cast this way\" with no cast offered before it");
                 };
                 if rider.is_some() { return unsupported("program: two riders of one cast"); }
-                if types.is_empty() && !*one { return unsupported("cast rider: singular spell beside a multiple-card offer"); }
-                *rider = Some(crate::permission::Rider { types, by: None });
+                if singular && !*one { return unsupported("cast rider: singular spell beside a multiple-card offer"); }
+                let into = if yours { crate::permission::Graveyard::Yours } else { crate::permission::Graveyard::Any };
+                *rider = Some(crate::permission::Rider { types, into, by: None });
                 continue;
             }
             TextStep::ExiledInstead(who, exiled) => {
@@ -4539,7 +4558,11 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     if !supplied_hit { return unsupported("cascade: only its exact scan hit is offered"); }
                     Some(scan.1)
                 } else { None };
-                e.instrs.push(Instr::Cast { player, cards, offered, costs, cast, possible, from, rider: None, haste: support.suspend_offer(), one: false, ceiling, fits: None });
+                // "cast target instant card": one card, so one cast at most
+                let one = matches!(from, CastOrigin::Targeted(_)) && matches!(cards.as_slice(), [action::Operand::Reference(slot)]
+                    if e.instrs.iter().any(|i| matches!(i, Instr::Capture { operand: action::Operand::Targets(group), out }
+                        if out == slot && e.targets.get(*group).is_some_and(|t| t.bounds.1 == 1))));
+                e.instrs.push(Instr::Cast { player, cards, offered, costs, cast, possible, from, rider: None, haste: support.suspend_offer(), one, ceiling, fits: None });
                 e.end_act(false, None);
                 continue;
             }
