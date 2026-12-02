@@ -177,6 +177,9 @@ pub(crate) fn has_changeling(a: &Ability) -> bool {
     matches!(a, Ability::Keywords(items) if items.iter().any(changeling))
 }
 /// Sunburst is registered as an entry replacement, not a grantable passive ability.
+pub(crate) fn umbra_armor(item: &ir::token::KeywordInstance) -> bool {
+    item.keyword.name() == "Umbra Armor" && item.param == KeywordParam::None
+}
 pub(crate) fn sunburst(item: &ir::token::KeywordInstance) -> bool {
     item.keyword.name() == "Sunburst" && item.param == KeywordParam::None
 }

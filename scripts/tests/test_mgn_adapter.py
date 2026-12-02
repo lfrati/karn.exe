@@ -493,6 +493,33 @@ class ResolutionKindTests(unittest.TestCase):
         self.assertEqual(reply["state"]["objects"]["dragon"]["counters"], {"+1/+1": 4})
         self.assertIn("bb", reply["state"]["zones"]["battlefield"])
 
+    def test_a_regeneration_shield_or_umbra_armor_is_chosen_for_a_destruction(self):
+        # Drudge Skeletons ("{B}: Regenerate this creature.") enchanted with Boar Umbra ("Umbra
+        # armor (If enchanted creature would be destroyed, instead remove all damage from it and
+        # destroy this Aura.)"), destroyed by Murder: its controller chooses which replacement
+        # effect applies (616.1), the shield by its rule (701.19a) or the Aura's umbra armor (702.89a)
+        for chosen in ({"rule": "701.19a"}, {"source": "boar", "ability": {"face": 0, "paragraph": 3}}):
+            with self.subTest(chosen=chosen):
+                cards = {"sk": ("Drudge Skeletons", "A"), "boar": ("Boar Umbra", "A"), "murder": ("Murder", "A"), "la": ("Forest", "A"), "lb": ("Island", "B")}
+                cards.update({f"f{i}": ("Forest", "A") for i in range(3)})
+                cards.update({f"s{i}": ("Swamp", "A") for i in range(4)})
+                self.start(cards, {"A.hand": ["boar", "murder"], "battlefield": ["sk"] + [f"f{i}" for i in range(3)] + [f"s{i}" for i in range(4)],
+                                   "A.library": ["la"], "B.library": ["lb"]})
+                self.act(1, "A", {"kind": "cast", "card": "boar", "targets": [["sk"]], "pay": _mana("f0", "f1", "f2")})
+                reply = self.default()
+                self.assertEqual(reply["state"]["objects"]["boar"]["attached_to"], "sk")
+                self.act(2, "A", {"kind": "activate", "source": "sk", "ability": {"face": 0, "paragraph": 1}, "pay": _mana("s0", mana="B")})
+                self.default()
+                self.act(3, "A", {"kind": "cast", "card": "murder", "targets": [["sk"]], "pay": _mana("s1", "s2", "s3", mana="B")})
+                reply = self.default()
+                self.assertEqual(reply["state"]["pending"], {"seat": "A", "kind": "choose_replacement", "about": {"object": "sk"}})
+                reply = self.act(4, "A", {"kind": "choose_replacement", "effect": chosen})
+                self.assertIn("sk", reply["state"]["zones"]["battlefield"])
+                regenerated = "rule" in chosen
+                self.assertEqual(bool(reply["state"]["objects"].get("sk", {}).get("tapped")), regenerated)
+                self.assertEqual("boar" in reply["state"]["zones"]["battlefield"], regenerated)
+                self.assertEqual(sorted(reply["state"]["zones"]["A.graveyard"]), ["murder"] if regenerated else ["boar", "murder"])
+
     def test_creature_type_choice_uses_rules_spelling_on_both_sides_of_native_io(self):
         # Cavern's entry choice (614.1c); C’tan is a creature type in CR 205.3m.
         cards = {"cavern": ("Cavern of Souls", "A"), "la": ("Forest", "A"), "lb": ("Island", "B")}

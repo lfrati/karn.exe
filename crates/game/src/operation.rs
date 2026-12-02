@@ -18,16 +18,19 @@ pub struct ReplacementId { pub source: ObjId, pub effect: ReplacementEffect }
 pub enum ReplacementEffect {
     Ability { key: crate::binding::AbilityKey, part: usize },
     Finality,
+    /// The source's regeneration shield (701.19a), when another effect would also replace
+    /// its destruction (616.1).
+    Regeneration,
 }
 impl ReplacementId {
     pub fn from_ability(source: ObjId, key: crate::binding::AbilityKey, part: usize) -> Self {
         Self { source, effect: ReplacementEffect::Ability { key, part } }
     }
     pub fn ability(&self) -> Option<&crate::binding::AbilityKey> {
-        match &self.effect { ReplacementEffect::Ability { key, .. } => Some(key), ReplacementEffect::Finality => None }
+        match &self.effect { ReplacementEffect::Ability { key, .. } => Some(key), ReplacementEffect::Finality | ReplacementEffect::Regeneration => None }
     }
     pub fn part(&self) -> Option<usize> {
-        match self.effect { ReplacementEffect::Ability { part, .. } => Some(part), ReplacementEffect::Finality => None }
+        match self.effect { ReplacementEffect::Ability { part, .. } => Some(part), ReplacementEffect::Finality | ReplacementEffect::Regeneration => None }
     }
 }
 

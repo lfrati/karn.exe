@@ -39,7 +39,7 @@ pub(crate) enum RouteCost { Alternative(ir::Cost), Additional,
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Substitution { Delve, Convoke, Improvise }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Replacement { Dredge(u32), Madness(ir::Cost), Sunburst }
+pub(crate) enum Replacement { Dredge(u32), Madness(ir::Cost), Sunburst, UmbraArmor }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Gives {
     Rule(&'static Ability),
@@ -345,6 +345,11 @@ pub(crate) fn declare(item: &KeywordInstance) -> Res<Declared> {
             // Existing entry replacement reads the prospective battlefield view (113.6h).
             Ok(Declared::new(vec![(bf, Gives::Asked), (bf, Gives::Replacement(Replacement::Sunburst))], vec![Context::PrintedOnly, Context::PermanentsOnly]))
         }
+        // "If enchanted permanent would be destroyed, instead remove all damage marked on it
+        // and destroy this Aura." (702.89a): applied as a destruction is proposed
+        // ([`crate::departure::Batch`])
+        "Umbra Armor" if plain => Ok(Declared::new(vec![(bf, Gives::Asked), (bf, Gives::Replacement(Replacement::UmbraArmor))],
+            vec![Context::PrintedOnly, Context::Aura, Context::PermanentsOnly])),
         "Cycling" | "Typecycling" => {
             let Some((cost, filter)) = cycling_cost(item) else { return refused(item) };
             generated(cycling(cost, filter), true, vec![Context::PrintedOnly])

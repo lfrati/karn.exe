@@ -131,6 +131,9 @@ pub(crate) enum Replacement {
     Dredge(Vec<(usize, u32)>),
     /// Each printed instance supplies its own entry replacement (702.44d).
     Sunburst(Vec<usize>),
+    /// Umbra armor (702.89a), the instance's part of its row: "If enchanted permanent would be
+    /// destroyed, instead remove all damage marked on it and destroy this Aura."
+    UmbraArmor(usize),
     /// Replace each individual draw with this many draws by the same player (614.1a).
     Draw { who: Noun, count: u32 },
     /// The choice its permanent's controller makes as it enters (614.12a).
@@ -219,6 +222,7 @@ impl Replacement {
             let found: Vec<_> = items.iter().enumerate().filter_map(|(part, item)|
                 crate::draw::dredge(item).map(|result| result.map(|n| (part, n)))).collect();
             if !found.is_empty() { return Some(found.into_iter().collect::<Res<Vec<_>>>().map(Replacement::Dredge)); }
+            if let Some(part) = items.iter().position(crate::keyword::umbra_armor) { return Some(Ok(Replacement::UmbraArmor(part))); }
         }
         if let Ability::Text(Effect(sentences)) = a
             && let Some(Sentence::Static(rule)) = sentences.first()

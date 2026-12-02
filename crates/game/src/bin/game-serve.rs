@@ -725,7 +725,7 @@ fn render_asked(g: &Game, question: Option<(usize, Asked)>) -> Value {
         Asked::Replacement { on, kind, count, counters, tokens, among, optional } => {
             let mut shown=json!({
             "kind": "replacement", "on": target(&on), "optional": optional,
-            "event": if matches!(kind.as_str(), "draw" | "death" | "graveyard" | "create" | "discard") { kind.as_str() } else if g.entering_object().map(Target::Object) == Some(on) { "entry" } else { "put_counters" },
+            "event": if matches!(kind.as_str(), "draw" | "death" | "graveyard" | "destruction" | "create" | "discard") { kind.as_str() } else if g.entering_object().map(Target::Object) == Some(on) { "entry" } else { "put_counters" },
             "counter": match counters.as_ref().map(|c|c.inventory.as_slice()) {
                 Some([(kind,_)])=>json!(kind), Some(_)=>Value::Null,
                 None=>Value::Null,
@@ -967,6 +967,7 @@ fn replacement(effect: &game::operation::ReplacementId) -> Value {
     match &effect.effect {
         game::operation::ReplacementEffect::Ability { key, part } => json!({ "source": oid(effect.source), "ability": replacement_ability(key.clone()), "part": part }),
         game::operation::ReplacementEffect::Finality => json!({ "source": oid(effect.source), "rule": "finality" }),
+        game::operation::ReplacementEffect::Regeneration => json!({ "source": oid(effect.source), "rule": "701.19a" }),
     }
 }
 

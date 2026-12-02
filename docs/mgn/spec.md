@@ -363,7 +363,8 @@ an *ability instance*: `{source, ability, for?}` where `for` lists the objects o
 seats the triggering event concerned when two instances from the same source
 would otherwise be indistinguishable. An *effect reference* names a replacement,
 prevention, skip or destination effect by its source: `{source, ability}`, or
-`{rule: "614.1c"}` for one the rules themselves create.
+`{rule: "614.1c"}` for one the rules themselves create, such as a regeneration shield,
+`{rule: "701.19a"}`, when an Aura's umbra armor would also replace that destruction (616.1).
 
 ### 3.4 The full state
 

@@ -138,6 +138,26 @@ impl Game {
         let all = self.redirects(object, to);
         if all.iter().all(|d| d.outcome() == all[0].outcome()) { Vec::new() } else { all }
     }
+    /// The replacement effects that would apply to this permanent's destruction (614.6, 616.1),
+    /// each with the Aura it destroys instead: its regeneration shield, unless it can't be
+    /// regenerated (701.19a, c), then the umbra armor of each Aura attached to it, "If
+    /// enchanted permanent would be destroyed, instead remove all damage marked on it and
+    /// destroy this Aura." (702.89a). Umbra armor is not regeneration: it applies when it
+    /// can't be regenerated (ruling).
+    pub(crate) fn destruction_replacements(&self, object: ObjId, regenerable: bool) -> Vec<(crate::operation::ReplacementId, Option<ObjId>)> {
+        use crate::operation::{ReplacementId, ReplacementEffect};
+        let mut found = Vec::new();
+        if regenerable && self.shields.contains(&object) && self.regeneration_allowed(object) {
+            found.push((ReplacementId { source: object, effect: ReplacementEffect::Regeneration }, None));
+        }
+        if self.obj(object).zone != Zone::Battlefield { return found; }
+        for aura in self.battlefield.iter().copied().filter(|a| self.obj(*a).attached_to == Some(Target::Object(object))) {
+            for (key, r) in self.replacements(aura) {
+                if let crate::replace::Replacement::UmbraArmor(part) = r { found.push((ReplacementId::from_ability(aura, key, *part), Some(aura))); }
+            }
+        }
+        found
+    }
     pub(crate) fn departure_batch(&mut self, actions: Vec<(ObjId, Kind)>) -> crate::Res<Result<Completed, Decision>> {
         self.run_operation(crate::operation::Operation::Depart(Batch::new(self, actions)))
     }
@@ -159,8 +179,24 @@ impl Kind {
         match self { Kind::Library {..} => Zone::Library, Kind::Move(zone) | Kind::RuleMove(zone) => zone, Kind::Exile { .. } | Kind::Madness(_) => Zone::Exile, _ => Zone::Graveyard }
     }
 }
+/// What keeps a permanent a destruction would destroy on the battlefield (614.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Saved {
+    /// A regeneration shield (701.19a).
+    Regenerated,
+    /// This Aura's umbra armor: its damage is removed and the Aura is destroyed instead
+    /// (702.89a).
+    Umbra(ObjId),
+    /// Two or more of these apply, and its controller has not yet chosen one (616.1).
+    Undecided,
+}
 #[derive(Debug, Clone)]
-struct Proposed { object: ObjId, kind: Kind, destination: Destination, regenerates: bool, chosen: bool }
+struct Proposed { object: ObjId, kind: Kind, destination: Destination, saved: Option<Saved>, chosen: bool,
+    /// An Aura destroyed instead only if its controller chooses its umbra armor for the
+    /// destruction of the event at this index (616.1).
+    requires: Option<usize>,
+    /// Not done: another replacement effect was applied in its place.
+    dropped: bool }
 #[derive(Debug, Clone)]
 pub(crate) struct Batch {
     events: Vec<Proposed>,
@@ -172,6 +208,10 @@ pub(crate) struct Batch {
     /// would die, and where each sends it.
     asks: Vec<(usize, PlayerId, bool, Vec<Destination>)>,
     asked: usize,
+    /// Destructions two replacement effects would replace, each asked before anything else
+    /// (616.1): the event, who chooses, and each effect with the Aura it destroys instead.
+    destructions: Vec<(usize, PlayerId, Vec<(crate::operation::ReplacementId, Option<ObjId>)>)>,
+    destructed: usize,
     /// Public source cards whose graveyard-order choice later owners may know (101.4b).
     /// Hidden-zone selections remain private until the simultaneous move (101.4a).
     public_cards: Vec<ObjId>,
@@ -191,7 +231,12 @@ impl Batch {
     }
     fn proposing(game: &Game, actions: impl Iterator<Item = (ObjId, Kind, Option<Destination>)>) -> Self {
         let mut asks = Vec::new();
-        let events: Vec<_> = actions.filter_map(|(object, kind, selected)| {
+        let mut destructions = Vec::new();
+        let controller_or_owner = |object: ObjId| {
+            let o = game.obj(object);
+            if matches!(o.zone, Zone::Battlefield | Zone::Stack) { game.controller(object) } else { o.owner }
+        };
+        let mut events: Vec<_> = actions.filter_map(|(object, kind, selected)| {
             let allowed = match kind {
                 Kind::Exile { .. } => game.can(Verb::Exile, game.controller(object), Target::Object(object)),
                 Kind::Move(_) | Kind::Library {..} | Kind::RuleMove(_) | Kind::Madness(_) | Kind::Mill(_) => game.takes(Verb::Move, Role::What, Target::Object(object)),
@@ -199,23 +244,52 @@ impl Batch {
                 Kind::Sacrifice(player) => game.can(Verb::Sacrifice, player, Target::Object(object)),
             };
             if !allowed { return None; }
-            let regenerates = matches!(kind, Kind::Destroy { regenerable: true }) && game.shields.contains(&object) && game.regeneration_allowed(object);
+            let saved = match kind {
+                Kind::Destroy { regenerable } => match game.destruction_replacements(object, regenerable).as_slice() {
+                    [] => None,
+                    [(_, None)] => Some(Saved::Regenerated),
+                    [(_, Some(aura))] => Some(Saved::Umbra(*aura)),
+                    _ => Some(Saved::Undecided),
+                },
+                _ => None,
+            };
             let zone = kind.clone().zone();
             let chosen = selected.is_some();
-            let destination = selected.unwrap_or_else(|| if regenerates { Destination::to(zone) } else {
+            let destination = selected.unwrap_or_else(|| if saved.is_some() { Destination::to(zone) } else {
                 // put at a position in a library, unless a replacement puts it elsewhere
                 let destination = game.departure_destination(object, zone);
                 match kind { Kind::Library { position, .. } if destination.zone == Zone::Library => Destination { zone, position: Some(position), by: None }, _ => destination }
             });
-            Some(Proposed { object, kind, destination, regenerates, chosen })
+            Some(Proposed { object, kind, destination, saved, chosen, requires: None, dropped: false })
         }).collect();
+        // The Auras umbra armor destroys instead (702.89a), with the same action: one this action
+        // destroys anyway is destroyed once (ruling). An Aura one choice may still destroy is
+        // planned for, and dropped if another effect is chosen ([`Batch::answer`]).
+        for at in 0..events.len() {
+            let Kind::Destroy { regenerable } = events[at].kind else { continue };
+            let auras: Vec<(ObjId, Option<usize>)> = match events[at].saved {
+                Some(Saved::Umbra(aura)) => vec![(aura, None)],
+                Some(Saved::Undecided) => {
+                    let among = game.destruction_replacements(events[at].object, regenerable);
+                    let auras = among.iter().filter_map(|(_, aura)| aura.map(|a| (a, Some(at)))).collect();
+                    destructions.push((at, controller_or_owner(events[at].object), among));
+                    auras
+                }
+                _ => Vec::new(),
+            };
+            for (aura, requires) in auras {
+                if events.iter().any(|e| e.object == aura) || !game.destruction_allowed(aura) { continue; }
+                let kind = Kind::Destroy { regenerable: true };
+                let shielded = game.destruction_replacements(aura, true).iter().any(|(_, by)| by.is_none());
+                let destination = if shielded { Destination::to(Zone::Graveyard) } else { game.departure_destination(aura, Zone::Graveyard) };
+                events.push(Proposed { object: aura, kind, destination, saved: shielded.then_some(Saved::Regenerated), chosen: false, requires, dropped: false });
+            }
+        }
         for (at, event) in events.iter().enumerate() {
-            let among = if event.regenerates || event.chosen { Vec::new() } else { game.redirect_choice(event.object, event.kind.clone().zone()) };
+            let among = if event.saved.is_some() || event.chosen { Vec::new() } else { game.redirect_choice(event.object, event.kind.clone().zone()) };
             if among.is_empty() { continue; }
             // the affected object's controller, or its owner if it has none (616.1)
-            let o = game.obj(event.object);
-            let chooser = if matches!(o.zone, Zone::Battlefield | Zone::Stack) { game.controller(event.object) } else { o.owner };
-            asks.push((at, chooser, o.zone == Zone::Battlefield, among));
+            asks.push((at, controller_or_owner(event.object), game.obj(event.object).zone == Zone::Battlefield, among));
         }
         // every destination a choice may still pick is planned for; the others are dropped
         // as it is answered ([`Batch::answer`])
@@ -226,7 +300,7 @@ impl Batch {
         for (at, event) in events.iter().enumerate() {
             // 401.4/404.3 order cards. Tokens may visit these zones, but are not cards and
             // cease at the next state-based check (111.6-7).
-            if event.regenerates || game.obj(event.object).card.is_none() { continue; }
+            if event.saved.is_some() || game.obj(event.object).card.is_none() { continue; }
             for destination in candidates(at, event) {
                 if destination.zone == game.obj(event.object).zone && !matches!(event.kind,Kind::Library {..}) { continue; }
                 let placement = match (destination.zone, destination.position) {
@@ -245,13 +319,14 @@ impl Batch {
         groups.sort_by_key(|(owner, _, _, _)| (*owner + game.players.len() - game.active) % game.players.len());
         let orders = groups.into_iter().map(|(_, placement, cards, order)|
             (placement, crate::library::Ordering::new(game, cards),order)).collect();
-        let returns = crate::commander::Returns::new(game, events.iter().enumerate().filter(|(_, e)| !e.regenerates)
+        let returns = crate::commander::Returns::new(game, events.iter().enumerate().filter(|(_, e)| e.saved.is_none())
             .flat_map(|(at, e)| candidates(at, e).into_iter().map(move |d| (e.object, d.zone))));
         // asked in APNAP order (616.1, 101.4)
         asks.sort_by_key(|(_, player, _, _)| (*player + game.players.len() - game.active) % game.players.len());
+        destructions.sort_by_key(|(_, player, _)| (*player + game.players.len() - game.active) % game.players.len());
         let public_cards = events.iter().map(|event| event.object)
             .filter(|card| (0..game.players.len()).all(|player| game.perceives(player, *card))).collect();
-        Self { events, orders, next: 0, returns, asks, asked: 0, public_cards, arranged: Vec::new() }
+        Self { events, orders, next: 0, returns, asks, asked: 0, destructions, destructed: 0, public_cards, arranged: Vec::new() }
     }
     /// The cards go into each graveyard in the order the action gave them, each onto the ones
     /// before it: their owner chose that order with the action (404.3) and is not asked again.
@@ -270,6 +345,11 @@ impl Batch {
         self
     }
     pub(crate) fn prepare(&mut self) -> Option<Decision> {
+        if let Some((at, player, among)) = self.destructions.get(self.destructed) {
+            return Some(Decision::Choose { player: *player, choice: crate::state::Choice::Replacement {
+                on: Target::Object(self.events[*at].object), kind: "destruction".into(), count: 1, counters: None, tokens: None,
+                among: among.iter().map(|(id, _)| id.clone()).collect(), optional: false } });
+        }
         if let Some((at, player, dies, among)) = self.asks.get(self.asked) {
             return Some(Decision::Choose { player: *player, choice: crate::state::Choice::Replacement {
                 on: Target::Object(self.events[*at].object), kind: if *dies { "death" } else { "graveyard" }.into(), count: 1, counters: None, tokens:None,
@@ -290,8 +370,27 @@ impl Batch {
         }
         None
     }
-    pub(crate) fn waiting(&self) -> bool { self.asked < self.asks.len() || self.returns.decision().is_some() || self.next < self.orders.len() }
+    pub(crate) fn waiting(&self) -> bool { self.destructed < self.destructions.len() || self.asked < self.asks.len() || self.returns.decision().is_some() || self.next < self.orders.len() }
     pub(crate) fn answer(&mut self, answer: Answer) {
+        if let Some((at, player, among)) = self.destructions.get(self.destructed) {
+            let Answer::Replacement(chosen) = answer else { unreachable!("validated replacement answer") };
+            let (at, player) = (*at, *player);
+            let aura = among.iter().find(|(id, _)| *id == chosen).expect("validated replacement answer").1;
+            self.events[at].saved = Some(aura.map_or(Saved::Regenerated, Saved::Umbra));
+            // once one is applied the others no longer apply (616.1f): the Auras they would
+            // have destroyed are not destroyed
+            let mut dropped = Vec::new();
+            for event in &mut self.events {
+                if event.requires == Some(at) && Some(event.object) != aura { event.dropped = true; dropped.push(event.object); }
+            }
+            for (_, order, _) in &mut self.orders { order.exclude(&dropped); }
+            for object in dropped { self.returns.forget(object); }
+            self.returns.choices.push(crate::state::PublicChoice::Replacement { player, on: Target::Object(self.events[at].object), effect: chosen });
+            self.destructed += 1;
+            // nor is where a dropped Aura would have gone asked
+            while self.asks.get(self.asked).is_some_and(|ask| self.events[ask.0].dropped) { self.asked += 1; }
+            return;
+        }
         if let Some((at, player, _, among)) = self.asks.get(self.asked) {
             let Answer::Replacement(chosen) = answer else { unreachable!("validated replacement answer") };
             let (at, player) = (*at, *player);
@@ -310,6 +409,7 @@ impl Batch {
             if !matches!(destination.zone, Zone::Hand | Zone::Library) { self.returns.forget(object); }
             self.returns.choices.push(crate::state::PublicChoice::Replacement { player, on: Target::Object(object), effect: chosen });
             self.asked += 1;
+            while self.asks.get(self.asked).is_some_and(|ask| self.events[ask.0].dropped) { self.asked += 1; }
             return;
         }
         if self.returns.decision().is_some() { self.returns.answer(answer); return; }
@@ -333,9 +433,21 @@ impl Batch {
         // puts at a specified position in a library is there (701.24g)
         let mut shuffles = Vec::new();
         for event in self.events {
-            let Proposed { object, kind, destination, regenerates, .. } = event;
-            if game.obj(object).zone == Zone::Gone { continue; }
-            if regenerates { game.destroy_allowed(object, true); continue; }
+            let Proposed { object, kind, destination, saved, dropped, .. } = event;
+            if dropped || game.obj(object).zone == Zone::Gone { continue; }
+            match saved {
+                Some(Saved::Regenerated) => { game.destroy_allowed(object, true); continue; }
+                // "instead remove all damage marked on it" (702.89a); the Aura is destroyed as
+                // its own event of this action
+                Some(Saved::Umbra(_)) => {
+                    let o = game.obj_mut(object);
+                    o.damage = 0;
+                    o.deathtouched = false;
+                    continue;
+                }
+                Some(Saved::Undecided) => unreachable!("chosen before the action is committed"),
+                None => {}
+            }
             game.record_departure(object, kind.clone(), destination.zone);
             let original_zone = game.obj(object).zone;
             let now=if original_zone==Zone::Library && destination.zone==Zone::Library && destination.by.is_none() {

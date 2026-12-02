@@ -1729,7 +1729,11 @@ class KarnAdapter:
         if asked.get("kind") != "replacement":
             raise Refusal("illegal", "illegal_action", "no replacement effect is being chosen")
         if "rule" in effect:
-            raise unsupported("unsupported_kind", "a replacement effect of the rules is not offered by name")
+            # one the rules create, offered with the object it is of: a regeneration shield (701.19a)
+            ruled = [offered for offered in asked.get("among", []) if isinstance(offered, dict) and offered.get("rule") == effect["rule"]]
+            if len(ruled) != 1:
+                raise unsupported("unsupported_kind", "a replacement effect of the rules is not offered by name")
+            return {"source": ruled[0]["source"], "rule": ruled[0]["rule"]}
         physical = self._physical_of(effect["source"])
         matches = []
         for offered in asked.get("among", []):
