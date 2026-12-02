@@ -3988,6 +3988,10 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     named.object = before.iter().find(|n| n.slot == named.slot).and_then(|n| n.object);
                 }
                 previous_if = Some((remember, otherwise));
+                // "If you control an artifact, this creature gets +2/+1 …. If you control three
+                // or more artifacts, it also gains first strike": the text named its source,
+                // which is there whichever way the condition went
+                if binder.source_named.is_some() { outer.source_named = binder.source_named; }
                 binder = outer;
                 continue;
             }
