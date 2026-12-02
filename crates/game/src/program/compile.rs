@@ -3081,6 +3081,20 @@ fn token_references(effect: &mut Effect) -> Res<()> {
     Ok(())
 }
 
+/// The ability's own object, where a condition is said of it as what was cast or what did
+/// something: "if this creature wasn't kicked", "if this creature attacked this turn".
+fn said_of_source(c: &ir::Condition) -> Option<&Selector> {
+    match c {
+        ir::Condition::CastWas { what, .. } if what.quant == Quant::Definite(Ref::This) => Some(what),
+        ir::Condition::Happened { pattern, .. } => match pattern.subjects.as_slice() {
+            [what] if what.quant == Quant::Definite(Ref::This) => Some(what),
+            _ => None,
+        },
+        ir::Condition::Was(c) => said_of_source(c),
+        _ => None,
+    }
+}
+
 /// "If this land isn't a creature, it becomes a 2/4 Wizard creature": opening the text, the
 /// condition names the ability's own object and nothing else was said before, so "it" is
 /// that object. The sentence with "it" said as the object it is.
@@ -3710,6 +3724,13 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 // this card is suspended, remove a time counter from it": from this card).
                 if let ir::Condition::Is { what, .. } = c
                     && matches!(what.quant, Quant::Definite(Ref::AttachedTo(_) | Ref::This)) {
+                    e.operand(what, support, &mut binder)?;
+                } else if let Some(what) = said_of_source(c) && binder.subjects.is_empty() && binder.result.is_none() {
+                    // "if this creature wasn't kicked, sacrifice it", "if this creature dealt
+                    // damage to an opponent this turn, put a +1/+1 counter on it": nothing
+                    // else was named before. Otherwise "it" stays what was ("tap target
+                    // creature. If evidence was collected, put a stun counter on it"; "untap
+                    // target creature … If this spell was kicked, … untap it")
                     e.operand(what, support, &mut binder)?;
                 }
                 let condition = if let ir::Condition::Did { who, outcome } = c {
