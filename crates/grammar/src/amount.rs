@@ -531,6 +531,11 @@ fn counted(n: Number) -> P<Amount> {
         what: Box::new(Selector::new(ir::Quant::Definite(ir::Ref::This), ObjectSet::of(Domain::Spell))),
         fact: Occurrence::Replicated,
     });
+    // "times its squad cost was paid": the payments of a permanent's squad cost (702.157a)
+    let squad_times = times.clone().skip(&lit("its squad cost was paid")).to(Amount::Times {
+        what: Box::new(Selector::new(ir::Quant::Definite(ir::Ref::This), ObjectSet::of(Domain::Permanent))),
+        fact: Occurrence::Squad,
+    });
     let cast_times = times.then_keep(&alt("commander casts", vec![cast_by, been_cast]));
     // "opponents you have", "opponent you have": all of them
     let you_have = set
@@ -552,6 +557,7 @@ fn counted(n: Number) -> P<Amount> {
             fact,
             cast_times,
             replicate_times,
+            squad_times,
             participants(&set),
             count,
             you_have,
@@ -1354,6 +1360,7 @@ mod tests {
         let f = &amounts().for_each;
         for t in [
             "for each time it was kicked",
+            "for each time its squad cost was paid",
             "for each time you've cast your commander from the command zone this game",
             "for each color of mana spent to cast it",
             "for each {S} spent to cast ~",

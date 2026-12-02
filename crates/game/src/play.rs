@@ -73,6 +73,8 @@ struct Said {
     optional: bool,
     optional_announced: bool,
     replicate: u32,
+    /// Payments of its squad cost (702.157a).
+    squad: u32,
     life: Vec<bool>,
     /// For each choice among alternatives of its cost, the alternative paid (601.2b).
     chose: Vec<usize>,
@@ -116,6 +118,7 @@ impl Said {
         let mut optional = None;
         let mut entwine = None;
         let mut replicate = None;
+        let mut squad = None;
         let mut life = None;
         let mut chose = None;
         let mut branches = None;
@@ -163,6 +166,10 @@ impl Said {
                 }
                 Move::WithReplicate(times, inner) => {
                     if replicate.replace(times).is_some() { return Err("announce replicate payments once (601.2b)".into()); }
+                    *inner
+                }
+                Move::WithSquad(times, inner) => {
+                    if squad.replace(times).is_some() { return Err("announce squad payments once (601.2b)".into()); }
                     *inner
                 }
                 Move::WithEntwine(paid, inner) => {
@@ -233,7 +240,7 @@ impl Said {
             return Err("buyback is announced only with a cast (702.27a)".into());
         }
         if improvise.is_some() && !matches!(what, Move::Cast { .. }) { return Err("improvise is a casting payment (702.126)".into()); }
-        Ok(Self { order, with, adding, modes, cast_as, plan, paying, x, kicks: kicks.unwrap_or(0), buyback: buyback.unwrap_or(false), buyback_announced: buyback.is_some(), optional: optional.unwrap_or(false), optional_announced: optional.is_some(), entwine: entwine.unwrap_or(false), entwine_announced: entwine.is_some(), replicate: replicate.unwrap_or(0), life: life.unwrap_or_default(), chose: chose.unwrap_or_default(), branches, cost, route, substitutions: Substitutions { delve: delve.unwrap_or(0), convoke: convoke.unwrap_or_default(), improvise: improvise.unwrap_or(0) }, gift, division: division.unwrap_or_default(), what })
+        Ok(Self { order, with, adding, modes, cast_as, plan, paying, x, kicks: kicks.unwrap_or(0), buyback: buyback.unwrap_or(false), buyback_announced: buyback.is_some(), optional: optional.unwrap_or(false), optional_announced: optional.is_some(), entwine: entwine.unwrap_or(false), entwine_announced: entwine.is_some(), replicate: replicate.unwrap_or(0), squad: squad.unwrap_or(0), life: life.unwrap_or_default(), chose: chose.unwrap_or_default(), branches, cost, route, substitutions: Substitutions { delve: delve.unwrap_or(0), convoke: convoke.unwrap_or_default(), improvise: improvise.unwrap_or(0) }, gift, division: division.unwrap_or_default(), what })
     }
 }
 
@@ -335,6 +342,8 @@ pub enum Move {
     WithEntwine(bool, Box<Move>),
     /// Number of payments of its replicate cost (702.56a).
     WithReplicate(u32, Box<Move>),
+    /// Number of payments of its squad cost (702.157a).
+    WithSquad(u32, Box<Move>),
     /// Cast a spell for this cost: its mana cost, or an alternative cost its card prints
     /// (601.2b, 118.9). Without this, its mana cost (or, from a graveyard, its flashback cost).
     CastFor(crate::announcement::CastCost, Box<Move>),
@@ -653,6 +662,7 @@ fn check_face_as(def: &CardDef, alternative: bool, r: &mut Refusals) -> Res<()> 
     }
     if crate::keyword::buyback_count(def) > 1 { r.say("multiple buyback costs require separately identified announcements (702.27)")?; }
     if crate::keyword::kicker_count(def) > 1 { r.say("multiple kicker costs require separately identified announcements (702.33f)")?; }
+    if crate::keyword::squad_count(def) > 1 { r.say("multiple squad costs require separately identified announcements (702.157b)")?; }
     for registration in &def.cost_changes {
         r.part(|| ability_part(def, registration.ability));
         r.several(registration.result.as_ref().map_err(Clone::clone), stated(def, registration.ability), "instructions")?;
@@ -1436,22 +1446,22 @@ impl Game {
             Move::PlayLand(card) => self.play_land(player, card, None)?,
             Move::PlayLandAs {card,face} => self.play_land(player,card,Some(face))?,
             Move::Activate { source, ability, targets, paying } => self.activate(player, source, ability, targets, paying)?,
-            Move::Cast { card, targets } => self.cast(player, card, CastAs::Whole, None, &Substitutions::default(), Default::default(), &[], targets, &[], &[], None, &[], None, 0, false, false, false, 0, None, &[], &[], None, None)?,
-            mv @ (Move::Paying(..) | Move::Adding(..) | Move::Modes(..) | Move::CastAs(..) | Move::WithMana(..) | Move::WithCosts(..) | Move::WithX(..) | Move::WithReplicate(..) | Move::WithKicks(..) | Move::WithBuyback(..) | Move::WithOptional(..) | Move::WithEntwine(..) | Move::WithLife(..) | Move::WithCostChoice(..) | Move::WithCostBranches(..) | Move::CastFor(..) | Move::CastVia(..) | Move::WithDelve(..) | Move::WithConvoke(..) | Move::WithImprovise(..) | Move::GiftTo(..) | Move::WithDivision(..) | Move::WithCostOrder(..)) => {
+            Move::Cast { card, targets } => self.cast(player, card, CastAs::Whole, None, &Substitutions::default(), Default::default(), &[], targets, &[], &[], None, &[], None, 0, false, false, false, 0, 0, None, &[], &[], None, None)?,
+            mv @ (Move::Paying(..) | Move::Adding(..) | Move::Modes(..) | Move::CastAs(..) | Move::WithMana(..) | Move::WithCosts(..) | Move::WithX(..) | Move::WithReplicate(..) | Move::WithSquad(..) | Move::WithKicks(..) | Move::WithBuyback(..) | Move::WithOptional(..) | Move::WithEntwine(..) | Move::WithLife(..) | Move::WithCostChoice(..) | Move::WithCostBranches(..) | Move::CastFor(..) | Move::CastVia(..) | Move::WithDelve(..) | Move::WithConvoke(..) | Move::WithImprovise(..) | Move::GiftTo(..) | Move::WithDivision(..) | Move::WithCostOrder(..)) => {
                 let said = Said::read(mv)?;
                 said.validate_optional_costs(self)?;
-                let Said { with, adding, modes, cast_as, plan, paying, x, kicks, buyback, optional, entwine, replicate, life, chose, branches, cost, route, substitutions, gift, division, order, what, .. } = said;
+                let Said { with, adding, modes, cast_as, plan, paying, x, kicks, buyback, optional, entwine, replicate, squad, life, chose, branches, cost, route, substitutions, gift, division, order, what, .. } = said;
                 match what {
-                    Move::Companion if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.take_companion(player,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
-                    Move::Plot(card) if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.plot(player,card,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
-                    Move::Foretell(card) if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.foretell(player,card,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
-                    Move::Suspend(card) if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.suspend(player,card,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
-                    Move::Unlock { room, half } if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.unlock_action(player,room,half,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
-                    Move::TurnFaceUp(permanent, way) if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.turn_face_up_action(player,permanent,way,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
-                    Move::Activate { source, ability, targets, paying: chosen } if cast_as.is_none() && paying.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() => {
+                    Move::Companion if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && squad == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.take_companion(player,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
+                    Move::Plot(card) if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && squad == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.plot(player,card,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
+                    Move::Foretell(card) if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && squad == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.foretell(player,card,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
+                    Move::Suspend(card) if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && squad == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.suspend(player,card,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
+                    Move::Unlock { room, half } if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && squad == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.unlock_action(player,room,half,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
+                    Move::TurnFaceUp(permanent, way) if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && squad == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.turn_face_up_action(player,permanent,way,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
+                    Move::Activate { source, ability, targets, paying: chosen } if cast_as.is_none() && paying.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && squad == 0 && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() => {
                         self.activate_plan(player, source, ability, &modes, targets, &division, chosen, with.as_ref(), &adding, plan.as_deref().unwrap_or(&[]), x, &life, &chose, branches.as_deref(), order.as_deref())?
                     }
-                    Move::Cast { card, targets } if adding.is_empty() => self.cast(player, card, cast_as.unwrap_or_default(), route, &substitutions, cost.unwrap_or_default(), &modes, targets, &division, paying.as_deref().unwrap_or(&[]), with.as_ref(), plan.as_deref().unwrap_or(&[]), x, kicks, buyback, optional, entwine, replicate, gift, &life, &chose, branches.as_deref(), order.as_deref())?,
+                    Move::Cast { card, targets } if adding.is_empty() => self.cast(player, card, cast_as.unwrap_or_default(), route, &substitutions, cost.unwrap_or_default(), &modes, targets, &division, paying.as_deref().unwrap_or(&[]), with.as_ref(), plan.as_deref().unwrap_or(&[]), x, kicks, buyback, optional, entwine, replicate, squad, gift, &life, &chose, branches.as_deref(), order.as_deref())?,
                     _ => {
                         return Err(
                             "mana pays the cost of a spell or an ability, is chosen for a mana ability, and modes are chosen for a spell or ability (601.2b, 601.2h, 605.3b)"
@@ -1790,7 +1800,7 @@ impl Game {
     /// are returned: what its text targets, in order (601.2c), of a modal spell what the modes
     /// chosen target (700.2c), and its total cost (601.2f).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn castable(&self, player: PlayerId, card: ObjId, cast_as: CastAs, route: CastRoute, chosen: crate::announcement::CastCost, modes: &[usize], x: Option<u32>, kicks: u32, buyback: bool, optional: bool, entwine: bool, replicate: u32, gift: Option<PlayerId>) -> ActionResult<(Vec<TargetSpec>, crate::cost::Plan)> {
+    pub(crate) fn castable(&self, player: PlayerId, card: ObjId, cast_as: CastAs, route: CastRoute, chosen: crate::announcement::CastCost, modes: &[usize], x: Option<u32>, kicks: u32, buyback: bool, optional: bool, entwine: bool, replicate: u32, squad: u32, gift: Option<PlayerId>) -> ActionResult<(Vec<TargetSpec>, crate::cost::Plan)> {
         // cast for its overload cost, it is announced with its changed text, before its
         // targets would be (702.96a, 601.2b–c)
         let cast_as = self.cast_as_for(card, cast_as, chosen)?;
@@ -1803,7 +1813,7 @@ impl Game {
         {
             let (_, def) = self.physical_card(card).expect("a card casts face down");
             check(def).map_err(|u| crate::Unsupported(format!("the engine cannot run {}: {}", def.name, u.0)))?;
-            if cast_as != CastAs::Whole || !modes.is_empty() || x.is_some() || kicks > 0 || buyback || optional || entwine || replicate > 0 || gift.is_some() {
+            if cast_as != CastAs::Whole || !modes.is_empty() || x.is_some() || kicks > 0 || buyback || optional || entwine || replicate > 0 || squad > 0 || gift.is_some() {
                 return Err("a face-down spell has no text: nothing else is announced for it (702.37c, 702.168b)".into());
             }
             if !matches!(route, CastRoute::Normal | CastRoute::Permission { .. }) {
@@ -1812,7 +1822,7 @@ impl Game {
             let mut view = self.clone();
             view.obj_mut(card).face = crate::face::Face::Down(crate::face::Down { by });
             view.refresh_face(card);
-            return view.castable(player, card, cast_as, route, chosen, modes, x, kicks, buyback, optional, entwine, replicate, gift);
+            return view.castable(player, card, cast_as, route, chosen, modes, x, kicks, buyback, optional, entwine, replicate, squad, gift);
         }
         // Cast bestowed, it is an Aura spell as it is announced: only what the bestow
         // ability makes of it is asked whether it can be cast (702.103b, 702.103d).
@@ -1821,7 +1831,7 @@ impl Game {
         {
             let mut view = self.clone();
             view.obj_mut(card).bestowed = true;
-            return view.castable(player, card, cast_as, route, chosen, modes, x, kicks, buyback, optional, entwine, replicate, gift);
+            return view.castable(player, card, cast_as, route, chosen, modes, x, kicks, buyback, optional, entwine, replicate, squad, gift);
         }
         if self.obj(card).bestowed && !matches!(chosen, crate::announcement::CastCost::Alternative(row)
             if self.def(card).and_then(|whole| whole.spell(cast_as).ok()).is_some_and(|def| Self::bestow_row(def, row))) {
@@ -1844,7 +1854,7 @@ impl Game {
         // could be cast as is what it is face up
         if route == CastRoute::Foretell && self.obj(card).hidden.is_some() {
             let view = self.with_foretold_face_up(player, card).ok_or("that card cannot be cast as a foretold card (702.143a)")?;
-            return view.castable(player, card, cast_as, route, chosen, modes, x, kicks, buyback, optional, entwine, replicate, gift);
+            return view.castable(player, card, cast_as, route, chosen, modes, x, kicks, buyback, optional, entwine, replicate, squad, gift);
         }
         // From the hand, a graveyard with its own permission (113.6f) or flashback, or exile
         // where an effect lets them play it. A face-down card is refused as unsupported only
@@ -2021,6 +2031,13 @@ impl Game {
             Some(_) if replicate > MOST_KICKS => return Err("too many replicate payments (601.2h)".into()),
             Some(mana) => cost.kicked(mana, replicate),
             None if replicate > 0 => return Err("that spell has no replicate cost (702.56a)".into()),
+            None => cost,
+        };
+        // its squad cost, once for each payment announced: an additional cost (702.157a, 601.2f)
+        let cost = match crate::keyword::squad(def) {
+            Some(_) if squad > MOST_KICKS => return Err("too many squad payments (601.2h)".into()),
+            Some(mana) => cost.kicked(mana, squad),
+            None if squad > 0 => return Err("that spell has no squad cost (702.157a)".into()),
             None => cost,
         };
         let cost = if entwine {
@@ -2219,11 +2236,11 @@ impl Game {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn cast(&mut self, player: PlayerId, card: ObjId, cast_as: CastAs, route: Option<CastRoute>, substitutions: &Substitutions, cost: crate::announcement::CastCost, modes: &[usize], targets: Vec<Vec<Target>>, division: &[Vec<u32>], paying: &[Vec<ObjId>], with: Option<&Pool>, plan: &[crate::legal::Step], x: Option<u32>, kicks: u32, buyback: bool, optional: bool, entwine: bool, replicate: u32, gift: Option<PlayerId>, life: &[bool], chose: &[usize], branches: Option<&[crate::cost::BranchSelection]>, order: Option<&[crate::payment::CostComponent]>) -> ActionResult<()> {
+    fn cast(&mut self, player: PlayerId, card: ObjId, cast_as: CastAs, route: Option<CastRoute>, substitutions: &Substitutions, cost: crate::announcement::CastCost, modes: &[usize], targets: Vec<Vec<Target>>, division: &[Vec<u32>], paying: &[Vec<ObjId>], with: Option<&Pool>, plan: &[crate::legal::Step], x: Option<u32>, kicks: u32, buyback: bool, optional: bool, entwine: bool, replicate: u32, squad: u32, gift: Option<PlayerId>, life: &[bool], chose: &[usize], branches: Option<&[crate::cost::BranchSelection]>, order: Option<&[crate::payment::CostComponent]>) -> ActionResult<()> {
         // A complete proposal is validated on a copy, including dependent mana payments.
         // Refusing it cannot leave half an announcement or its costs in the game (733.1).
         let mut proposed = self.clone();
-        proposed.begin_cast(player, card, cast_as, route, substitutions, cost, modes, targets, division, paying, with, plan, x, kicks, buyback, optional, entwine, replicate, gift, life, chose, branches, order, false)?;
+        proposed.begin_cast(player, card, cast_as, route, substitutions, cost, modes, targets, division, paying, with, plan, x, kicks, buyback, optional, entwine, replicate, squad, gift, life, chose, branches, order, false)?;
         proposed.continue_execution()?;
         proposed.expose_payments();
         self.adopt(proposed);
@@ -2236,7 +2253,7 @@ impl Game {
     fn cast_during(&mut self, player: PlayerId, cards: &[ObjId], mv: Move) -> ActionResult<()> {
         let said = Said::read(mv)?;
                 said.validate_optional_costs(self)?;
-                let Said { with, adding, modes, cast_as, plan, paying, x, kicks, buyback, optional, entwine, replicate, life, chose, branches, cost, route, substitutions, gift, division, order, what, .. } = said;
+                let Said { with, adding, modes, cast_as, plan, paying, x, kicks, buyback, optional, entwine, replicate, squad, life, chose, branches, cost, route, substitutions, gift, division, order, what, .. } = said;
         let Move::Cast { card, targets } = what else {
             return Err("a decision is pending: cast one of the cards offered, or decline (608.2g)".into());
         };
@@ -2247,14 +2264,14 @@ impl Game {
             return Err(self.not_permitted(player, card, cast_as.unwrap_or_default(), "cast").into());
         }
         self.cast_begun();
-        self.begin_cast(player, card, cast_as.unwrap_or_default(), route, &substitutions, cost.unwrap_or_default(), &modes, targets, &division, paying.as_deref().unwrap_or(&[]), with.as_ref(), plan.as_deref().unwrap_or(&[]), x, kicks, buyback, optional, entwine, replicate, gift, &life, &chose, branches.as_deref(), order.as_deref(), true).map_err(Into::into)
+        self.begin_cast(player, card, cast_as.unwrap_or_default(), route, &substitutions, cost.unwrap_or_default(), &modes, targets, &division, paying.as_deref().unwrap_or(&[]), with.as_ref(), plan.as_deref().unwrap_or(&[]), x, kicks, buyback, optional, entwine, replicate, squad, gift, &life, &chose, branches.as_deref(), order.as_deref(), true).map_err(Into::into)
         // the offer stands until its effect goes on: a cast abandoned is offered again (733.1)
     }
 
     /// Announce the spell and put its payment on top (601.2a–f). `reports`: it is cast while
     /// an effect is applied, and its payment reports to that resolution.
     #[allow(clippy::too_many_arguments)]
-    fn begin_cast(&mut self, player: PlayerId, card: ObjId, cast_as: CastAs, route: Option<CastRoute>, substitutions: &Substitutions, chosen: crate::announcement::CastCost, modes: &[usize], targets: Vec<Vec<Target>>, division: &[Vec<u32>], paying: &[Vec<ObjId>], with: Option<&Pool>, plan: &[crate::legal::Step], x: Option<u32>, kicks: u32, buyback: bool, optional: bool, entwine: bool, replicate: u32, gift: Option<PlayerId>, life: &[bool], chose: &[usize], branches: Option<&[crate::cost::BranchSelection]>, order: Option<&[crate::payment::CostComponent]>, reports: bool) -> ActionResult<()> {
+    fn begin_cast(&mut self, player: PlayerId, card: ObjId, cast_as: CastAs, route: Option<CastRoute>, substitutions: &Substitutions, chosen: crate::announcement::CastCost, modes: &[usize], targets: Vec<Vec<Target>>, division: &[Vec<u32>], paying: &[Vec<ObjId>], with: Option<&Pool>, plan: &[crate::legal::Step], x: Option<u32>, kicks: u32, buyback: bool, optional: bool, entwine: bool, replicate: u32, squad: u32, gift: Option<PlayerId>, life: &[bool], chose: &[usize], branches: Option<&[crate::cost::BranchSelection]>, order: Option<&[crate::payment::CostComponent]>, reports: bool) -> ActionResult<()> {
         let proposed = self;
         let route = route.unwrap_or(CastRoute::Normal);
         // what it is cast as for its overload cost (702.96a)
@@ -2272,7 +2289,7 @@ impl Game {
             if proposed.def(card).and_then(|whole| whole.spell(cast_as).ok()).is_some_and(|def| Self::bestow_row(def, row)));
         if bestowed { proposed.obj_mut(card).bestowed = true; }
         let checked = (|| -> ActionResult<_> {
-            let (slots, cost) = proposed.castable(player, card, cast_as, route, chosen, modes, x, kicks, buyback, optional, entwine, replicate, gift)?;
+            let (slots, cost) = proposed.castable(player, card, cast_as, route, chosen, modes, x, kicks, buyback, optional, entwine, replicate, squad, gift)?;
             // which alternative of each choice its cost has is paid, and how each Phyrexian
             // symbol is, are said with the proposal and locked in (601.2b, 118.13a)
             let branch_ctx=Ctx {casting:Some((card,cast_as)),..Ctx::for_spell(player,card)};
@@ -2330,6 +2347,7 @@ impl Game {
         proposed.obj_mut(spell).division = division;
         proposed.obj_mut(spell).alternative = match chosen { crate::announcement::CastCost::Alternative(row) => Some(row), _ => None };
         proposed.obj_mut(spell).replicated = replicate;
+        proposed.obj_mut(spell).squads = squad;
         proposed.check_triggers();
         let triggers = triggers..proposed.triggered.len();
         let (delve, convoke, improvise) = (substitutions.delve, substitutions.convoke.as_slice(), substitutions.improvise);
@@ -2701,7 +2719,7 @@ impl crate::retention::Trace for Move {
                 action.trace(visit);
             },
             Move::WithCosts(costs, action) => { costs.trace(visit); action.trace(visit); },
-            Move::Adding(_, action) | Move::Modes(_, action) | Move::CastAs(_, action) | Move::WithX(_, action) | Move::WithReplicate(_, action) | Move::WithKicks(_, action) | Move::WithBuyback(_, action) | Move::WithOptional(_, action) | Move::WithEntwine(_, action) | Move::WithLife(_, action) | Move::WithCostChoice(_, action) | Move::WithCostBranches(_, action) | Move::CastFor(_, action) | Move::CastVia(_, action) | Move::WithDelve(_, action) | Move::WithConvoke(_, action) | Move::WithImprovise(_, action) | Move::GiftTo(_, action) | Move::WithDivision(_, action) | Move::WithCostOrder(_, action) => action.trace(visit),
+            Move::Adding(_, action) | Move::Modes(_, action) | Move::CastAs(_, action) | Move::WithX(_, action) | Move::WithReplicate(_, action) | Move::WithSquad(_, action) | Move::WithKicks(_, action) | Move::WithBuyback(_, action) | Move::WithOptional(_, action) | Move::WithEntwine(_, action) | Move::WithLife(_, action) | Move::WithCostChoice(_, action) | Move::WithCostBranches(_, action) | Move::CastFor(_, action) | Move::CastVia(_, action) | Move::WithDelve(_, action) | Move::WithConvoke(_, action) | Move::WithImprovise(_, action) | Move::GiftTo(_, action) | Move::WithDivision(_, action) | Move::WithCostOrder(_, action) => action.trace(visit),
             Move::ChooseModes(_) | Move::Order(_) | Move::Mulligan | Move::Keep | Move::Pass | Move::Concede | Move::ReversePayment => {},
         }
     }
@@ -2806,7 +2824,7 @@ impl crate::retention::Players for Move {
             Move::Divide(parts) => { for (target, _) in parts { target.players(visit); } },
             Move::Choose(answer) => answer.players(visit),
             Move::GiftTo(player, action) => { visit(*player); action.players(visit); },
-            Move::Paying(_, action) | Move::AuditPayment(action) | Move::WithMana(_, action) | Move::WithCosts(_, action) | Move::Adding(_, action) | Move::Modes(_, action) | Move::CastAs(_, action) | Move::WithX(_, action) | Move::WithReplicate(_, action) | Move::WithKicks(_, action) | Move::WithBuyback(_, action) | Move::WithOptional(_, action) | Move::WithEntwine(_, action) | Move::WithLife(_, action) | Move::WithCostChoice(_, action) | Move::WithCostBranches(_, action) | Move::CastFor(_, action) | Move::CastVia(_, action) | Move::WithDelve(_, action) | Move::WithConvoke(_, action) | Move::WithImprovise(_, action) | Move::WithDivision(_, action) | Move::WithCostOrder(_, action) => action.players(visit),
+            Move::Paying(_, action) | Move::AuditPayment(action) | Move::WithMana(_, action) | Move::WithCosts(_, action) | Move::Adding(_, action) | Move::Modes(_, action) | Move::CastAs(_, action) | Move::WithX(_, action) | Move::WithReplicate(_, action) | Move::WithSquad(_, action) | Move::WithKicks(_, action) | Move::WithBuyback(_, action) | Move::WithOptional(_, action) | Move::WithEntwine(_, action) | Move::WithLife(_, action) | Move::WithCostChoice(_, action) | Move::WithCostBranches(_, action) | Move::CastFor(_, action) | Move::CastVia(_, action) | Move::WithDelve(_, action) | Move::WithConvoke(_, action) | Move::WithImprovise(_, action) | Move::WithDivision(_, action) | Move::WithCostOrder(_, action) => action.players(visit),
             Move::PlayLand(_) | Move::PlayLandAs { .. } | Move::Companion | Move::Plot(_) | Move::Foretell(_) | Move::Suspend(_) | Move::TurnFaceUp(..) | Move::Unlock { .. }
             | Move::Discard(_) | Move::Bottom(_) | Move::Block(_) | Move::FinishPayment { .. } | Move::ContinueManaPayment { .. }
             | Move::ChooseModes(_) | Move::Order(_) | Move::Mulligan | Move::Keep | Move::Pass | Move::Concede | Move::ReversePayment => {},

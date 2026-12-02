@@ -600,6 +600,13 @@ impl Asks {
             // additional cost, of the spell or of the permanent it became (702.166b, 702.175a)
             ir::Condition::CastWas { what, fact, negated } if matches!(what.quant, Quant::Definite(Ref::This | Ref::Anaphor(_)))
                 && support.optional().is_some_and(|(kind, cost)| optional_paid(fact, kind, cost)) => Asks::OptionalPaid { negated: *negated },
+            // "if its squad cost was paid": at least once, as it was cast (702.157a)
+            ir::Condition::CastWas { what, fact: ir::condition::CastFact::CostPaid(keyword), negated }
+                if keyword.name() == "Squad" && support.has_squad() && matches!(what.quant, Quant::Definite(Ref::This | Ref::Anaphor(_))) => {
+                let squads = Values::Number(expr::Number::Squads(expr::Subject::Source));
+                let (cmp, right) = if *negated { (ir::Cmp::Eq, 0) } else { (ir::Cmp::Ge, 1) };
+                Asks::Compare { left: squads, cmp, right: Values::Number(expr::Number::Const(right)) }
+            }
             ir::Condition::CastWas { what, fact: ir::condition::CastFact::CostPaid(keyword), negated }
                 if matches!(what.quant, Quant::Definite(Ref::This | Ref::Anaphor(_))) && support.alternative_row(*keyword).is_some() =>
                 Asks::CostPaid { row: support.alternative_row(*keyword).expect("checked"), negated: *negated },

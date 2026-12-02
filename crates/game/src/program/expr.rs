@@ -2329,6 +2329,8 @@ pub(crate) enum Number {
     /// "Each time it was kicked": how many times what is named was (702.33d).
     Kicked(Subject),
     Replicated(Subject),
+    /// "for each time its squad cost was paid" (702.157a).
+    Squads(Subject),
     /// An unrestricted cast count fixed immediately before this source was cast.
     EarlierCasts(Subject),
     /// X in an enters-the-battlefield ability of a permanent: the X of the spell it was as
@@ -2382,7 +2384,7 @@ impl Number {
             Number::CountZone(zone) => filter(&zone.cards.filter),
             Number::GreatestControlled { players, of } => set(players) || set(of),
             Number::Const(_) | Number::X | Number::SpellX | Number::CastX | Number::EventAmount | Number::ManaColorsSpent | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::GreatestDiscarded(_) | Number::RemovedCount { .. }
-                | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Devotion(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) | Number::EarlierCasts(_) => false,
+                | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Devotion(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) | Number::Squads(_) | Number::EarlierCasts(_) => false,
         }
     }
 
@@ -2401,7 +2403,7 @@ impl Number {
             Number::GreatestControlled { players, of } => players.reads() | of.reads(),
             Number::X => Reads::X,
             Number::Const(_) | Number::SpellX | Number::CastX | Number::EventAmount | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::GreatestDiscarded(_) | Number::RemovedCount { .. } | Number::Stat(_,_)
-                | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Devotion(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) => Reads::NONE,
+                | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Devotion(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) | Number::Squads(_) => Reads::NONE,
         }
     }
 
@@ -2595,6 +2597,7 @@ impl Number {
                 Number::EarlierCasts(Subject::Source)
             },
             ir::Amount::Times { what, fact: ir::amount::Occurrence::Replicated } if matches!(what.quant, Quant::Definite(Ref::This)) => Number::Replicated(Subject::Source),
+            ir::Amount::Times { what, fact: ir::amount::Occurrence::Squad } if matches!(what.quant, Quant::Definite(Ref::This | Ref::Anaphor(_))) => Number::Squads(Subject::Source),
             ir::Amount::Times { what, fact: ir::amount::Occurrence::Kicked } if matches!(what.quant, Quant::Definite(Ref::This | Ref::Anaphor(_))) => Number::Kicked(Subject::Source),
             ir::Amount::Aggregate { agg, stat, among } => {
                 let among = Set::compile(among, support, bind)?;
@@ -2732,6 +2735,7 @@ impl Number {
             Number::Life(who) => who.players(game, ctx, locals).map(|p| i64::from(game.players[p].life)).sum(),
             Number::Speed(who) => who.players(game, ctx, locals).map(|p| i64::from(game.speed(p))).sum(),
             Number::Replicated(what) => what.objects(game, ctx, locals).map(|o| i64::from(game.obj(o).replicated)).sum(),
+            Number::Squads(what) => what.objects(game, ctx, locals).map(|o| i64::from(game.obj(o).squads)).sum(),
             Number::EarlierCasts(what) => what.objects(game, ctx, locals).map(|o| i64::from(game.casts_before_this_turn(o))).sum(),
             Number::Kicked(what) => what.objects(game, ctx, locals).map(|o| i64::from(game.obj(o).kicked)).sum(),
             Number::Aggregate(agg, stat, among) => {
@@ -2753,7 +2757,7 @@ impl Number {
             }
             Number::Colors(set) | Number::CardTypes(set) | Number::LandTypes(set) | Number::PermanentTypes(set) | Number::Count(set) | Number::CountersAmong(set, _)
                 | Number::Aggregate(_, _, set) | Number::DistinctStat(_, set) => set.collect(out),
-            Number::Stat(subject, _) | Number::Counters(subject, _) | Number::PlayerCounters(subject, _) | Number::Devotion(subject, _) | Number::Life(subject) | Number::Speed(subject) | Number::Kicked(subject) | Number::Replicated(subject) | Number::EarlierCasts(subject) => subject.scalars(out),
+            Number::Stat(subject, _) | Number::Counters(subject, _) | Number::PlayerCounters(subject, _) | Number::Devotion(subject, _) | Number::Life(subject) | Number::Speed(subject) | Number::Kicked(subject) | Number::Replicated(subject) | Number::Squads(subject) | Number::EarlierCasts(subject) => subject.scalars(out),
             Number::Half { of, .. } => of.scalars(out),
             Number::Happened(_) => {}
             Number::Product(a, b) | Number::Sum(a,b) | Number::Difference(a,b) => { a.scalars(out); b.scalars(out); }

@@ -272,6 +272,7 @@ impl EntryEvent {
         // its kicker ask of it as it enters (607.2, 702.33e).
         if let EntryRequest::Card { card, .. } = &request && game.obj(*card).zone == Zone::Stack {
             game.obj_mut(on).kicked = game.obj(*card).kicked;
+            game.obj_mut(on).squads = game.obj(*card).squads;
             game.obj_mut(on).alternative = game.obj(*card).alternative;
             // a bestowed Aura spell becomes a bestowed Aura (702.103b)
             game.obj_mut(on).bestowed = game.obj(*card).bestowed;

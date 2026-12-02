@@ -856,6 +856,7 @@
         "buyback": {"type": "boolean"},
         "entwine": {"type": "boolean"},
         "replicate": {"$ref": "#/$defs/positive"},
+        "squad": {"$ref": "#/$defs/positive"},
         "paid": {"type": "array", "items": {"enum": ["bargain", "offspring", "casualty", "gift", "teamwork"]}},
         "gift": {"$ref": "#/$defs/seat"},
         "choices": {"type": "array", "items": {"$ref": "#/$defs/positive"}}

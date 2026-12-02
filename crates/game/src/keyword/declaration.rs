@@ -27,7 +27,7 @@ pub(crate) enum Context {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Times { Once, Repeatable }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Paid { Kicked, Replicated, ReturnsToHand, AllModes }
+pub(crate) enum Paid { Kicked, Replicated, Squad, ReturnsToHand, AllModes }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Departure { Any, Resolution, AnyIfCastFrom(Zone) }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,6 +312,17 @@ pub(crate) fn declare(item: &KeywordInstance) -> Res<Declared> {
                 (crate::functions::scope(&ability, &[])?, Gives::Ability(ability)),
             ], vec![Context::PermanentsOnly, Context::PrintedOnly]))
         }
+        // "As an additional cost to cast this spell, you may pay [cost] any number of times" and
+        // "When this creature enters, if its squad cost was paid, create a token that's a copy
+        // of it for each time its squad cost was paid" (702.157a): a cost of mana alone
+        "Squad" => {
+            let Some(cost) = squad_cost(item) else { return refused(item) };
+            let ability = squad_trigger();
+            Ok(Declared::new(vec![
+                (stack, Gives::Additional { cost: cost.clone(), times: Times::Repeatable, then: Paid::Squad }),
+                (crate::functions::scope(&ability, &[])?, Gives::Ability(ability)),
+            ], vec![Context::PermanentsOnly, Context::PrintedOnly]))
+        }
         // "As an additional cost to cast this spell, you may sacrifice a creature with power N
         // or greater" and "When you cast this spell, if a casualty cost was paid for it, copy
         // it. If the spell has any targets, you may choose new targets for the copy" (702.153a)
@@ -510,6 +521,25 @@ fn offspring_trigger() -> Ability {
             .expect("the grammar reads rule 702.175a");
         def.abilities[0].clone()
     }).clone()
+}
+/// Squad's trigger (702.157a), its "a token that's a copy of it for each time" said as one
+/// creation of that many tokens, so the copies enter together.
+fn squad_trigger() -> Ability {
+    static SQUAD: std::sync::OnceLock<Ability> = std::sync::OnceLock::new();
+    crate::token::init(&SQUAD, || {
+        let def = CardDef::new("Squad rule", "", "Creature — Soldier",
+            "When this permanent enters, if its squad cost was paid, create X tokens that are copies of it, where X is the number of times its squad cost was paid.", Some((0, 0)))
+            .expect("the grammar reads rule 702.157a");
+        def.abilities[0].clone()
+    }).clone()
+}
+/// Squad's cost (702.157a), when it is mana alone, without an {X}.
+pub(crate) fn squad_cost(item: &KeywordInstance) -> Option<&ir::mana::ManaCost> {
+    match &item.param {
+        KeywordParam::Mana(cost) if item.keyword.name() == "Squad"
+            && cost.0.iter().all(|s| s.mana_payments().is_some()) && !cost.0.contains(&crate::cost::X) => Some(cost),
+        _ => None,
+    }
 }
 /// Casualty N's cost (702.153a): the sacrifice of a creature with power N or greater, as the
 /// grammar reads that additional cost.

@@ -17,7 +17,7 @@ from .vocabulary import canonical_subtype
 MANA = frozenset("WUBRGC")
 PAYMENT_FIELDS = {"plan", "mana", "paying", "life"}
 ANNOUNCEMENT_FIELDS = PAYMENT_FIELDS | {"targets", "x", "modes", "division", "chose", "cost_branches"}
-CAST_FIELDS = ANNOUNCEMENT_FIELDS | {"card", "cast_as", "cost", "route", "convoke", "delve", "improvise", "kicks", "replicate", "entwine", "buyback", "bargain", "additional", "offspring", "casualty", "teamwork", "gift", "slots", "pay_life", "face_down", "alternatives"}
+CAST_FIELDS = ANNOUNCEMENT_FIELDS | {"card", "cast_as", "cost", "route", "convoke", "delve", "improvise", "kicks", "replicate", "squad", "entwine", "buyback", "bargain", "additional", "offspring", "casualty", "teamwork", "gift", "slots", "pay_life", "face_down", "alternatives"}
 FIELDS = {
     "pass": set(), "concede": set(), "keep": set(), "mulligan": set(),
     "play": {"card", "face"}, "cast": CAST_FIELDS,
@@ -238,7 +238,7 @@ def _announcement(adapter, move, after, object_groups=None):
     if move.get("targets"):
         out["targets"] = [[_target(adapter, t) for t in group] for group in move["targets"]]
     additional = {}
-    for native, mgn in (("kicks", "kicker"), ("buyback", "buyback"), ("entwine", "entwine"), ("replicate", "replicate")):
+    for native, mgn in (("kicks", "kicker"), ("buyback", "buyback"), ("entwine", "entwine"), ("replicate", "replicate"), ("squad", "squad")):
         if move.get(native):
             additional[mgn] = move[native]
     paid = [k for k in ("bargain", "offspring", "casualty", "teamwork") if move.get(k)]

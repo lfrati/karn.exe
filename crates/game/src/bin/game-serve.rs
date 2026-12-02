@@ -1495,7 +1495,7 @@ fn move_keys(kind: &str) -> Option<&'static [&'static str]> {
         "companion" => &PAYS,
         "turn_face_up" => &["permanent", "way", PAYS[0], PAYS[1]],
         "unlock" => &["room", "half", PAYS[0], PAYS[1]],
-        "cast" => &["card", "targets", "paying", "convoke", "cast_as", "modes", "x", "replicate", "entwine", "buyback", "bargain", "additional", "offspring", "casualty", "teamwork", "kicks", "cost",
+        "cast" => &["card", "targets", "paying", "convoke", "cast_as", "modes", "x", "replicate", "squad", "entwine", "buyback", "bargain", "additional", "offspring", "casualty", "teamwork", "kicks", "cost",
             "delve", "improvise", "route", "gift", "life", "chose", "alternatives", "cost_branches", "cost_order", PAYS[0], PAYS[1], "slots", "pay_life", "face_down", "division"],
         "activate" => &["source", "ability", "targets", "paying", "modes", "adding", "x", "life", "chose", "alternatives", "cost_branches", "cost_order", PAYS[0], PAYS[1], "slots", "asks", "division"],
         "payment" => &["paying", PAYS[0], PAYS[1]],
@@ -1663,6 +1663,12 @@ fn read_move_at_pools(v: &Value, pool: &Pool, offered: &[game::operation::Replac
         if v["kind"] != "cast" { return Err("replicate is announced with a cast".into()); }
         let times = times.as_u64().and_then(|v| u32::try_from(v).ok()).ok_or("replicate is a nonnegative whole number")?;
         mv = Move::WithReplicate(times, Box::new(mv));
+    }
+    // a cast with `"squad":2` declares its squad cost paid that many times (702.157a)
+    if let Some(times) = v.get("squad").filter(|v| !v.is_null()) {
+        if v["kind"] != "cast" { return Err("squad is announced with a cast (702.157a)".into()); }
+        let times = times.as_u64().and_then(|v| u32::try_from(v).ok()).ok_or("squad is a nonnegative whole number")?;
+        mv = Move::WithSquad(times, Box::new(mv));
     }
     if let Some(paid) = v.get("entwine") {
         if v["kind"] != "cast" { return Err("entwine is announced with a cast (702.42)".into()); }
@@ -6037,6 +6043,19 @@ fn r702_56_and_707_10_copy_payment_and_target_choices_round_trip_through_json() 
     let copy=*g.stack.last().unwrap();assert_eq!(g.obj(copy).targets,vec![vec![Target::Object(b)]]);
     assert_eq!(read_move(&json!({"kind":"pass","replicate":1}),&Pool::default()), Err("a pass move has no \"replicate\"; it says nothing more".into()));
     assert_eq!(read_move(&json!({"kind":"cast","card":card.0,"replicate":-1}),&Pool::default()), Err("replicate is a nonnegative whole number".into()));
+}
+/// A cast's `"squad":2` pays the squad cost twice (702.157a): two token copies.
+#[test]
+fn r702_157a_squad_payments_are_read_from_json() {
+    let d=CardDef::new("Brigade","{G}","Creature — Elf Soldier","Squad {1}",Some((2,2))).unwrap();check(&d).unwrap();
+    let mut g=Game::new(vec![d],2,20);let card=g.put(0,0,Zone::Hand);
+    g.players[0].pool.colors[4]=1;g.players[0].pool.colorless=2;
+    let command=json!({"kind":"cast","card":card.0,"squad":2,"mana":{"C":2,"G":1},"targets":[]});
+    g.act(0,read_move(&command,&g.players[0].pool).unwrap()).unwrap();
+    while !g.stack.is_empty() {g.act(g.priority,Move::Pass).unwrap();}
+    assert_eq!(g.battlefield.len(),3);assert_eq!(g.battlefield.iter().filter(|o|g.obj(**o).token()).count(),2);
+    assert_eq!(read_move(&json!({"kind":"pass","squad":1}),&Pool::default()), Err("a pass move has no \"squad\"; it says nothing more".into()));
+    assert_eq!(read_move(&json!({"kind":"cast","card":card.0,"squad":-1}),&Pool::default()), Err("squad is a nonnegative whole number".into()));
 }
 #[test]
 fn r702_29e_typecycling_uses_normal_activation_and_private_search_transport() {

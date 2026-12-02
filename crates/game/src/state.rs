@@ -243,6 +243,9 @@ pub struct Object {
     pub entwined: bool,
     /// Payments of the one supported replicate cost (702.56a), copied with the spell.
     pub replicated: u32,
+    /// Payments of its squad cost as it was cast (702.157a): of the spell, and of the permanent
+    /// it became, whose squad trigger asks of them.
+    pub squads: u32,
     /// Of a spell: the opponent its controller chose for its gift as they cast it, an
     /// additional cost; its gift was promised (702.174a, 702.174k).
     pub gift: Option<PlayerId>,
@@ -1374,6 +1377,7 @@ impl Game {
             buyback_paid: false,
             entwined: false,
             replicated: 0,
+            squads: 0,
             gift: None,
             announced: Vec::new(),
             cast_announcement: None,
@@ -1807,6 +1811,7 @@ impl Game {
             // its abilities linked to its kicker ask of the spell it was (607.2, 702.33e)
             self.obj_mut(permanent).kicked = old.kicked;
             self.obj_mut(permanent).optional_paid = old.optional_paid;
+            self.obj_mut(permanent).squads = old.squads;
             self.obj_mut(permanent).alternative = old.alternative;
             self.obj_mut(permanent).bestowed = old.bestowed;
             self.obj_mut(permanent).cast_announcement = old.cast_announcement.clone();

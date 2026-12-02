@@ -90,7 +90,7 @@ fn r707_10_copy_audits_inherited_kicker_without_claiming_payment() {
     let copy=*g.stack.last().unwrap();
     let retained=|g:&Game|g.audit_game_objects()["objects"][copy.0.to_string()]["announced"]["costs"].clone();
     let expected=json!({"kicks":1,"optional":null,"alternative":null,"buyback":false,
-        "entwine":false,"replicate":0,"gift":null});
+        "entwine":false,"replicate":0,"squad":0,"gift":null});
     cite!(["707.10"]; assert_eq!(retained(&g),expected));
     assert_eq!(audit(&g,copy)["completed"],false);
     assert_eq!(audit(&g,copy)["payment"],Value::Null);

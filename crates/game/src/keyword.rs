@@ -1561,6 +1561,15 @@ pub(crate) fn buyback_count(def: &CardDef) -> usize {
     contributions(def).filter(|(_,g)| matches!(g,Gives::Additional {then:Paid::ReturnsToHand,..})).count()
 }
 
+/// Its squad cost, paid any number of times as it is cast (702.157a).
+pub(crate) fn squad(def: &CardDef) -> Option<&ir::mana::ManaCost> {
+    contributions(def).find_map(|(scope, gives)| match gives {
+        Gives::Additional { cost, then: Paid::Squad, .. } if scope.contains(crate::Zone::Stack) => Some(cost),
+        _ => None,
+    })
+}
+pub(crate) fn squad_count(def: &CardDef) -> usize { contributions(def).filter(|(_, g)| matches!(g, Gives::Additional { then: Paid::Squad, .. })).count() }
+
 pub(crate) fn kicker_count(def: &CardDef) -> usize { contributions(def).filter(|(_, g)| matches!(g, Gives::Additional { then: Paid::Kicked, .. })).count() }
 
 pub(crate) fn of_items(def: &CardDef) -> impl Iterator<Item = &ir::token::KeywordInstance> {

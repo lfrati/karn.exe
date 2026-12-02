@@ -157,6 +157,11 @@ bring a sideboard card in (`deck_archive.played_cards`). Still refused: a CDA pr
 sideboard card is not applied there (400.11c); Karn, the Great Creator's "or choose a face-up
 artifact card you own in exile"; Wish's "play lands and cast spells from outside the game".
 
+Squad (702.157a) pays a mana squad cost any number of times as the spell is cast (`"squad"` in
+game-serve and MGN's `additional`), the count carried onto the permanent, whose rule trigger
+makes that many token copies at once. A squad cost that is not mana alone (Ruthless Radrat,
+Thrill-Kill Disciple) and several squad instances (702.157b) remain refused.
+
 #### Lane 2: deck closers (worktree `closers`)
 
 Mechanisms in the program and binding owner (`crates/game/src/program.rs` and `program/`),

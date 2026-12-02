@@ -414,6 +414,8 @@ impl<'a> Support<'a> {
             && self.def.is_some_and(|d| !d.types().contains(&ir::CardType::Creature))
     }
     pub(crate) fn has_kicker(&self) -> bool { self.def.is_some_and(|d| crate::keyword::kicker(d).is_some()) }
+    /// Whether the permanent spell whose text this is has squad (702.157a).
+    pub(crate) fn has_squad(&self) -> bool { self.def.is_some_and(|d| crate::keyword::squad(d).is_some()) }
     /// Whether the spell whose text this is has bargain (702.166a).
     pub(crate) fn has_bargain(&self) -> bool { self.def.is_some_and(crate::keyword::bargain) }
     /// The one optional additional cost of the spell whose text this is (118.8b), and what it

@@ -1665,8 +1665,9 @@ class KarnAdapter:
         for key in ("buyback", "entwine"):
             if additional.get(key):
                 move[key] = True
-        if additional.get("replicate"):
-            move["replicate"] = additional["replicate"]
+        for key in ("replicate", "squad"):
+            if additional.get(key):
+                move[key] = additional[key]
         for paid in additional.get("paid", []):
             move["additional" if paid not in ("bargain", "offspring", "casualty", "teamwork") else paid] = True
         if additional.get("gift"):
@@ -2841,8 +2842,9 @@ class KarnAdapter:
         for key in ("buyback", "entwine"):
             if costs.get(key):
                 additional[key] = True
-        if costs.get("replicate"):
-            additional["replicate"] = costs["replicate"]
+        for key in ("replicate", "squad"):
+            if costs.get(key):
+                additional[key] = costs[key]
         optional = costs.get("optional")
         if optional and optional.get("kind"):
             additional["paid"] = [optional["kind"]]

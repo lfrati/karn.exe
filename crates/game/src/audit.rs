@@ -361,9 +361,9 @@ impl Game {
         let object=self.obj(source);
         let mut value=json!({"kicks":object.kicked,"optional":null,"alternative":null,
             "buyback":object.buyback_paid,"entwine":object.entwined,
-            "replicate":object.replicated,"gift":object.gift});
+            "replicate":object.replicated,"squad":object.squads,"gift":object.gift});
         if object.kicked==0 && !object.optional_paid && object.alternative.is_none()
-            && !object.buyback_paid && !object.entwined && object.replicated==0 && object.gift.is_none() {
+            && !object.buyback_paid && !object.entwined && object.replicated==0 && object.squads==0 && object.gift.is_none() {
             return value;
         }
         // A spell copy owns a frozen token definition (707.2b/707.10), not a
@@ -379,6 +379,7 @@ impl Game {
             || object.buyback_paid && crate::keyword::buyback_count(def)!=1
             || object.entwined && crate::keyword::entwine_count(def)!=1
             || object.replicated>0 && crate::keyword::replicate_count(def)!=1
+            || object.squads>0 && crate::keyword::squad_count(def)!=1
             || object.gift.is_some_and(|player|player>=self.players.len() || crate::keyword::gift(def).is_none()) {
             return json!({"unavailable":"retained casting announcement has no unique printed cost"});
         }

@@ -253,7 +253,7 @@ runner starts it itself). What it does, and where it bridges the engine:
   from the engine's `began` events, turn by turn; `face` is the face whose
   name the object bears, or the back of a transformed permanent (712); a
   spell's `cast` facts come from the costs the engine retained as it was
-  announced (601.2b: kicker, buyback, entwine, replicate, the optional cost
+  announced (601.2b: kicker, buyback, entwine, replicate, squad, the optional cost
   paid, the gift, a keyword alternative cost, and completed convoke/delve
   substitutions), never from the answer the adapter sent. Restricted mana uses
   authenticated producing abilities and frozen choices, projected with the

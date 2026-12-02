@@ -818,7 +818,7 @@ section 8.5 spells keywords); `{"kind": "alternative", "source": id, "ability":
 ref}` for an alternative cost another object offers; `{"kind": "alternative",
 "effect": "without_paying"}` when an effect lets the spell be cast without
 paying its mana cost (118.9). `additional` carries optional and additional costs: `kicker` (times
-paid, 702.33), `buyback` (702.27), `entwine` (702.42), `replicate` (times, 702.56),
+paid, 702.33), `buyback` (702.27), `entwine` (702.42), `replicate` (times, 702.56), `squad` (times, 702.157),
 `paid` (optional additional costs paid, by keyword: `bargain`, `offspring`,
 `casualty`, `gift`, `teamwork`), `gift` (the opponent promised, 702.174a),
 `choices` (for each "[cost A] or [cost B]" in the cost, the 1-based alternative

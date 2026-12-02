@@ -330,6 +330,8 @@ pub enum Payment {
 pub enum Occurrence {
     /// Number of payments of this spell's replicate cost (702.56a).
     Replicated,
+    /// Number of payments of this permanent's squad cost as it was cast (702.157a).
+    Squad,
     /// "it was kicked" (CR 702.33d: a spell with multikicker may be kicked several times).
     Kicked,
     /// "~ has mutated" (CR 702.140).
