@@ -719,7 +719,7 @@ impl Game {
             (Some(Decision::Attackers { .. } | Decision::Blockers { .. } | Decision::Divide { .. }), _) => (Reason::Combat, None, Vec::new()),
             (Some(Decision::Targets { ability, .. } | Decision::Modes { ability, .. }), _) => (Reason::Trigger, Some(self.trigger(seat, ability)), Vec::new()),
             (Some(Decision::Order { abilities, .. }), _) => (Reason::TriggerOrder, None, abilities.iter().map(|t| self.trigger(seat, t)).collect()),
-            (Some(Decision::Payment { source, .. }), _) => (Reason::Announcement, Some(self.occurrence(seat, *source)), Vec::new()),
+            (Some(Decision::Payment { source, .. } | Decision::Announced { source, .. }), _) => (Reason::Announcement, Some(self.occurrence(seat, *source)), Vec::new()),
             (_, Asked::Replacement { .. } | Asked::DamageOrder { .. } | Asked::DamageReplacement { .. } | Asked::Prevention { .. }
                 | Asked::SpellDestination { .. } | Asked::Skip { .. } | Asked::CommandZone { .. }) => (Reason::Replacement, resolving(), Vec::new()),
             (Some(Decision::Choose { .. }), _) if self.entering_card().is_some() => (Reason::Replacement, resolving(), Vec::new()),

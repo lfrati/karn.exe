@@ -743,6 +743,14 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
                     _ => (Verb::Choose, None),
                 };
                 let cards = f.cards(*from);
+                // at random: no one chooses, as of a discard at random (701.9b)
+                if let Pick::Random(n) = pick {
+                    let n = n.checked(game, &f.ctx, f)? as usize;
+                    let fitting: Vec<_> = cards.into_iter().filter(|card| still_within(game, *card, *still_in) && set.contains(game, &ctx, f, *card)).collect();
+                    let owner = fitting.first().map_or(player, |card| game.obj(*card).owner);
+                    f.slots[*out] = Some(Value::Cards(game.random_pick(owner, &fitting, n.min(fitting.len()))));
+                    return Ok(());
+                }
                 let private = matches!(pick, Pick::Optional { .. } | Pick::AnyNumber | Pick::UpTo(_))
                     && f.concealed_pool(game, player, cards.iter().copied().filter(|o| still_within(game, *o, *still_in)));
                 let mut fitting = Vec::new();

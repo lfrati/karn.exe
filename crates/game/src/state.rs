@@ -377,6 +377,11 @@ pub enum Decision {
     /// Choose the targets of a triggered ability as it goes on the stack (603.3d): one group
     /// per "target" of its text. `modes` retains a preceding mode answer (700.2c).
     Targets { player: PlayerId, ability: Triggered, groups: usize, modes: Vec<usize> },
+    /// Choose the targets of a spell or activated ability `caster` is announcing that its text
+    /// has an opponent choose ("any target of an opponent's choice"): its groups `groups`,
+    /// among `slots` (601.2c). The announcement, `held` as it was proposed, waits for them,
+    /// and its controller controls it all the same.
+    Announced { player: PlayerId, caster: PlayerId, source: ObjId, groups: Vec<usize>, slots: Vec<crate::legal::Slot>, held: Box<crate::play::Move> },
     /// Choose the modes of a modal triggered ability as it goes on the stack (603.3c), and
     /// then the targets of the modes chosen (700.2c).
     Modes { player: PlayerId, ability: Triggered },
@@ -1005,6 +1010,9 @@ pub struct Game {
     /// while an action is in progress ([`Game::guarded`]); clones made during it share it.
     /// Never rules state.
     deferred: Option<Arc<std::sync::OnceLock<crate::Unsupported>>>,
+    /// A held announcement goes on with the targets an opponent chose for it (601.2c): its
+    /// groups of their choice are theirs, not its controller's. Never rules state.
+    pub(crate) answering_held: bool,
 }
 // Revision/cache bookkeeping must not enter rules-state comparisons or search keys.
 impl std::fmt::Debug for Game {
@@ -1170,7 +1178,7 @@ impl Game {
         this_turn.every = crate::history::asks_back(&defs);
         Game {
             query_cache: Default::default(),
-            payment_scope: None, payment_audit: None, deferred: None,
+            payment_scope: None, payment_audit: None, deferred: None, answering_held: false,
             #[cfg(debug_assertions)]
             assignment_began: None,
             layer_revision: LayerRevision::default(),

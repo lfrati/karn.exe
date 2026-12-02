@@ -215,6 +215,11 @@ impl Trace for Decision {
             Decision::Divide { attacker, among, .. } => { attacker.trace(visit); among.trace(visit); },
             Decision::Choose { choice, .. } => choice.trace(visit),
             Decision::Payment { source, .. } => source.trace(visit),
+            Decision::Announced { source, slots, held, .. } => {
+                source.trace(visit);
+                held.trace(visit);
+                for slot in slots { slot.among.trace(visit); }
+            }
             Decision::Discard { .. } | Decision::Mulligan { .. } | Decision::Bottom { .. }
             | Decision::Attackers { .. } | Decision::Blockers { .. } => {},
         }

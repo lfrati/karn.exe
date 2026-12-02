@@ -764,6 +764,7 @@ impl Game {
         let taps_for_mana = mana && cost.taps();
         let ctx = Ctx { x, ..self.ability_ctx(player, source, index) };
         let key = self.key(source, index)?;
+        self.hold_for_opponent(&ctx, source, &slots, &targets, false)?;
         self.legal_targets(&ctx, &slots, &targets)?;
         let division = self.legal_division(&ctx, &slots, &targets, division)?;
         // Supplied mana answers are checked against each actual production as it resolves

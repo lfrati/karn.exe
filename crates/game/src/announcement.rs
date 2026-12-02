@@ -75,6 +75,19 @@ pub struct TargetSpec {
     pub(crate) base: usize,
     /// The amount the text divides or distributes among the group's targets (601.2d).
     pub(crate) divided: Option<crate::program::expr::Amount>,
+    /// Who chooses this group's targets when not the controller of the spell or ability,
+    /// who controls it all the same (the Magus of the Abyss and Cuombajj Witches rulings).
+    pub(crate) chooser: Option<TargetChooser>,
+}
+/// "of their choice", "of an opponent's choice" of a target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TargetChooser {
+    /// "target nonartifact creature that player controls of their choice": the player named
+    /// chooses every target of the triggered ability as it is put on the stack (603.3d).
+    Named(crate::program::expr::Subject),
+    /// "any target of an opponent's choice": an opponent chooses this group as the spell or
+    /// ability is announced (601.2c), which waits for that choice.
+    Opponent,
 }
 impl TargetSpec {
     pub(crate) fn compile(selector: Selector, support: &crate::select::Support<'_>) -> Res<Self> {
@@ -160,12 +173,40 @@ impl TargetSpec {
             Some(TargetRelation::SameGraveyard)
         } else { None };
         let mut bind=TargetBinding{support,earlier,reads:Vec::new(),attached,sentence};
+        let triggered = matches!(support.ability(), Some(ir::Ability::Triggered { .. }));
+        let chooser = match selector.chooser.as_deref() {
+            None => None,
+            Some(who) if who.quant == ir::Quant::Definite(ir::Ref::You) => None,
+            Some(who) if triggered => {
+                if who.set != ir::ObjectSet::of(ir::Domain::Player) || !matches!(who.quant, ir::Quant::Definite(_)) {
+                    return crate::unsupported("target of another player's choice: one named player");
+                }
+                Some(TargetChooser::Named(crate::program::expr::Subject::compile(who, &mut bind)?))
+            }
+            // the opponent chosen as the spell or ability is announced (the Volcanic Offering
+            // and Evangelize rulings)
+            Some(who) if who.quant == ir::Quant::Indefinite(ir::Count::Exactly(ir::Amount::Const(1)))
+                && crate::select::controlled_by_you(who) == Some(false) => {
+                // "of an opponent's choice they control": the opponent choosing it controls
+                // it, the one opponent an announcement waits for
+                if let Some(relation) = unary.controller.as_mut().filter(|relation| !relation.past && matches!(relation.who.quant,
+                    ir::Quant::Definite(ir::Ref::Anaphor(ir::selector::Anaphor::They | ir::selector::Anaphor::Them)))) {
+                    relation.who = Box::new(who.clone());
+                }
+                Some(TargetChooser::Opponent)
+            }
+            Some(_) => return crate::unsupported("target of another player's choice: an opponent's"),
+        };
+        // one player chooses all of a triggered ability's targets (603.3d)
+        if triggered && earlier.iter().any(|e| e.chooser != chooser) {
+            return crate::unsupported("targets of one triggered ability chosen by different players");
+        }
         let set=crate::program::expr::Set::compile(&unary,support,&mut bind)?;
         if relation.is_some() && !bind.reads.is_empty() {
             return crate::unsupported("same graveyard target group: dependent earlier targets not implemented");
         }
         if bind.reads.len()>1 {return crate::unsupported("target relation: more than one earlier group");}
-        Ok(Self { selector,set,bounds,relation,dynamic_bounds,announced_mask:ANY,paid_row:None,distinct_from:Vec::new(),dependency:bind.reads.first().copied(),base:0,divided:None })
+        Ok(Self { selector,set,bounds,relation,dynamic_bounds,announced_mask:ANY,paid_row:None,distinct_from:Vec::new(),dependency:bind.reads.first().copied(),base:0,divided:None,chooser })
     }
     /// Compare actual graveyard identities among otherwise legal members. An
     /// already-illegal retained target cannot anchor a new target (115.7d-e),

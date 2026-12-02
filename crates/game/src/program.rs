@@ -187,6 +187,10 @@ pub enum Pick {
     /// "if you can't" asks about, which is followed wholly or not at all ("If there's only
     /// one card in your graveyard, you won't exile it", Egon, God of Death ruling 2021-02-05).
     Whole(usize),
+    /// So many, all of them when fewer fit, picked at random among those that fit, each group
+    /// as likely as any other: "reveals a card at random from their hand", as a discard at
+    /// random is (701.9b). No one chooses.
+    Random(expr::Amount),
 }
 
 /// What a decline of "you may" depends on: the group, the description and how many are needed.
@@ -904,7 +908,7 @@ impl Program {
                 }
                 Instr::Select { from, set, gate, out, chooser, pick, .. } => {
                     who(&kinds, *chooser)?;
-                    for operand in set.scalars().into_iter().chain(match pick { Pick::Quantity(n) => n.scalars(), _ => Vec::new() }) {
+                    for operand in set.scalars().into_iter().chain(match pick { Pick::Quantity(n) | Pick::Random(n) => n.scalars(), _ => Vec::new() }) {
                         if let Scalar::Local { slot, kind } = operand { need(&kinds, slot, kind)?; }
                     }
                     need(&kinds, *from, Kind::Cards)?;
@@ -1963,11 +1967,11 @@ impl Program {
     /// Refuse unrepresentable announcement-only quantities before paying a newly
     /// executable variable result partition. Dynamic values are checked on execution.
     pub(crate) fn check_partition_quantities(&self, game: &Game, ctx: &Ctx) -> Res<()> {
-        if !self.instrs.iter().any(|i| matches!(i, Instr::Select { pick: Pick::Quantity(_), .. })) { return Ok(()); }
+        if !self.instrs.iter().any(|i| matches!(i, Instr::Select { pick: Pick::Quantity(_) | Pick::Random(_), .. })) { return Ok(()); }
         for instr in &self.instrs {
             if matches!(instr, Instr::SetX(_)) { break; }
             let amount = match instr {
-                Instr::TakeTop { n, .. } | Instr::Select { pick: Pick::Quantity(n), .. } => n,
+                Instr::TakeTop { n, .. } | Instr::Select { pick: Pick::Quantity(n) | Pick::Random(n), .. } => n,
                 _ => continue,
             };
             if amount.announcement_only() { amount.checked(game, ctx, &expr::NoLocals)?; }

@@ -157,6 +157,7 @@ impl From<crate::play::ActionError> for ResponseError {
             ActionError::Refused(why) | ActionError::Restarted(why) => Self::Illegal(why),
             ActionError::NoDecision => Self::NoDecision,
             ActionError::Unsupported(why) => Self::Unsupported(why.0),
+            held @ ActionError::Held(_) => Self::Illegal(held.to_string()),
             ActionError::Unreferable(named) => Self::Unreferable(named),
         }
     }

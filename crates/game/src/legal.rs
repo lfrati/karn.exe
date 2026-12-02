@@ -179,7 +179,8 @@ pub enum Asked {
     /// The player has priority (117.1); submitted moves are checked when made.
     Priority,
     /// Choose the targets of a triggered ability of this object as it goes on the stack
-    /// (603.3d).
+    /// (603.3d), or those of a spell or ability of it being announced that its text has this
+    /// player choose (601.2c).
     Targets { source: Option<ObjId>, slots: Vec<Slot> },
     /// Choose the modes of a modal triggered ability of this object as it goes on the stack,
     /// and their targets (603.3c, 700.2b–c): one of these choices of modes, each with what
@@ -342,6 +343,7 @@ impl Game {
                 let slots = self.target_offers(&ctx,&specs,&ability.bound);
                 (player, Asked::Targets { source: ability.source, slots })
             }
+            Some(Decision::Announced { player, source, slots, .. }) => (player, Asked::Targets { source: Some(source), slots }),
             Some(Decision::Modes { player, ability }) => {
                 let ctx = ability.context();
                 let options = self

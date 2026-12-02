@@ -18,7 +18,14 @@ use ir::{Ability, Action, CardType, Effect, Quant, Sentence, Supertype};
 /// complete action proposal, including its pending choice. A move naming an object or player
 /// that is not there is refused before anything is tried.
 #[derive(Debug)]
-pub enum ActionError { Refused(String), Restarted(String), NoDecision, Unsupported(crate::Unsupported), Unreferable(Target) }
+pub enum ActionError { Refused(String), Restarted(String), NoDecision, Unsupported(crate::Unsupported), Unreferable(Target),
+    /// The spell or ability announced has targets an opponent chooses (601.2c): the
+    /// announcement waits for them. Never leaves [`Game::attempt`].
+    Held(Box<Held>) }
+/// The groups of targets of a spell or ability being announced that an opponent chooses
+/// ("any target of an opponent's choice", 601.2c), and what each could be.
+#[derive(Debug)]
+pub struct Held { source: ObjId, groups: Vec<usize>, slots: Vec<crate::legal::Slot> }
 pub(crate) type ActionResult<T> = Result<T,ActionError>;
 impl From<&str> for ActionError { fn from(reason:&str)->Self { Self::Refused(reason.into()) } }
 impl From<String> for ActionError { fn from(reason:String)->Self { Self::Refused(reason) } }
@@ -28,13 +35,13 @@ impl ActionError {
     /// (510.1e), is illegal.
     pub fn class(&self) -> crate::simulation::Class {
         use crate::simulation::Class;
-        match self { Self::Refused(_) | Self::Restarted(_) => Class::Illegal, Self::Unsupported(_) => Class::Unsupported, Self::Unreferable(_) => Class::Unreferable, Self::NoDecision => Class::Stale }
+        match self { Self::Refused(_) | Self::Restarted(_) | Self::Held(_) => Class::Illegal, Self::Unsupported(_) => Class::Unsupported, Self::Unreferable(_) => Class::Unreferable, Self::NoDecision => Class::Stale }
     }
 }
 impl std::fmt::Display for ActionError {
     fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
         match self {
-            Self::Refused(reason)|Self::Restarted(reason)=>reason.fmt(f), Self::NoDecision=>f.write_str("no decision is pending"),Self::Unsupported(reason)=>reason.0.fmt(f),
+            Self::Refused(reason)|Self::Restarted(reason)=>reason.fmt(f), Self::Held(_)=>f.write_str("an opponent chooses its targets (601.2c)"), Self::NoDecision=>f.write_str("no decision is pending"),Self::Unsupported(reason)=>reason.0.fmt(f),
             Self::Unreferable(Target::Object(_))=>f.write_str("an object handle is stale or unknown"),
             Self::Unreferable(Target::Player(player))=>write!(f,"the game has no player {player}"),
         }
@@ -995,9 +1002,19 @@ impl Game {
         let completed_before = self.completed_choices.len();
         let before = self.clone();
         if audit { self.begin_payment_audit(); }
+        // a spell or ability announced at priority may wait for an opponent's targets
+        let announced = self.decision.is_none().then(|| mv.clone());
         // a refusal deferred to the move's end makes it unsupported, restored below (613.7m)
         let result = self.deferring(|game| propose(game, player, mv));
         if audit { self.payment_audit = None; }
+        let result = match (result, announced) {
+            (Err(ActionError::Held(held)), Some(announced)) => {
+                self.adopt(before.clone());
+                self.hold(player, announced, *held)
+            }
+            (Err(ActionError::Held(_)), None) => Err(ActionError::Unsupported(crate::Unsupported("targets of an opponent's choice while a decision is pending".into()))),
+            (result, _) => result,
+        };
         match &result {
             Ok(()) => {
                 // A refused move preserves the previous public output. On success,
@@ -1020,8 +1037,43 @@ impl Game {
                 let _ = reason;
             }
             Err(ActionError::Unsupported(_)) => self.adopt(before),
+            Err(ActionError::Held(_)) => unreachable!("a held announcement waits for its targets"),
         }
         result
+    }
+
+    /// The announcement `announced` of `caster`'s waits for the targets of it an opponent
+    /// chooses (601.2c), and its controller controls it all the same (the Cuombajj Witches
+    /// ruling). It is refused now if no choice of theirs could complete it.
+    fn hold(&mut self, caster: PlayerId, announced: Move, held: Held) -> ActionResult<()> {
+        let opponents: Vec<_> = (0..self.players.len()).filter(|p| *p != caster && !self.players[*p].lost).collect();
+        // with more opponents, its controller chooses which one chooses (the Evangelize ruling)
+        let &[opponent] = opponents.as_slice() else {
+            return Err(ActionError::Unsupported(crate::Unsupported("targets of an opponent's choice: more than one opponent".into())));
+        };
+        let sample = crate::legal::target_selection(&held.slots).ok_or("no target of an opponent's choice could be chosen (601.2c)")?;
+        let mut trial = self.clone();
+        trial.answering_held = true;
+        trial.deferring(|game| game.act_proposed(caster, with_held_targets(announced.clone(), &held.groups, sample)))?;
+        let Held { source, groups, slots } = held;
+        self.decision = Some(Decision::Announced { player: opponent, caster, source, groups, slots, held: Box::new(announced) });
+        Ok(())
+    }
+
+    /// The groups `groups` of the targets of the spell or ability being announced that this
+    /// player chooses (601.2c), when the text says an opponent does; it is refused if its
+    /// controller chose them.
+    pub(crate) fn hold_for_opponent(&self, ctx: &Ctx, source: ObjId, slots: &[TargetSpec], targets: &[Vec<Target>], reports: bool) -> ActionResult<()> {
+        let groups: Vec<usize> = slots.iter().enumerate()
+            .filter(|(_, slot)| slot.chooser == Some(crate::announcement::TargetChooser::Opponent)).map(|(group, _)| group).collect();
+        if groups.is_empty() || self.answering_held { return Ok(()); }
+        if groups.iter().any(|group| targets.get(*group).is_some_and(|chosen| !chosen.is_empty())) {
+            return Err("an opponent chooses those targets (601.2c)".into());
+        }
+        if reports { return Err(ActionError::Unsupported(crate::Unsupported("targets of an opponent's choice while an effect is applied".into()))); }
+        let offers = self.target_offers(ctx, slots, &crate::program::expr::NoLocals);
+        let slots = groups.iter().map(|group| offers[*group].clone()).collect();
+        Err(ActionError::Held(Box::new(Held { source, groups, slots })))
     }
     fn act_proposed(&mut self, player: PlayerId, mv: Move) -> ActionResult<()> {
         // a move by, or naming, a player the game never had is no move of this game
@@ -1339,6 +1391,34 @@ impl Game {
             }
             return Ok(());
         }
+        if let Some(Decision::Announced { player: who, caster, groups, slots, held, .. }) = self.decision.clone() {
+            if player != who { return Err("that decision is another player's".into()); }
+            let Move::ChooseTargets(chosen) = mv else {
+                return Err("a decision is pending: choose the targets of the spell or ability announced (601.2c)".into());
+            };
+            if chosen.len() != slots.len() {
+                return Err(format!("that has {} target group(s) of your choice, {} given", slots.len(), chosen.len()).into());
+            }
+            for (slot, group) in slots.iter().zip(&chosen) {
+                let distinct = group.iter().enumerate().all(|(i, t)| !group[..i].contains(t));
+                if (group.len() as u32) < slot.min || group.len() as u32 > slot.max || !distinct || group.iter().any(|t| !slot.among.contains(t)) {
+                    return Err("those are not targets that could be chosen (601.2c)".into());
+                }
+            }
+            // its controller goes on announcing it with these (601.2c); an announcement they
+            // leave impossible is reversed, and its controller has priority again (733.1)
+            let before = self.clone();
+            self.decision = None;
+            self.answering_held = true;
+            let result = self.act_proposed(caster, with_held_targets(*held, &groups, chosen));
+            self.answering_held = false;
+            match result {
+                Ok(()) => {}
+                Err(unsupported @ ActionError::Unsupported(_)) => return Err(unsupported),
+                Err(_) => { self.adopt(before); self.decision = None; }
+            }
+            return Ok(());
+        }
         if let Some(Decision::Targets { player: who, ability, .. } | Decision::Modes { player: who, ability }) = self.decision.clone() {
             // of a modal ability the modes, then the targets of those (603.3c, 700.2c)
             let modal = matches!(self.decision, Some(Decision::Modes { .. }));
@@ -1356,6 +1436,7 @@ impl Game {
                     return Err("the chosen modes have no legal target selection (603.3c)".into());
                 }
                 if !slots.is_empty() {
+                    let who = self.target_chooser(&ability.context(), &slots, &ability.bound, who);
                     self.decision = Some(Decision::Targets { player: who, ability, groups: slots.len(), modes });
                     return Ok(());
                 }
@@ -1542,6 +1623,15 @@ impl Game {
         None
     }
 
+    /// Who chooses these targets as the triggered ability is put on the stack: the player its
+    /// "of their choice" names, though `controller` controls it (603.3d); else `controller`.
+    fn target_chooser(&self, ctx: &Ctx, slots: &[TargetSpec], locals: &dyn crate::program::expr::Locals, controller: PlayerId) -> PlayerId {
+        slots.iter().find_map(|slot| match &slot.chooser { Some(crate::announcement::TargetChooser::Named(who)) => Some(who), _ => None })
+            .and_then(|who| who.evaluate(self, ctx, locals).into_iter().find_map(|t| match t { Target::Player(p) => Some(p), Target::Object(_) => None }))
+            .filter(|p| !self.players[*p].lost)
+            .unwrap_or(controller)
+    }
+
     /// Is there a "target" of these with fewer legal targets than it needs (601.2c, 603.3d)?
     fn unfillable(&self, ctx: &Ctx, slots: &[TargetSpec], locals: &dyn crate::program::expr::Locals) -> bool {
         let offers = self.target_offers(ctx,slots,locals);
@@ -1602,7 +1692,8 @@ impl Game {
                 self.ordered -= 1;
                 continue;
             }
-            self.decision = Some(Decision::Targets { player: t.controller, groups: slots.len(), ability: t, modes: Vec::new() });
+            let player = self.target_chooser(&ctx, &slots, &t.bound, t.controller);
+            self.decision = Some(Decision::Targets { player, groups: slots.len(), ability: t, modes: Vec::new() });
             break;
         }
         placed
@@ -2301,6 +2392,7 @@ impl Game {
             let free = proposed.top_life_cost(route) || proposed.cast_permission(player, card, cast_as, chosen).ok().flatten().is_some_and(|p| p.costs == crate::permission::Costs::Free);
             let x = if free &&proposed.def(card).and_then(|d| d.spell(cast_as).ok()).and_then(|d| d.cost.as_ref()).is_some_and(|c| c.0.contains(&crate::cost::X)) { Some(0) } else { x };
             let ctx = Ctx { casting: Some((card, cast_as)), x, ..Ctx::for_spell(player, card) };
+            proposed.hold_for_opponent(&ctx, card, &slots, &targets, reports)?;
             proposed.legal_targets(&ctx, &slots, &targets)?;
             let cost = cost.with_targets(proposed, &targets);
             let division = proposed.legal_division(&ctx, &slots, &targets, division)?;
@@ -2689,6 +2781,31 @@ impl Game {
                 let controller = self.controller(top);
                 self.move_to(top, Zone::Graveyard, controller);
             }
+        }
+    }
+}
+
+/// `announced` with the groups `groups` of its targets the ones chosen for them.
+fn with_held_targets(mut announced: Move, groups: &[usize], chosen: Vec<Vec<Target>>) -> Move {
+    let targets = announced.announced_targets().expect("a held announcement has targets");
+    if let Some(last) = groups.iter().max() { if targets.len() <= *last { targets.resize(last + 1, Vec::new()); } }
+    for (group, chosen) in groups.iter().zip(chosen) { targets[*group] = chosen; }
+    announced
+}
+
+impl Move {
+    /// The targets said with a spell cast or an ability activated, through what else is said
+    /// with it.
+    fn announced_targets(&mut self) -> Option<&mut Vec<Vec<Target>>> {
+        match self {
+            Move::Cast { targets, .. } | Move::Activate { targets, .. } => Some(targets),
+            Move::Paying(_, inner) | Move::AuditPayment(inner) | Move::WithMana(_, inner) | Move::WithCosts(_, inner)
+            | Move::WithX(_, inner) | Move::WithKicks(_, inner) | Move::WithBuyback(_, inner) | Move::WithOptional(_, inner)
+            | Move::WithEntwine(_, inner) | Move::WithReplicate(_, inner) | Move::CastFor(_, inner) | Move::CastVia(_, inner)
+            | Move::WithDelve(_, inner) | Move::WithConvoke(_, inner) | Move::WithImprovise(_, inner) | Move::GiftTo(_, inner)
+            | Move::WithLife(_, inner) | Move::WithCostOrder(_, inner) | Move::WithCostChoice(_, inner) | Move::WithCostBranches(_, inner)
+            | Move::Adding(_, inner) | Move::Modes(_, inner) | Move::CastAs(_, inner) | Move::WithDivision(_, inner) => inner.announced_targets(),
+            _ => None,
         }
     }
 }

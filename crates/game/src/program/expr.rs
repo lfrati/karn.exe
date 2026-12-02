@@ -865,6 +865,14 @@ impl Filter {
                     };
                     Atom::Level { min, max }
                 }
+                // "If that card has the chosen name": the name chosen before it, as "that
+                // name" is (201.4)
+                ir::Atom::Chosen(ir::selector::Chosen::Name) => {
+                    let r = UnresolvedRef { expected: Kind::CardName, form: RefForm::Choice, qualifiers: Vec::new() };
+                    let scalar = bind.scalar(&r)?;
+                    if scalar.clone().kind() != Kind::CardName { return unsupported("description: the chosen name, of no chosen card name"); }
+                    Atom::Chosen(scalar)
+                }
                 ir::Atom::Chosen(c) => return unsupported(format!("description: the chosen {}", name(c).to_lowercase())),
                 // "other than Massacre Girl", "except for creatures you control with flying",
                 // "other than a basic land card": a thing the text names, or any one a

@@ -1217,6 +1217,14 @@ fn reads_mana_value(filter: &ir::Filter) -> bool {
 /// "A card from their hand", "any number of black cards in your hand", "X cards from their
 /// hand": a number of the cards of one player's hand, chosen there. Whether that hand is
 /// "theirs", the hand of the player the clause is said of, rather than "yours".
+/// "a card at random from their hand", "two cards at random from your hand": so many of
+/// that hand, picked at random (701.9b).
+fn random_from_hand(s: &Selector) -> bool {
+    s.random.is_some() && s.chooser.is_none() && s.set.domain == Domain::Card && !s.set.other
+        && matches!(&s.quant, Quant::Indefinite(Count::Exactly(_)))
+        && s.set.zone.as_ref().is_some_and(|zone| zone.slice.is_none() && zone.zones.items.as_slice() == [ir::Zone::Hand] && zone.owner.is_some())
+}
+
 fn hand_choice(s: &Selector) -> Option<bool> {
     let counted = matches!(&s.quant, Quant::Indefinite(Count::Exactly(Amount::Const(1..)) | Count::UpTo(Amount::Const(_)) | Count::AnyNumber))
         || matches!(&s.quant, Quant::Indefinite(Count::Exactly(n)) if !matches!(n, Amount::Const(_)));
@@ -2332,7 +2340,11 @@ impl Emit {
             self.instrs.push(Instr::ChooseSource { set, out });
             return Ok(Operand::Reference(out));
         }
-        if s.chooser.is_some() || s.random.is_some() { return unsupported("selection: chooser or random selection not lowered"); }
+        // "a card at random from their hand": no one chooses which (701.9b)
+        if random_from_hand(s) { return self.chosen_from_hand(s, Who::Controller, support, binder); }
+        // "target creature of their choice": its targets, whoever chose them (603.3d)
+        let chosen_target = matches!(s.quant, Quant::Target(_)) && s.random.is_none();
+        if s.chooser.is_some() && !chosen_target || s.random.is_some() { return unsupported("selection: chooser or random selection not lowered"); }
         // "Each of them" and "each of one or two targets" distribute the action over
         // the whole named group. "Targets" without a noun has the damage-target sort (115.4).
         if s.quant == Quant::Each {
@@ -2970,6 +2982,8 @@ impl Emit {
     /// public (402.3).
     fn chosen_from_hand(&mut self, s: &Selector, chooser: Who, support: &Support<'_>, binder: &mut Binder) -> Res<action::Operand> {
         let (pick, max) = match &s.quant {
+            Quant::Indefinite(Count::Exactly(Amount::Const(n))) if s.random.is_some() => (Pick::Random(expr::Amount::constant(*n)), *n),
+            Quant::Indefinite(Count::Exactly(n)) if s.random.is_some() => (Pick::Random(quantity(n, support, binder)?), u32::MAX),
             Quant::Indefinite(Count::Exactly(Amount::Const(n))) => (Pick::Exactly(*n as usize), *n),
             Quant::Indefinite(Count::UpTo(Amount::Const(n))) => (Pick::UpTo(*n as usize), *n),
             Quant::Indefinite(Count::AnyNumber) => (Pick::AnyNumber, u32::MAX),
@@ -5533,7 +5547,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             } else if matches!(act.action, Action::Reveal(_)) && objects.items.iter().any(|s| hand_choice(s).is_some() || outside(s)) {
                 e.chosen_objects(objects, clause, optional, Verb::Reveal, ir::Role::What, false, support, &mut binder)?
             } else { e.objects(objects, support, &mut binder)? };
-            let from_hand = objects.items.len() == 1 && hand_choice(&objects.items[0]).is_some()
+            let from_hand = objects.items.len() == 1 && (hand_choice(&objects.items[0]).is_some() || random_from_hand(&objects.items[0]))
                 && matches!(operands.as_slice(), [action::Operand::Reference(_)]);
             let zone = match operands.as_slice() {
                 [action::Operand::Zone(zone)] => Some(zone.zone()),

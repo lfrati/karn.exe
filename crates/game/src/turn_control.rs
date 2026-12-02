@@ -62,6 +62,7 @@ impl Game {
         match &self.decision {
             Some(
                 Decision::Targets { player, .. }
+                | Decision::Announced { player, .. }
                 | Decision::Modes { player, .. }
                 | Decision::Order { player, .. }
                 | Decision::Payment { player, .. }
