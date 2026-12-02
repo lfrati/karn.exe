@@ -969,18 +969,15 @@ fn objects_for_each_age_counter(action: &ir::Action) -> Option<Ability> {
 fn echo(item: &ir::token::KeywordInstance) -> Option<Ability> {
     if item.keyword.name() != "Echo" { return None; }
     let fixed = |mana: &ir::mana::ManaCost| !mana.0.is_empty() && mana.0.iter().all(|symbol| *symbol != crate::cost::X && symbol.mana_payments().is_some());
-    let mana = match &item.param {
-        KeywordParam::Mana(mana) if fixed(mana) => mana,
+    match &item.param {
+        KeywordParam::Mana(mana) if fixed(mana) => Some(echo_paying(&ir::Cost(vec![ir::CostPart::Mana(mana.clone())]))),
         KeywordParam::Cost(cost) if !cost.0.is_empty() && cost.0.iter().all(|part| match part {
             ir::CostPart::Mana(mana) => fixed(mana),
             ir::CostPart::Action(_) => true,
             _ => false,
-        }) => return Some(echo_paying(cost)),
-        _ => return None,
-    };
-    let cost: String = mana.0.iter().map(|symbol| format!("{{{}}}", symbol.text())).collect();
-    let text = format!("At the beginning of your upkeep, if this permanent came under your control since the beginning of your last upkeep, sacrifice this permanent unless you pay {cost}.");
-    CardDef::new("Echo rule", "", "Enchantment", &text, None).ok()?.abilities.into_iter().next()
+        }) => Some(echo_paying(cost)),
+        _ => None,
+    }
 }
 
 /// The echo trigger, its "unless" the actions of a cost that is not just mana (702.30a).
