@@ -2346,6 +2346,9 @@ pub(crate) enum Number {
     SpellX,
     /// X announced for the source spell whose own cast caused this trigger (107.3e).
     CastX,
+    /// X of the spell the event names, as it is on the stack or last was there: "whenever you
+    /// cast a spell with {X} in its mana cost, … X" (107.3e).
+    InputX(Input),
 }
 
 /// The finite card-type vocabulary represented once for counts and collective costs.
@@ -2391,7 +2394,7 @@ impl Number {
             Number::Colors(among) | Number::CardTypes(among) | Number::LandTypes(among) | Number::PermanentTypes(among) | Number::Count(among) | Number::CountersAmong(among,_) => set(among),
             Number::CountZone(zone) => filter(&zone.cards.filter),
             Number::GreatestControlled { players, of } => set(players) || set(of),
-            Number::Const(_) | Number::X | Number::SpellX | Number::CastX | Number::EventAmount | Number::ManaColorsSpent | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::GreatestDiscarded(_) | Number::RemovedCount { .. }
+            Number::Const(_) | Number::X | Number::SpellX | Number::CastX | Number::InputX(_) | Number::EventAmount | Number::ManaColorsSpent | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::GreatestDiscarded(_) | Number::RemovedCount { .. }
                 | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Devotion(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) | Number::Squads(_) | Number::EarlierCasts(_) => false,
         }
     }
@@ -2410,7 +2413,7 @@ impl Number {
             Number::CountZone(zone) => zone.cards.reads(),
             Number::GreatestControlled { players, of } => players.reads() | of.reads(),
             Number::X => Reads::X,
-            Number::Const(_) | Number::SpellX | Number::CastX | Number::EventAmount | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::GreatestDiscarded(_) | Number::RemovedCount { .. } | Number::Stat(_,_)
+            Number::Const(_) | Number::SpellX | Number::CastX | Number::InputX(_) | Number::EventAmount | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::GreatestDiscarded(_) | Number::RemovedCount { .. } | Number::Stat(_,_)
                 | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Devotion(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) | Number::Squads(_) => Reads::NONE,
         }
     }
@@ -2533,6 +2536,7 @@ impl Number {
             ir::Amount::X if bind.x() || support.x_available() => Number::X,
             ir::Amount::X if support.spell_x() => Number::SpellX,
             ir::Amount::X if support.cast_x() => Number::CastX,
+            ir::Amount::X => Number::InputX(super::input::x_of(support).ok_or_else(|| crate::Unsupported("amount: X".into()))?),
             // "for each target" names the announced targets, not all objects/players
             // that could be targets. It needs a bound occurrence (601.2c), which this
             // unqualified set does not carry.
@@ -2680,6 +2684,7 @@ impl Number {
             Number::X => i64::from(ctx.x.expect("X is known wherever an amount compiled with X is evaluated (107.3)")),
             Number::SpellX => ctx.source.and_then(|o| game.obj(o).spell_x).map_or(0, i64::from),
             Number::CastX => ctx.source.and_then(|o| game.obj(o).x).map_or(0, i64::from),
+            Number::InputX(input) => locals.input(*input).and_then(|those| those.iter().find_map(|t| match t { Target::Object(o) => game.obj(*o).x, _ => None })).map_or(0, i64::from),
             Number::CountZone(count) => i64::from(count.owned(game, ctx, locals)),
             Number::Colors(set) => {
                 let mut colors = std::collections::HashSet::new();
@@ -2777,7 +2782,7 @@ impl Number {
             Number::RemovedCount { slot, .. } => out.push(Scalar::Local { slot: *slot, kind: Kind::Removals }),
             Number::Damage { slot, to, .. } => { out.push(Scalar::Local { slot: *slot, kind: Kind::Damage }); if let Some(to) = to { to.scalars(out); } },
             Number::LifeLost(slot) => out.push(Scalar::Local { slot: *slot, kind: Kind::Number }),
-            Number::Const(_) | Number::X | Number::SpellX | Number::CastX | Number::EventAmount | Number::ManaColorsSpent => {}
+            Number::Const(_) | Number::X | Number::SpellX | Number::CastX | Number::InputX(_) | Number::EventAmount | Number::ManaColorsSpent => {}
         }
     }
 }

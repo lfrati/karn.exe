@@ -298,6 +298,17 @@ pub(super) fn cost_defender(support: &Support<'_>, selector: &Selector) -> Res<I
     }
 }
 
+/// "Whenever you cast a spell with {X} in its mana cost, … X": the participant of the event
+/// said to be a spell with {X} in its mana cost, whose X the text reads (107.3e). None where
+/// no single one is said so.
+pub(super) fn x_of(support: &Support<'_>) -> Option<Input> {
+    let has_x = |set: &ir::ObjectSet| conjuncts(&set.filter).into_iter()
+        .any(|f| matches!(f, ir::Filter::Atom(ir::Atom::InManaCost(ir::mana::ManaSymbol::Var('X')))));
+    let found: Vec<_> = schema(support).into_iter()
+        .filter(|p| p.paid_by.is_none() && !p.players && p.max == 1 && p.said && !p.described.is_empty() && p.described.iter().all(has_x)).collect();
+    match found.as_slice() { [one] => Some(one.input), _ => None }
+}
+
 /// "Whenever a Dragon you control becomes the target of a spell or ability an opponent
 /// controls, this creature deals 3 damage to that player.": a player the occurrence names
 /// only as the controller of one of its participants. That participant's controller is
