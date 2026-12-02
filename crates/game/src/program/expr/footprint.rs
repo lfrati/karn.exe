@@ -11,6 +11,7 @@ impl Subject {
             Self::Attached => I::at(D::Source, P::ATTACHMENT | P::IDENTITY),
             Self::DefendingPlayer => I::at(D::Source, P::COMBAT | P::IDENTITY) | I::at(D::Objects, P::COMBAT | P::CONTROL) | context(P::BINDINGS | P::TURN)
                 | I::at(D::Players, P::PLAYER_STATUS),
+            Self::Monarch => I::at(D::Players, P::PLAYER_STATUS),
             Self::Commanders(of) => of.inputs() | I::at(D::Objects, P::COMMANDER | P::OWNER | P::ZONE | P::COLLECTIONS),
             Self::Union(v) => v.iter().fold(I::NONE, |a, b| a | b.inputs()),
             Self::Players(set) => set.inputs(),

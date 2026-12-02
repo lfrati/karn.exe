@@ -253,6 +253,8 @@ pub enum Subject {
     /// "defending player", said by an attacking creature's ability: the player the creature
     /// the occurrence names is attacking, else the one its source is (506.2, 508.5).
     DefendingPlayer,
+    /// "the monarch": the player who is the monarch now, if one is (725.1).
+    Monarch,
     LinkedExile(crate::binding::AbilityKey),
     /// The player a choice retained: "the chosen player" of "as this enters, choose a
     /// player" (607.2d). Nothing once that player has left the game (800.4a).
@@ -298,6 +300,7 @@ impl Subject {
             Quant::Definite(Ref::This | Ref::You) => Subject::fixed(s),
             Quant::Definite(Ref::AttachedTo(_)) => Ok(Subject::Attached),
             Quant::Definite(Ref::DefendingPlayer) if s.set == ir::ObjectSet::of(ir::Domain::Player) && s.chooser.is_none() && s.random.is_none() => bind.defending_player(),
+            Quant::Definite(Ref::Monarch) if s.set == ir::ObjectSet::of(ir::Domain::Player) && s.chooser.is_none() && s.random.is_none() => Ok(Subject::Monarch),
             Quant::Definite(Ref::ControllerOf(of)) => Ok(Subject::ControllerOf(Box::new(Self::compile_read(of, bind, amount)?))),
             Quant::Definite(Ref::OwnerOf(of)) => Ok(Subject::OwnerOf(Box::new(Self::compile_read(of, bind, amount)?))),
             // "the chosen player": what this text chose, else the player chosen as the
@@ -352,6 +355,7 @@ impl Subject {
                     .filter(|(key, card)| key == writer && game.obj(*card).zone == Zone::Exile).map(|(_, card)| Target::Object(*card)))
                 .collect(),
             Subject::Controller => vec![Target::Player(ctx.controller)],
+            Subject::Monarch => game.monarch.filter(|p| !game.players[*p].lost).map(Target::Player).into_iter().collect(),
             Subject::Actor => vec![Target::Player(locals.actor().expect("a per-player quantity owns its actor"))],
             Subject::ObjectActor => vec![Target::Object(locals.object_actor().expect("a per-source quantity owns its actor"))],
             Subject::Local(slot) => match locals.local(*slot) {
@@ -390,7 +394,7 @@ impl Subject {
             Subject::Local(slot) => out.push(Scalar::Local { slot: *slot, kind: Kind::Subjects }),
             Subject::ControllerOf(of) | Subject::OwnerOf(of) | Subject::Commanders(of) => of.scalars(out),
             Subject::Chosen(scalar) => out.push(scalar.clone()),
-            Subject::Source | Subject::Controller | Subject::Actor | Subject::ObjectActor | Subject::Input(_) | Subject::MovedInput(_) | Subject::Attached | Subject::DefendingPlayer | Subject::LinkedExile(_) => {}
+            Subject::Source | Subject::Controller | Subject::Actor | Subject::ObjectActor | Subject::Input(_) | Subject::MovedInput(_) | Subject::Attached | Subject::DefendingPlayer | Subject::Monarch | Subject::LinkedExile(_) => {}
         }
     }
 }
