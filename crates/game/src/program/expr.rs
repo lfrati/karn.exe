@@ -472,6 +472,8 @@ pub(crate) enum Atom {
     Suspended,
     /// Its printed mana cost is one of these (202.1).
     ManaCost(Vec<ir::mana::ManaCost>),
+    /// "a spell with {X} in its mana cost": the symbol is in its mana cost (202.1, 107.3).
+    InManaCost(ir::mana::ManaSymbol),
     Subtype(ir::Subtype),
     BasicLandType,
     Supertype(ir::Supertype),
@@ -580,7 +582,7 @@ impl Filter {
             Filter::Atom(Atom::Targets(sets)) => Reads::each(sets, Set::reads),
             Filter::Atom(Atom::In(set) | Atom::SourceIn(set)) => set.reads(),
             Filter::Atom(Atom::Is(_)) => Reads::NONE,
-            Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)
+            Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::InManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)
                 | Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored
                 | Atom::Opponent | Atom::MostLife { .. } | Atom::Token | Atom::Commander | Atom::FaceDown | Atom::Combat(_) | Atom::Blocking(_) | Atom::Attached(_) | Atom::Ability { .. } | Atom::TargetCount(_)
                 | Atom::Chosen(_) | Atom::SameName(_) | Atom::SharesCreatureType(_) | Atom::SharesColor(_) | Atom::Named(_)
@@ -633,6 +635,7 @@ impl Filter {
                 ir::Atom::HasAdventure => Atom::HasAdventure,
                 ir::Atom::PreparedSpell => Atom::PreparedSpell,
                 ir::Atom::ManaCost(costs) => Atom::ManaCost(costs.clone()),
+                ir::Atom::InManaCost(symbol) => Atom::InManaCost(*symbol),
                 ir::Atom::Subtype(s) => Atom::Subtype(s.clone()),
                 ir::Atom::BasicLandType => Atom::BasicLandType,
                 ir::Atom::Supertype(s) => Atom::Supertype(s.clone()),
@@ -903,6 +906,7 @@ impl Filter {
                 Atom::Multicolored => card.colors().len() >= 2,
                 Atom::Monocolored => card.colors().len() == 1,
                 Atom::ManaCost(costs) => card.cost().is_some_and(|c| costs.contains(c)),
+                Atom::InManaCost(symbol) => card.cost().is_some_and(|c| c.0.contains(symbol)),
                 Atom::Stat { stat, cmp, value } => {
                     let have = match stat {
                         Stat::Power => card.pt().map(|(p, _)| i64::from(p)),
@@ -940,7 +944,7 @@ impl Filter {
             Filter::All(v) | Filter::Any(v) => v.iter().all(Filter::printable),
             Filter::Not(x) => x.printable(),
             Filter::Atom(a) => matches!(a, Atom::Named(_) | Atom::Type(_) | Atom::PermanentType | Atom::Subtype(_) | Atom::BasicLandType
-                | Atom::Supertype(_) | Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored | Atom::ManaCost(_) | Atom::Stat { .. } | Atom::Chosen(_)),
+                | Atom::Supertype(_) | Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored | Atom::ManaCost(_) | Atom::InManaCost(_) | Atom::Stat { .. } | Atom::Chosen(_)),
         }
     }
 
@@ -1128,6 +1132,7 @@ impl Atom {
             Atom::PreparedSpell => game.def(o.id).is_some_and(|d| d.is_prepare_spell),
             // as printed, or as a copy effect says (707.2); no mana cost is none of these
             Atom::ManaCost(costs) => game.def(o.id).and_then(|d| d.cost()).is_some_and(|c| costs.contains(c)),
+            Atom::InManaCost(symbol) => game.def(o.id).and_then(|d| d.cost()).is_some_and(|c| c.0.contains(symbol)),
             Atom::Subtype(s) => types().subtypes.contains(s),
             Atom::BasicLandType => types().subtypes.iter().any(|s| s.is_basic_land_type()),
             Atom::Supertype(s) => types().supertypes.contains(s),
@@ -2282,7 +2287,7 @@ impl Number {
                 Filter::Atom(Atom::In(s) | Atom::SourceIn(s)) => set(s),
                 Filter::Atom(Atom::Is(_)) => false,
                 Filter::Atom(Atom::HappenedTo(_)) => true,
-                Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)
+                Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::InManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)
                     | Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored
                     | Atom::Opponent | Atom::MostLife { .. } | Atom::Keyword(_) | Atom::Tapped(_) | Atom::Token | Atom::Saddled | Atom::Paired | Atom::Commander | Atom::Suspended | Atom::FaceDown
                     | Atom::Combat(_) | Atom::Blocking(_) | Atom::Attached(_) | Atom::Ability { .. } | Atom::Chosen(_) | Atom::SameName(_) | Atom::SharesCreatureType(_) | Atom::SharesColor(_)

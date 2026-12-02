@@ -28,7 +28,7 @@ impl Filter {
             Self::Not(f) => f.inputs(), // Never drop negative reads or short-circuited branches.
             Self::Atom(a) => match a {
                 Atom::Type(_) | Atom::PermanentType | Atom::Subtype(_) | Atom::BasicLandType | Atom::Supertype(_) => recipient(P::TYPES),
-                Atom::HasAdventure | Atom::PreparedSpell | Atom::ManaCost(_) => recipient(P::CATALOG | P::MANA),
+                Atom::HasAdventure | Atom::PreparedSpell | Atom::ManaCost(_) | Atom::InManaCost(_) => recipient(P::CATALOG | P::MANA),
                 Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored => recipient(P::COLORS),
                 Atom::Opponent => context(P::CONTROL) | I::at(D::Players, P::IDENTITY),
                 Atom::MostLife { .. } => I::at(D::Players, P::LIFE | P::PLAYER_STATUS | P::COLLECTIONS),
