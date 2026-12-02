@@ -536,7 +536,21 @@ pub(crate) fn noun_amount(noun: &str) -> P<Amount> {
     let additional = plus_additional(before.clone(), unit);
     // before "equal to", which can say the same ("life equal to 3 plus three times the number
     // of …") and prints otherwise
+    // "half X damage, rounded down, to any target" (Banshee): the rounding said after the noun,
+    // set off by commas before the recipient; elsewhere the rounding closes the instruction
+    // ("lose half X life, rounded up"), a modifier of the act
+    let rounding = alt("rounding", vec![lit(", rounded up,").to(true), lit(", rounded down,").to(false)]);
+    let half_rounded = lit("half").then_keep(&crate::words::stat_amount()).skip(&lit(noun)).then(&rounding).map(
+        |(of, round_up)| Some(Amount::Half { of: Box::new(of), round_up: Some(round_up) }),
+        |a| match a {
+            Amount::Half { of, round_up: Some(up) } if matches!(**of, Amount::X | Amount::Const(_)) => Some(((**of).clone(), *up)),
+            _ => None,
+        },
+    );
     let mut forms = vec![doubled, plus, before, additional, equal, that_much];
+    if noun == "damage" {
+        forms.insert(2, half_rounded);
+    }
     if noun == "life" {
         forms.push(half_life());
     }
@@ -959,7 +973,10 @@ fn build(form: Form, base: &P<Action>) -> P<Action> {
         |hits: &Vec<Hit>| (hits.len() >= 2 && hits[0].condition.is_some()).then(|| hits.clone()),
     );
     let one_hit = hit.map(|h| Some(vec![h]), |v: &Vec<Hit>| (v.len() == 1).then(|| v[0].clone()));
-    let deal_damage = v("deals", "deal").then_keep(&alt("hits", vec![one_hit, hit.list("and"), guarded_hits])).map(
+    // "half X damage, rounded down, to any target, and half X damage, rounded up, to you"
+    // (Banshee): two hits, the comma kept after a parenthetical rounding
+    let comma_and = hit.skip(&lit(", and")).then(&hit).map(|(a, b)| Some(vec![a, b]), |_: &Vec<Hit>| None).alias();
+    let deal_damage = v("deals", "deal").then_keep(&alt("hits", vec![one_hit, hit.list("and"), guarded_hits, comma_and])).map(
         |v| Some(Action::DealDamage(v)),
         |a| match a {
             Action::DealDamage(v) => Some(v.clone()),

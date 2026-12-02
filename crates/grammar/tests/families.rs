@@ -1905,3 +1905,13 @@ fn r208_1_a_stat_equal_to_one_of_several_values() {
         assert_eq!(read(text).1, text);
     }
 }
+
+/// CR 107.1a: "half X damage, rounded down, to any target" (Banshee, Eternal Flame): the
+/// rounding said after the noun, set off by commas before the recipient.
+#[test]
+fn r107_1a_half_damage_rounded_before_the_recipient() {
+    let text = "~ deals X damage to target opponent or planeswalker and half X damage, rounded up, to you, where X is the number of Mountains you control.";
+    assert_eq!(read(text).1, text);
+    let (_, printed) = read("{X}, {T}: ~ deals half X damage, rounded down, to any target, and half X damage, rounded up, to you.");
+    assert_eq!(printed, "{X}, {T}: ~ deals half X damage, rounded down, to any target and half X damage, rounded up, to you.");
+}
