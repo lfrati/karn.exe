@@ -1956,11 +1956,19 @@ impl Emit {
     /// doesn't (118.3).
     fn unless(&mut self, who: &Selector, said: Unless, support: &Support<'_>, binder: &mut Binder) -> Res<()> {
         // "each opponent loses 3 life unless they …": each of them decides for themselves
-        let payer = self.operand(who, support, binder).map_err(|e| crate::Unsupported(format!("unless: payer: {}", e.0)))?;
+        let mut payer = self.operand(who, support, binder).map_err(|e| crate::Unsupported(format!("unless: payer: {}", e.0)))?;
         let bound_single = matches!(&payer, action::Operand::Reference(slot)
             if binder.subjects.iter().any(|n| n.slot == *slot && n.bounds.1 <= 1));
         if !single_actor(Some(&Subject::Selector(who.clone()))) && !bound_single {
             return unsupported("unless: several players need per-player payments");
+        }
+        // "unless its controller pays {1}. That player discards a card": the player asked is
+        // named, as they were asked
+        if matches!(who.quant, Quant::Definite(Ref::ControllerOf(_) | Ref::OwnerOf(_))) && who.set == ObjectSet::of(Domain::Player) {
+            let out = self.slot();
+            self.instrs.push(Instr::Capture { operand: payer, out });
+            binder.name(out, ObjectSet::of(Domain::Player), (1, 1), false);
+            payer = action::Operand::Reference(out);
         }
         let (paid, possible) = (self.slot(), self.slot());
         match said {
@@ -1970,9 +1978,12 @@ impl Emit {
                 if !cost.phyrexian().is_empty() { return unsupported("unless payment of Phyrexian mana"); }
                 let each = each.as_ref().map(|n| quantity(n, support, binder)).transpose()?;
                 if each.is_some() { cost.clone().repeated(1)?; }
+                // "If they do": whether the player asked paid (118.12)
+                binder.outcome = Some((payer.clone(), paid, paid, self.instrs.len()));
                 self.instrs.push(Instr::Pay { payer, cost, each, paid });
             }
             Unless::Objects(action) => {
+                let asked = payer.clone();
                 let instruction = match &action {
                     Action::Sacrifice(_) | Action::Discard(_) => {
                         // what the payment chooses is not what the text goes on to name
@@ -2000,6 +2011,7 @@ impl Emit {
                     _ => unreachable!("compiled payments of objects"),
                 };
                 instruction.payment_ok()?;
+                binder.outcome = Some((asked, paid, possible, self.instrs.len()));
                 self.instrs.push(Instr::Choice { action: instruction, optional: true, payment: true, paid, possible, chosen: None, outcomes: None, actual: None, discarded_before: None });
             }
         }
