@@ -568,6 +568,11 @@ class KarnAdapter:
             decks.append([self._face_name(c) for c in deck])
             orders.append([deck.index(c) for c in outcome["order"]])
         request = {"cmd": "start", "decks": decks, "first": self._player(first), "orders": orders, "life": self.life, "ask_forced": True}
+        # each seat's sideboard: the cards it owns outside the game (400.11a), which a wish or
+        # learn may bring in (400.11b); the companion is one of them (702.139a)
+        sideboards = [[self._face_name(c) for c in self._sideboard(seat)] for seat in self.seats]
+        if any(sideboards):
+            request["sideboards"] = sideboards
         companions = [self.pregame["companions"].get(seat) for seat in self.seats]
         if any(c is not None for c in companions):
             request["companions"] = [self._face_name(c) if c is not None else None for c in companions]
@@ -583,6 +588,16 @@ class KarnAdapter:
         self.turn_seen = 0
         self.turn_counts, self.steps_begun, self.ordinals = {}, {}, {}
         self._observe(reply["state"], initial=True)
+
+    def _brought_in(self, record_id: str) -> bool:
+        """Is this card of the record in the game now: bound, and not outside it (400.11b)?"""
+        if self.pregame is not None or record_id not in self.current:
+            return False
+        return self.audit["objects"][str(self.current[record_id])]["zone"] != "Outside"
+
+    def _sideboard(self, seat: str) -> list[str]:
+        """The seat's sideboard cards, in the card table's order."""
+        return [c for c, card in self.cards.items() if card["owner"] == seat and card.get("from") == "sideboard"]
 
     def _commander_of(self, seat: str) -> str:
         return next(c for c, card in self.cards.items() if card["owner"] == seat and card.get("from") == "command")
@@ -601,6 +616,14 @@ class KarnAdapter:
             if len(owned) != len(deck):
                 raise fault("engine_fault", f"the engine holds {len(owned)} cards of {seat}'s deck, the record has {len(deck)}")
             for (physical, key), record_id in zip(owned, deck):
+                self._bind(record_id, physical, audit["objects"][key])
+            # the sideboard, created in the order submitted, outside the game (400.11a)
+            outside = sorted((item["physical"], key) for key, item in audit["objects"].items()
+                             if item["physical"] is not None and item["owner"] == index and item["zone"] == "Outside")
+            sideboard = self._sideboard(seat)
+            if len(outside) != len(sideboard):
+                raise fault("engine_fault", f"the engine holds {len(outside)} cards of {seat}'s sideboard, the record has {len(sideboard)}")
+            for (physical, key), record_id in zip(outside, sideboard):
                 self._bind(record_id, physical, audit["objects"][key])
             if self.format == "commander":
                 held = [(item["physical"], key) for key, item in audit["objects"].items()
@@ -734,6 +757,14 @@ class KarnAdapter:
             players[seat] = {"life": facts.get("life", game["life"]), "mana": mana}
         zones = {zone: list(state["zones"].get(zone, [])) for zone in
                  [f"{seat}.{z}" for seat in self.seats for z in ("library", "hand", "graveyard")] + ["battlefield", "stack", "exile", "command"]}
+        # each seat's sideboard, outside the game (400.11a), which a wish or learn may bring in
+        for seat in self.seats:
+            sideboard = [c for c in self._sideboard(seat) if c not in zone_of]
+            if sideboard:
+                zones[f"{seat}.outside"] = sideboard
+                for card_id in sideboard:
+                    objects[card_id] = {"name": self._face_name(card_id), "owner": seat, "controller": seat,
+                                        "tapped": False, "counters": {}, "damage": 0}
         history = {"turn_structure": "ordinary_A_first", "pending": "none", "effects": "intrinsic_only", "turn_events": "empty",
                    "previous_turn_spells": 0, "land_plays_this_turn": {seat: land_played.get(seat, 0) for seat in self.seats},
                    "ability_uses": "none", "consecutive_passes": assumptions.get("consecutive_passes", 0), "control_since": control_since}
@@ -760,6 +791,7 @@ class KarnAdapter:
             listings[f"{seat}.library"] = list(libraries[index])
             listings[f"{seat}.hand"] = list(state["players"][index]["hand"])
             listings[f"{seat}.graveyard"] = list(state["players"][index]["graveyard"])
+            listings[f"{seat}.outside"] = list(state["players"][index].get("outside", []))
         for zone in ("battlefield", "exile", "command", "stack"):
             listings[zone] = list(state[zone])
         for zone, members in given["zones"].items():
@@ -2960,7 +2992,7 @@ class KarnAdapter:
         problems: list = []
         # a sideboard card brought into the game (400.11b) is in a zone from then on; the record's
         # own start rules (spec 3.4) would refuse it there, so the model sees it as a main card
-        cards = {card_id: ({**card, "from": "main"} if card.get("from") == "sideboard" and card_id in self.physical else card)
+        cards = {card_id: ({**card, "from": "main"} if card.get("from") == "sideboard" and self._brought_in(card_id) else card)
                  for card_id, card in self.cards.items()}
         record = {"tier": self.tier, "game": {"seats": self.seats, "life": self.life, "format": self.format}, "cards": cards,
                   "start": {"kind": "position", "state": record_state}}

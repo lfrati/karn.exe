@@ -52,6 +52,9 @@ pub enum Operand {
     All(expr::Set),
     /// The described cards in a bound player's zone (400.1).
     Zone(expr::ZoneCards),
+    /// The cards these players own outside the game (400.11a): what "a card you own from
+    /// outside the game" is chosen among (400.11c).
+    Outside(Box<Operand>),
     /// "That card from your graveyard", "that card from exile": what it names, only while it
     /// is (or what it was followed to is) there; elsewhere it is not what the text means.
     Within { of: Box<Operand>, place: Place },
@@ -377,7 +380,7 @@ impl Operand {
     pub(super) fn scalars(&self) -> Vec<crate::binding::Scalar> {
         match self {
             Self::Reference(slot) => vec![crate::binding::Scalar::Local { slot: *slot, kind: crate::binding::Kind::Subjects }],
-            Self::ControllerOf(of) | Self::OwnerOf(of) | Self::AbilitySources(of) => of.scalars(),
+            Self::ControllerOf(of) | Self::OwnerOf(of) | Self::AbilitySources(of) | Self::Outside(of) => of.scalars(),
             Self::Matching(Matching {of,filter,..}) => {let mut out=of.scalars();filter.scalars(&mut out);out},
             Self::FormerControllers(FormerControllers { slot, filter }) => {
                 let mut out = vec![crate::binding::Scalar::Local { slot: *slot, kind: crate::binding::Kind::Destructions }];
@@ -441,6 +444,10 @@ pub(super) fn named(game: &Game, f: &Frame, operand: &Operand) -> Vec<Target> {
             Target::Object(o) => Some(Target::Player(if matches!(operand, Operand::ControllerOf(_)) { game.controller(o) } else { game.obj(o).owner })),
             Target::Player(_) => None,
         }).collect(),
+        Operand::Outside(of) => named(game, f, of).into_iter().flat_map(|t| match t {
+            Target::Player(player) => game.players[player].outside.clone(),
+            Target::Object(_) => Vec::new(),
+        }).map(Target::Object).collect(),
         Operand::FormerControllers(FormerControllers { slot, filter }) => {
             let mut controllers = Vec::new();
             for before in expr::qualifying_deaths(game, &f.ctx, f, *slot, filter) {

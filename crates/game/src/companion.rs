@@ -84,14 +84,27 @@ impl Game {
                 return Err(Refused::illegal(format!("starting deck does not meet companion condition: {}", self.obj(*card).chars.name)));
             }
         }
+        // the companion is a card outside the game (702.139a): of its sideboard
+        if !self.players[player].outside.iter().any(|o| self.obj(*o).card == Some(definition)) {
+            self.put(player, definition, Zone::Outside);
+        }
         self.companions[player] = Some(Chosen { definition, taken: false });
         Ok(())
+    }
+    /// The companion card still outside the game, which an effect may have brought in already
+    /// (400.11b) and then it is no longer there to be put into its owner's hand (702.139a).
+    pub(crate) fn companion_card(&self, player: PlayerId) -> Option<ObjId> {
+        let definition = self.companion(player)?.definition;
+        self.players[player].outside.iter().copied().find(|o| self.obj(*o).card == Some(definition))
     }
     pub(crate) fn companion_cost(&self, player: PlayerId) -> crate::play::ActionResult<crate::cost::Plan> {
         if !self.sorcery_timing(player) {
             return Err("companion action requires your main phase and an empty stack (116.2g)".into());
         }
         let chosen = self.companion(player).filter(|c| !c.taken).ok_or("no untaken chosen companion (702.139a)")?;
+        if self.companion_card(player).is_none() {
+            return Err("the companion is no longer outside the game (702.139a, 400.11b)".into());
+        }
         Ok(self.defs[chosen.definition]
             .companion
             .as_ref()
@@ -102,8 +115,7 @@ impl Game {
             .clone())
     }
     pub(crate) fn reserve_companion(&mut self, player: PlayerId) -> ObjId {
-        let index = self.companions[player].as_ref().unwrap().definition;
-        self.new_object(Some(index), self.defs[index].chars(), player, player, Zone::Gone)
+        self.companion_card(player).expect("the companion is outside the game")
     }
     pub(crate) fn take_companion(
         &mut self,

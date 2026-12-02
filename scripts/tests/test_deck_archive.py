@@ -30,6 +30,20 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(sum(parts['main'].values()), 6)
         self.assertEqual(parts['main']['Clarion Conqueror'], 2)
 
+    def test_a_deck_plays_its_sideboard_when_it_can_bring_it_into_the_game(self):
+        # 400.11b: a wish or learn brings a sideboard card in; a companion's reminder text only itself
+        faces = [{'name': 'Burning Wish', 'oracle_text': 'You may reveal a sorcery card you own from outside the game and put it into your hand. Exile Burning Wish.', 'keywords': []},
+                 {'name': 'Pop Quiz', 'oracle_text': 'Draw a card.\nLearn. (You may reveal a Lesson card you own from outside the game and put it into your hand, or discard a card to draw a card.)', 'keywords': ['Learn']},
+                 {'name': 'Lurrus of the Dream-Den', 'oracle_text': 'Companion — Each permanent card in your starting deck has mana value 2 or less. (If this card is your chosen companion, you may put it into your hand from outside the game for {3} as a sorcery.)', 'keywords': ['Companion']},
+                 {'name': 'Shock', 'oracle_text': 'Shock deals 2 damage to any target.', 'keywords': []}]
+        reaching = archive.reaching_outside(faces)
+        self.assertEqual(reaching, {'Burning Wish', 'Pop Quiz'})
+        deck = {'main': {'Shock': 4}, 'sideboard': {'Duress': 2}, 'companion': 'Lurrus of the Dream-Den'}
+        self.assertEqual(archive.played_cards(deck, reaching), {'Shock', 'Lurrus of the Dream-Den'})
+        self.assertEqual(archive.played_cards({**deck, 'main': {'Shock': 3, 'Burning Wish': 1}}, reaching),
+                         {'Shock', 'Burning Wish', 'Lurrus of the Dream-Den', 'Duress'})
+        self.assertEqual(archive.played_cards({'main': {'Pop Quiz': 4}, 'sideboard': {'Duress': 1}}, reaching), {'Pop Quiz', 'Duress'})
+
     def test_merge_keeps_identical_lists_from_different_players(self):
         rows = [{'id': 'player-a', 'main': {'Island': 60}}, {'id': 'player-b', 'main': {'Island': 60}}]
         with tempfile.TemporaryDirectory() as temp:

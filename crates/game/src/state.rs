@@ -67,6 +67,10 @@ pub enum Zone {
     PhasedOut,
     /// It left its zone: this id is what it was (400.7).
     Gone,
+    /// Outside the game (400.11), which is not a zone: a card in its owner's sideboard
+    /// (400.11a), there until an effect brings it into the game (400.11b). Nothing of the
+    /// game finds it but what says "from outside the game" (400.11c).
+    Outside,
 }
 
 /// What an object is, copied from its card or token description when it comes to be. Nothing
@@ -783,6 +787,9 @@ pub struct Player {
     pub lost: bool,
     /// None until a rule or effect sets it (702.179b); at most 4.
     pub speed: Option<u8>,
+    /// The cards this player owns outside the game (400.11a): their sideboard, hidden from
+    /// the other players, in the order it was submitted.
+    pub outside: Vec<ObjId>,
 }
 
 /// A retained 704.3 check: choices precede the simultaneous commitment of this snapshot.
@@ -1147,6 +1154,7 @@ impl Game {
             upkeeps: crate::history::Upkeeps::default(),
             drew_from_empty: false,
             speed: None,
+            outside: Vec::new(),
             lost: false,
         };
         let companions = vec![None; players];
@@ -1290,6 +1298,7 @@ impl Game {
             Zone::Exile => &mut self.exile,
             Zone::Command => &mut self.command,
             Zone::Stack => &mut self.stack,
+            Zone::Outside => &mut self.players[owner].outside,
             Zone::Gone => return None,
         })
     }

@@ -33,6 +33,9 @@
 //!   first, as 0-based positions into that player's deck list (for `"format":"commander"`, the
 //!   list without the commander); no random number is drawn. `orders` with `seed` is refused.
 //!   Until the first turn begins (103.8) the state's `"begun"` is false.
+//!   `"sideboards":[["Duress",…],[…]]` gives each player, in deck order, the cards they own
+//!   outside the game (400.11a), which a wish or learn may bring in (400.11b); a deck file's
+//!   own sideboard is its `SB:` lines. A player sees their own as `outside`, the others its size.
 //!   `new` and `start` take `"ask_forced":true`: a question the rules have a player answer
 //!   is asked even when one answer is possible (a creature put onto the battlefield
 //!   attacking with one possible defender is asked `{"kind":"defender",…}`, 508.4).
@@ -555,7 +558,7 @@ fn payment(plan: &[Step]) -> Value {
 
 
 
-fn zone_name(z: Zone) -> &'static str { match z { Zone::Library => "library", Zone::Hand => "hand", Zone::Battlefield => "battlefield", Zone::Graveyard => "graveyard", Zone::Stack => "stack", Zone::Exile => "exile", Zone::Command => "command", Zone::PhasedOut => "phased out", Zone::Gone => "gone" } }
+fn zone_name(z: Zone) -> &'static str { match z { Zone::Library => "library", Zone::Hand => "hand", Zone::Battlefield => "battlefield", Zone::Graveyard => "graveyard", Zone::Stack => "stack", Zone::Exile => "exile", Zone::Command => "command", Zone::PhasedOut => "phased out", Zone::Gone => "gone", Zone::Outside => "outside" } }
 
 /// Where chosen objects go: `{"zone":"hand"}`, `{"zone":"library","position":"top"}`, or
 /// `{"zone":"library","from_top":2}` (400.3, 401.4).
@@ -1246,6 +1249,11 @@ fn render_view(seen: &Snapshot) -> Value {
             }
             if let Some(hand) = &p.hand {
                 v["hand"] = json!(ids(hand));
+            }
+            // a sideboard: its size, and its cards to their owner (400.11a)
+            if p.outside_size > 0 {
+                v["outside_size"] = json!(p.outside_size);
+                if let Some(outside) = &p.outside { v["outside"] = json!(ids(outside)); }
             }
             v
         })
@@ -1944,6 +1952,8 @@ impl<'a> Catalog<'a> {
 /// observations are checked by the adapter, never installed as characteristics.
 /// A position that does not say what construction takes is malformed; one the game's bounded
 /// construction refuses (`Game::prepare_initial_position` and its siblings) is unsupported.
+/// `zones` may also name `A.outside` and `B.outside`: each player's sideboard, the cards they
+/// own outside the game (400.11a).
 fn new_position(faces: &Catalog, position: &Value) -> Result<Game, Error> {
     fn fields(value: &Value, required: &[&str]) -> Result<(), String> {
         let object=value.as_object().ok_or("initial position requires an object")?;
@@ -2007,11 +2017,17 @@ fn new_position(faces: &Catalog, position: &Value) -> Result<Game, Error> {
     }
     let zones=[("A.library",Zone::Library), ("B.library",Zone::Library),
         ("A.hand",Zone::Hand),("B.hand",Zone::Hand),("A.graveyard",Zone::Graveyard),("B.graveyard",Zone::Graveyard),
-        ("battlefield",Zone::Battlefield),("stack",Zone::Stack),("exile",Zone::Exile),("command",Zone::Command)];
-    fields(&position["zones"],&zones.iter().map(|(key,_)|*key).collect::<Vec<_>>())?;
+        ("battlefield",Zone::Battlefield),("stack",Zone::Stack),("exile",Zone::Exile),("command",Zone::Command),
+        // each player's sideboard, outside the game (400.11a), when it has one
+        ("A.outside",Zone::Outside),("B.outside",Zone::Outside)];
+    let given=position["zones"].as_object().ok_or("initial position requires an object")?;
+    if zones.iter().any(|(key,zone)|*zone!=Zone::Outside && !given.contains_key(*key)) || given.keys().any(|key|!zones.iter().any(|(z,_)|z==key)) {
+        return Err("unknown/missing initial construction fields".into());
+    }
     let mut placed=std::collections::BTreeSet::new();let mut controls=Vec::new();let mut handles=BTreeMap::new();
+    let empty=Vec::new();
     for (name,zone) in zones {
-        let refs=position["zones"][name].as_array().ok_or("initial zone must be an array")?;
+        let refs=match position["zones"].get(name) { None if zone==Zone::Outside => &empty, refs => refs.and_then(Value::as_array).ok_or("initial zone must be an array")? };
         if matches!(zone,Zone::Stack|Zone::Command) && !refs.is_empty() {return Err(Error::unsupported("unsupported initial stack/command"));}
         let ordered:Vec<_>=if zone==Zone::Library {refs.iter().rev().collect()}else{refs.iter().collect()};
         for reference in ordered {
@@ -2307,30 +2323,41 @@ fn start_game(faces: &Catalog, request: &Value) -> Result<Game, Error> {
     if decks.len() < 2 {
         return Err("a game has at least two players".into());
     }
+    // each player's sideboard, the cards they own outside the game (400.11a): `sideboards`
+    // names one list per player; otherwise a deck file's "SB:" lines are its sideboard
+    let given = match request.get("sideboards") {
+        None => None,
+        Some(Value::Array(lists)) if lists.len() == decks.len() => Some(lists.iter().map(|list| list.as_array()
+            .and_then(|names| names.iter().map(|n| n.as_str().map(str::to_string)).collect::<Option<Vec<_>>>())
+            .ok_or("a sideboard is a list of card names")).collect::<Result<Vec<_>, _>>()?),
+        Some(_) => return Err("sideboards names one list of cards per player".into()),
+    };
     let mut names_used: Vec<String> = Vec::new();
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
     let mut cards = Vec::new();
-    for deck in decks {
-        let names: Vec<String> = match deck {
+    let mut sideboards = Vec::new();
+    for (player, deck) in decks.iter().enumerate() {
+        let (names, sideboard): (Vec<String>, Vec<String>) = match deck {
             Value::String(path) => {
                 let text = std::fs::read_to_string(path).map_err(|e| Error::unreferable(format!("cannot read {path}: {e}")))?;
                 if commander_format && text.lines().any(|line| line.trim().starts_with("SB:")) {
                     return Err(Error::illegal("Commander games do not use sideboards (903.5e)"));
                 }
-                game::start::deck_list(&text)
+                (game::start::deck_list(&text), game::start::sideboard_list(&text))
             },
-            Value::Array(names) => names.iter().map(|n| n.as_str().map(str::to_string).ok_or("a card is named by a string")).collect::<Result<_, _>>()?,
+            Value::Array(names) => (names.iter().map(|n| n.as_str().map(str::to_string).ok_or("a card is named by a string")).collect::<Result<_, _>>()?, Vec::new()),
             _ => return Err("a deck is a list of card names or the path of a deck file".into()),
         };
-        let mut deck = Vec::new();
-        for name in names {
+        let sideboard = match &given { Some(lists) => lists[player].clone(), None => sideboard };
+        let mut number = |names: Vec<String>| names.into_iter().map(|name| {
             if !index.contains_key(&name) {
                 index.insert(name.clone(), names_used.len());
                 names_used.push(name.clone());
             }
-            deck.push(index[&name]);
-        }
-        cards.push(deck);
+            index[&name]
+        }).collect::<Vec<_>>();
+        cards.push(number(names));
+        sideboards.push(number(sideboard));
     }
     let designated = match request.get("companions") {
         None => vec![Value::Null;cards.len()],
@@ -2381,7 +2408,7 @@ fn start_game(faces: &Catalog, request: &Value) -> Result<Game, Error> {
     let initial = match &orders { Some(orders) => game::start::Initial::Orders(orders), None => game::start::Initial::Seed(number("seed", 0)) };
     let ask = ask_forced(request)?;
     let mut g = if commander_format { Game::start_commander_from(defs, &cards, &commanders, first, initial) }
-        else { Game::start_from(defs, &cards, &companions, life, first, initial) }?;
+        else { Game::start_with_sideboards(defs, &cards, &sideboards, &companions, life, first, initial) }?;
     g.set_ask_forced(ask);
     Ok(g)
 }
@@ -6021,6 +6048,28 @@ fn r702_29e_typecycling_uses_normal_activation_and_private_search_transport() {
     let command=read_move(&chosen,&g.players[0].pool).unwrap();g.act(0,command).unwrap();for _ in 0..2{g.act(g.priority,Move::Pass).unwrap();}
     let mine=state(&mut g,Some(0),&mut Delivery::default());let theirs=state(&mut g,Some(1),&mut Delivery::default());assert_eq!(mine["asked"]["kind"],"search");assert_eq!(mine["asked"]["among"],json!([found.0]));assert!(theirs["asked"]["among"].is_null());assert!(theirs["objects"][forest.0.to_string()].is_null());
     let command=read_move(&json!({"kind":"choose","answer":{"objects":[found.0]}}),&g.players[0].pool).unwrap();g.act(0,command).unwrap();assert_eq!(g.players[0].hand.len(),1);assert!(g.log.iter().any(|e|matches!(e,game::Event::Shuffled{player:0, ..})));assert!(g.log.iter().any(|e|matches!(e,game::Event::Revealed{cards,..} if cards==&vec![found])));
+}
+
+#[test]
+fn r400_11a_pipe_sideboards_are_outside_the_game_and_shown_to_their_owner_alone(){
+    let faces=corpus::load(&corpus::default_path()).unwrap();let catalog=Catalog::new(CardDef::catalog(&faces));
+    let deck=vec!["Island";40];
+    let request=json!({"decks":[deck,deck],"sideboards":[["Burning Wish","Divination","Divination"],[]],"seed":1});
+    let mut g=start_game(&catalog,&request).unwrap();
+    assert_eq!((g.players[0].outside.len(),g.players[1].outside.len()),(3,0));
+    let mine=state(&mut g,Some(0),&mut Delivery::default());let theirs=state(&mut g,Some(1),&mut Delivery::default());
+    assert_eq!(mine["players"][0]["outside"].as_array().map(Vec::len),Some(3));assert_eq!(mine["players"][0]["outside_size"],3);
+    // the opponent learns how many, not which (400.11a)
+    assert!(theirs["players"][0].get("outside").is_none());assert_eq!(theirs["players"][0]["outside_size"],3);
+    let card=g.players[0].outside[0];assert!(theirs["objects"][card.0.to_string()].is_null());assert!(!mine["objects"][card.0.to_string()].is_null());
+    assert!(mine["players"][1].get("outside_size").is_none());
+    // a deck file's "SB:" lines are its sideboard
+    let path=std::env::temp_dir().join(format!("karn-sideboard-{}.txt",std::process::id()));
+    std::fs::write(&path,"40 Island\nSB: 2 Divination\n").unwrap();
+    let request=json!({"decks":[path.to_str().unwrap(),deck],"seed":1});
+    let g=start_game(&catalog,&request).unwrap();std::fs::remove_file(&path).unwrap();
+    assert_eq!((g.players[0].library.len()+g.players[0].hand.len(),g.players[0].outside.len()),(40,2));
+    let bad=json!({"decks":[deck,deck],"sideboards":[["Divination"]]});assert_eq!(start_game(&catalog,&bad).unwrap_err(),"sideboards names one list of cards per player");
 }
 
 #[test]

@@ -61,8 +61,11 @@ def measure(snapshot):
     inventory = route_inventory(snapshot)
     cards = whole_cards(inventory, ROOT / 'resources/oracle/cards.jsonl')
     roster = ROOT / 'resources/decks/selected-decks.jsonl'
-    decks = deck_progress([json.loads(line) for line in roster.read_text().splitlines() if line.strip()], cards)['overall']
-    commander = deck_progress(deck_archive.load(ROOT / 'resources/decks/commander.jsonl'), cards)['overall']
+    # a deck that can bring its sideboard into the game plays with it (400.11b)
+    faces = ROOT / 'resources/oracle/cards.jsonl'
+    reaching = deck_archive.reaching_outside(json.loads(line) for line in faces.read_text().splitlines() if line.strip())
+    decks = deck_progress([json.loads(line) for line in roster.read_text().splitlines() if line.strip()], cards, reaching)['overall']
+    commander = deck_progress(deck_archive.load(ROOT / 'resources/decks/commander.jsonl'), cards, reaching)['overall']
     corpus = json.loads((ROOT / 'resources/manifest.json').read_text())['sources']['oracle_cards']
     archive = json.loads((ROOT / 'resources/decks/manifest.json').read_text())
     test_paths = [*sorted((ROOT / 'crates/game/tests/scenarios').rglob('*.rs')),

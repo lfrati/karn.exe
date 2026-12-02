@@ -20,12 +20,24 @@ const STARTING_HAND_SIZE: u32 = 7;
 /// files of `decks/` have it, or "4 Llanowar Elves". The lines of the sideboard ("SB: 2
 /// [M14:171] Duress") are not in the starting deck (103.2a).
 pub fn deck_list(text: &str) -> Vec<String> {
+    deck_part(text, false)
+}
+
+/// The sideboard of a deck file by name, one for each copy: its lines that say "SB: 2
+/// [M14:171] Duress" (100.4), the cards outside the game (400.11a).
+pub fn sideboard_list(text: &str) -> Vec<String> {
+    deck_part(text, true)
+}
+
+fn deck_part(text: &str, sideboard: bool) -> Vec<String> {
     let mut names = Vec::new();
     for line in text.lines() {
         let line = line.trim();
-        if line.starts_with("SB:") {
-            continue;
-        }
+        let line = match line.strip_prefix("SB:") {
+            Some(rest) if sideboard => rest.trim_start(),
+            None if !sideboard => line,
+            _ => continue,
+        };
         let Some((copies, rest)) = line.split_once(' ') else { continue };
         let Ok(copies) = copies.parse::<usize>() else { continue };
         // the printing, when the line says which
@@ -349,8 +361,22 @@ impl Game {
     /// As [`Self::start_with_companions`], the initial shuffles' outcomes coming from a seed
     /// or from a record of a game played elsewhere ([`Initial`]).
     pub fn start_from(defs: impl Into<std::sync::Arc<Vec<CardDef>>>, decks: &[Vec<usize>], companions: &[Option<usize>], life:i32, first:PlayerId, initial: Initial<'_>) -> Result<Game,Refused> {
-        if decks.len()<2 || first>=decks.len() || companions.len()!=decks.len(){return Err(Refused::malformed("one optional companion per player and a valid starting player"));}
-        let g = Game::new(defs, decks.len(), life);
+        Self::start_with_sideboards(defs, decks, &vec![Vec::new(); decks.len()], companions, life, first, initial)
+    }
+
+    /// As [`Self::start_from`], each player with a sideboard: cards they own outside the game
+    /// (400.11a), which an effect may bring into it (400.11b). A companion is one of them
+    /// (702.139a); when its player's sideboard does not list it, it is added to it.
+    pub fn start_with_sideboards(defs: impl Into<std::sync::Arc<Vec<CardDef>>>, decks: &[Vec<usize>], sideboards: &[Vec<usize>], companions: &[Option<usize>], life:i32, first:PlayerId, initial: Initial<'_>) -> Result<Game,Refused> {
+        if decks.len()<2 || first>=decks.len() || companions.len()!=decks.len() {
+            return Err(Refused::malformed("one optional companion per player and a valid starting player"));
+        }
+        if sideboards.len()!=decks.len() { return Err(Refused::malformed("one sideboard per player")); }
+        let mut g = Game::new(defs, decks.len(), life);
+        if sideboards.iter().flatten().any(|i|*i>=g.defs.len()){return Err(Refused::malformed("unknown sideboard definition"));}
+        for (player, sideboard) in sideboards.iter().enumerate() {
+            for def in sideboard { g.put(player, *def, Zone::Outside); }
+        }
         g.prepare_start(decks, companions, first, initial)
     }
 

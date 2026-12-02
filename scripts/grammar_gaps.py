@@ -55,11 +55,13 @@ def kind_of(gap: dict) -> str:
 
 
 def main_decks(roster: list[dict], corpus: list[dict]) -> dict[str, int]:
-    """The roster main decks each card is in, by Oracle identity."""
+    """The roster decks each card is played in, by Oracle identity: of the main deck, and of
+    the sideboard when the deck can bring it into the game ([`deck_archive.played_cards`])."""
     by_name = {card["name"]: card["oracle_id"] for card in corpus}
+    reaching = deck_archive.reaching_outside(corpus)
     decks: collections.Counter = collections.Counter()
     for deck in roster:
-        for name in deck_archive.deck_cards({**deck, "sideboard": {}}):
+        for name in deck_archive.played_cards(deck, reaching):
             if name in by_name:
                 decks[by_name[name]] += 1
     return dict(decks)

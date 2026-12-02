@@ -78,14 +78,16 @@ def rule_test_coverage(ledger):
             'revision': run.get('revision', {}).get('commit'), 'passing_tests': len(passed)}
 
 
-def deck_progress(rows, cards):
+def deck_progress(rows, cards, reaching=frozenset()):
+    """`reaching`: the cards that bring a sideboard card into the game (400.11b), whose decks
+    play with their sideboards ([`deck_archive.played_cards`])."""
     by_name = {card['name']: identity for identity, card in cards.items()}
     entries = []
     for row in rows:
         names = deck_archive.deck_cards(row)
         if not names:
             raise ValueError(f"empty selected deck: {row['id']}")
-        main_names = deck_archive.deck_cards({**row, 'sideboard': {}})
+        main_names = deck_archive.played_cards(row, reaching)
         supported = sum(cards[by_name[n]]['supported'] for n in names if n in by_name)
         entries.append({'id': row['id'], 'format': row['format'], 'total_cards': len(names),
                         'percent': 100 * supported / len(names),
@@ -169,7 +171,8 @@ def legal_pool(cards, inventory, legal_path, measurement_current=True, blockers=
 def dashboard(inventory, corpus_path, selected_path, ledger, measurement_current=True, legal_path=None):
     cards = whole_cards(inventory, corpus_path)
     rows = deck_archive.load(selected_path)
-    decks = deck_progress(rows, cards)
+    faces = [json.loads(line) for line in corpus_path.read_text().splitlines() if line.strip()]
+    decks = deck_progress(rows, cards, deck_archive.reaching_outside(faces))
     total = len(cards)
     parsed = sum(c['parsed'] for c in cards.values())
     supported = sum(c['supported'] for c in cards.values())

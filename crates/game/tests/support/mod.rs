@@ -124,6 +124,8 @@ impl Board {
     pub fn tapped(self, p: usize, names: &[&str]) -> Board { self.put(p, names, Zone::Battlefield, true) }
     pub fn graveyard(self, p: usize, names: &[&str]) -> Board { self.put(p, names, Zone::Graveyard, false) }
     pub fn exile(self, p: usize, names: &[&str]) -> Board { self.put(p, names, Zone::Exile, false) }
+    /// Cards of that player's sideboard: outside the game (400.11a).
+    pub fn outside(self, p: usize, names: &[&str]) -> Board { self.put(p, names, Zone::Outside, false) }
     /// Top first: the first name is the top card.
     pub fn library(self, p: usize, names: &[&str]) -> Board {
         let rev: Vec<&str> = names.iter().rev().copied().collect();
@@ -245,6 +247,7 @@ impl T {
             Zone::Command => self.g.command.iter().copied().filter(|o| self.g.obj(*o).owner == p).collect(),
             Zone::Stack => self.g.stack.iter().copied().filter(|o| self.g.controller(*o) == p).collect(),
             Zone::PhasedOut => self.g.phased_out.iter().copied().filter(|o| self.g.controller(*o) == p).collect(),
+            Zone::Outside => pl.outside.clone(),
             Zone::Gone => Vec::new(),
         }
     }

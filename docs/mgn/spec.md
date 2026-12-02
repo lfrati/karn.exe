@@ -155,7 +155,7 @@ version's validator can check beyond structure.
 | `oracle` | yes | the Oracle id (UUID) of the card |
 | `name` | yes | the card's full name as the Oracle data prints it (both faces joined by ` // ` for multi-faced cards) |
 | `faces` | no | per face, in face order, the SHA-256 of the canonical JSON of the face's pinned row restricted to `{name, mana_cost, type_line, oracle_text, colors, color_indicator, power, toughness, loyalty, defense, keywords}`, with the values exactly as the pinned Oracle data stores them (`name` is the face's own name; `colors` as letters such as `["W"]`, `keywords` as printed, `power` as a string), fields the row lacks omitted, and the three list fields sorted. The digest pins the text the record was written against; it is not spelled in MGN's vocabulary |
-| `from` | no | `main` (default), `sideboard` or `command`: a sideboard card is outside the game (400.11a) until an effect brings it in (400.11b); a `command` card is a commander, in the command zone as the game begins (903.6), and belongs only in a record whose `game.format` is `commander` |
+| `from` | no | `main` (default), `sideboard` or `command`: a sideboard card is outside the game (400.11a) until an effect brings it in (400.11b): its owner alone knows it, and it is named only where it is revealed as a companion, taken by the companion action, or chosen by a `choose_objects` of an effect that brings a card "from outside the game" into a zone (a wish, learn); a `command` card is a commander, in the command zone as the game begins (903.6), and belongs only in a record whose `game.format` is `commander` |
 
 A physical id matches `^[A-Za-z][A-Za-z0-9_-]{0,31}$` and must not be a single
 capital letter (a seat), the token form `T<n>`, the stack-object form `S<n>` or

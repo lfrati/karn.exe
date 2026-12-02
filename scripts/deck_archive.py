@@ -126,6 +126,28 @@ def deck_cards(row):
     return cards
 
 
+def reaching_outside(faces):
+    """The names of the cards that bring a card into the game from outside it (400.11b): whose
+    Oracle text, its reminder text aside, says "outside the game" (a wish), or that learn
+    (701.48a). A companion's reminder text brings only itself in."""
+    names = set()
+    for face in faces:
+        text = re.sub(r'\([^)]*\)', '', face.get('oracle_text') or '')
+        if 'outside the game' in text or 'Learn' in face.get('keywords', []):
+            names.add(face['name'])
+    return names
+
+
+def played_cards(row, reaching):
+    """The cards a deck plays with: its main deck, commanders and companion, and its sideboard
+    when one of those can bring a sideboard card into the game (400.11a-b), `reaching` naming
+    the cards that can."""
+    cards = deck_cards({**row, 'sideboard': {}})
+    if cards & reaching:
+        cards |= set(row.get('sideboard', {}))
+    return cards
+
+
 def era(row):
     date = row.get('event_date_iso') or row.get('deck_date')
     return str(int(date[:4]) // 5 * 5) if date else row.get('era', 'undated')

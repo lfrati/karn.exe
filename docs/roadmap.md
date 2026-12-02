@@ -148,6 +148,15 @@ expects a keyword refusal. When a keyword lands, point them at one that is still
 
 Cumulative upkeep currently supports fixed generic mana only; colored, life and choice-bearing repeated costs remain refused.
 
+Outside the game (400.11): a player's sideboard is cards they own outside the game, created at
+the start in `Zone::Outside` (never a zone of the game) and seen by their owner alone, the
+revealed companion aside. "A card you own from outside the game" is chosen privately as a card
+of a hand is; learn (701.48a) is read as its three instructions. A deck plays its sideboard in
+the blocker report and the progress counts when its main deck, commanders or companion can
+bring a sideboard card in (`deck_archive.played_cards`). Still refused: a CDA printed on a
+sideboard card is not applied there (400.11c); Karn, the Great Creator's "or choose a face-up
+artifact card you own in exile"; Wish's "play lands and cast spells from outside the game".
+
 #### Lane 2: deck closers (worktree `closers`)
 
 Mechanisms in the program and binding owner (`crates/game/src/program.rs` and `program/`),

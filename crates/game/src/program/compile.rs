@@ -2561,6 +2561,7 @@ impl Emit {
                 binder.name(subjects, s.set.clone(), (0,*n), false);
                 Ok(Operand::Reference(subjects))
             }
+            Quant::Indefinite(_) if outside(s) => self.chosen_outside(s, false, binder, support),
             Quant::All | Quant::Each => Ok(Operand::All(expr::Set::compile_excluding(
                 &s.set, support, &mut binder.scope(support), || binder.root_other(&s.set, support),
                 binder.recipients.distributive,
@@ -2878,6 +2879,14 @@ impl Emit {
     /// is not lowered here.
     fn chosen_objects(&mut self, objects: &ir::Objects, clause: &Clause, optional: bool, verb: Verb, role: ir::Role, enters: bool,
         support: &Support<'_>, binder: &mut Binder) -> Res<Vec<action::Operand>> {
+        // "you may reveal a card you own from outside the game", "put a card you own from
+        // outside the game into your hand": the controller's choice, consent with it
+        if let [s] = objects.items.as_slice() && outside(s) {
+            if binder.actor.is_some() || binder.each.is_some() || !controller_only(clause.subject.as_ref()) || !matches!(verb, Verb::Move | Verb::Reveal) {
+                return unsupported("outside the game: the controller's own choice to reveal or put");
+            }
+            return Ok(vec![self.chosen_outside(s, optional, binder, support)?]);
+        }
         // "Target opponent exiles a card from their hand", "target player reveals three cards
         // from their hand": cards of a hidden zone, chosen by the one player whose hand it is
         // (608.2d), unseen by the others (402.3)
@@ -2937,6 +2946,41 @@ impl Emit {
         self.instrs.push(Instr::Subjects { cards: selected, out: subjects, still_in: Some(Zone::Hand) });
         binder.result = Some((subjects, s.set.clone(), max));
         binder.name(subjects, s.set.clone(), (0, max), false);
+        Ok(action::Operand::Reference(subjects))
+    }
+    /// "a card you own from outside the game": one of its owner's sideboard (400.11a), chosen
+    /// as the instruction is followed by that player, privately, as a card of a hand is
+    /// (400.11c, 402.3); `consent`: "you may" is that choice, and choosing none declines.
+    fn chosen_outside(&mut self, s: &Selector, consent: bool, binder: &mut Binder, support: &Support<'_>) -> Res<action::Operand> {
+        let described = outside_the_game(&s.set.filter).expect("a card from outside the game");
+        if s.set.zone.is_some() || s.set.controller.is_some() || s.set.caster.is_some() || s.set.other || s.chooser.is_some() || s.random.is_some()
+            || !s.set.owner.as_ref().is_some_and(|owner| !owner.negated && !owner.past && crate::select::is_you(&owner.who)) {
+            return unsupported("outside the game: a card you own");
+        }
+        let (pick, n) = match s.quant {
+            Quant::Indefinite(Count::Exactly(Amount::Const(n))) if n > 0 => (Pick::Exactly(n as usize), n),
+            Quant::Indefinite(Count::UpTo(Amount::Const(n))) => (Pick::UpTo(n as usize), n),
+            Quant::Indefinite(Count::AnyNumber) => (Pick::AnyNumber, u32::MAX),
+            _ => return unsupported("outside the game: a fixed number of cards"),
+        };
+        let pick = match pick {
+            Pick::Exactly(count) if consent => {
+                let (paid, possible) = (self.slot(), self.slot());
+                binder.outcome = Some((action::Operand::Controller, paid, possible, self.instrs.len() + 1));
+                self.consented = true;
+                Pick::Optional { count, paid, possible }
+            }
+            _ if consent => return unsupported("outside the game: \"you may\" with a choice of other than a fixed number"),
+            pick => pick,
+        };
+        let set = ObjectSet { filter: described, owner: None, ..s.set.clone() };
+        let (from, selected, subjects) = (self.slot(), self.slot(), self.slot());
+        self.instrs.push(Instr::Gather { objects: action::Operand::Outside(Box::new(action::Operand::Controller)), out: from });
+        self.instrs.push(Instr::Select { from, set: binder.selection(&set, support)?.into(),
+            pick, chooser: Who::Controller, gate: None, still_in: Zone::Outside.into(), out: selected });
+        self.instrs.push(Instr::Subjects { cards: selected, out: subjects, still_in: Some(Zone::Outside) });
+        binder.result = Some((subjects, s.set.clone(), n));
+        binder.name(subjects, s.set.clone(), (0, n), false);
         Ok(action::Operand::Reference(subjects))
     }
     /// The one player a clause is said of, who does what it says and makes its choices
@@ -3076,6 +3120,30 @@ fn duration_mods(clause: &Clause, act: &ir::effect::Act, enclosing: &[&ir::effec
 pub(super) fn lower(effect: &Effect, support: &Support<'_>) -> Res<Program> {
     lower_scoped(effect, support, Binder::default(), Vec::new())
 }
+/// "… from outside the game" (400.11): the rest of the description, when it says so of all of
+/// it, as one of its conjoined parts.
+fn outside(s: &Selector) -> bool {
+    s.set.domain == Domain::Card && matches!(s.quant, Quant::Indefinite(_)) && outside_the_game(&s.set.filter).is_some()
+}
+fn outside_the_game(filter: &ir::Filter) -> Option<ir::Filter> {
+    let outside = ir::Filter::Atom(ir::Atom::OutsideTheGame);
+    match filter {
+        f if *f == outside => Some(ir::Filter::All(Vec::new())),
+        ir::Filter::All(parts) if parts.contains(&outside) => {
+            let rest: Vec<_> = parts.iter().filter(|p| **p != outside).cloned().collect();
+            fn says(f: &ir::Filter) -> bool {
+                match f {
+                    ir::Filter::Atom(a) => *a == ir::Atom::OutsideTheGame,
+                    ir::Filter::Not(f) => says(f),
+                    ir::Filter::All(fs) | ir::Filter::Any(fs) => fs.iter().any(says),
+                }
+            }
+            (!rest.iter().any(says)).then_some(ir::Filter::All(rest))
+        }
+        _ => None,
+    }
+}
+
 /// Whether the clause is of that sentence of the text.
 fn says(sentence: &Sentence, clause: &Clause) -> bool {
     match sentence {
@@ -3367,12 +3435,14 @@ fn unreached(support: &Support<'_>, instructions: usize) {
 
 fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initial: Vec<Option<Kind>>, reach: &mut Reach) -> Res<Program> {
     // "amass Orcs 1" is what 701.47a says it means; "bolster 2", "support 2", "blight 1"
-    // what 701.39a, 701.41a and 701.68a say
+    // what 701.39a, 701.41a and 701.68a say; "learn" what 701.48a says
     let numbered = crate::numbered::expand(effect, support.spell_text());
     let mut expanded = match crate::amass::expand(&numbered) {
         Cow::Borrowed(_) => numbered,
         Cow::Owned(e) => Cow::Owned(e),
     };
+    let learned = match crate::learn::expand(&expanded) { Cow::Owned(e) => Some(e), Cow::Borrowed(_) => None };
+    if let Some(learned) = learned { expanded = Cow::Owned(learned); }
     fn needs_quantity_lead(sentence: &Sentence) -> bool {
         match sentence {
             Sentence::Led { lead: Lead::Modifier(ir::Modifier::ForEach(amount)), rest } =>
@@ -5404,7 +5474,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     binder.participles.push((Verb::Reveal, *revealed));
                 }
                 vec![operand]
-            } else if matches!(act.action, Action::Reveal(_)) && objects.items.iter().any(|s| hand_choice(s).is_some()) {
+            } else if matches!(act.action, Action::Reveal(_)) && objects.items.iter().any(|s| hand_choice(s).is_some() || outside(s)) {
                 e.chosen_objects(objects, clause, optional, Verb::Reveal, ir::Role::What, false, support, &mut binder)?
             } else { e.objects(objects, support, &mut binder)? };
             let from_hand = objects.items.len() == 1 && hand_choice(&objects.items[0]).is_some()

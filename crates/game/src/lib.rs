@@ -83,6 +83,7 @@ pub mod announcement;
 mod library;
 mod departure;
 mod amass;
+mod learn;
 mod numbered;
 pub mod replace;
 pub mod restrict;

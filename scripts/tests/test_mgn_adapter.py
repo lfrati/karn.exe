@@ -30,11 +30,14 @@ def no_random(key):
 
 
 def position_record(cards: dict, zones: dict, turn: dict, pending: dict, objects: dict | None = None, assumptions: dict | None = None) -> dict:
-    """A tier-2 record at a position: `cards` maps ids to (name, owner)."""
+    """A tier-2 record at a position: `cards` maps ids to (name, owner), or to (name, owner,
+    "sideboard") for a card outside the game (400.11a)."""
     table = {}
-    for card_id, (name, owner) in cards.items():
+    for card_id, (name, owner, *part) in cards.items():
         oracle_id = ORACLE.by_name(name)
         table[card_id] = {"owner": owner, "oracle": oracle_id, "name": ORACLE.name(oracle_id), "faces": ORACLE.digests(oracle_id)}
+        if part:
+            table[card_id]["from"] = part[0]
     full = {zone: [] for zone in ("A.library", "A.hand", "A.graveyard", "B.library", "B.hand", "B.graveyard", "battlefield", "stack", "exile", "command")}
     full.update(zones)
     state = {"turn": turn, "pending": pending, "result": {"kind": "unfinished"}, "players": {"A": {"life": 20}, "B": {"life": 20}},
@@ -533,6 +536,28 @@ class ResolutionKindTests(unittest.TestCase):
                 self.assertEqual(reply["state"]["pending"], {"seat": "A", "kind": "choose_alternative", "about": {"object": "tw"}})
                 reply = self.act(2, "A", {"kind": "choose_alternative", **do})
                 self.assertEqual(bool(reply["state"]["objects"]["bb"].get("tapped")), tapped)
+
+    def test_a_wish_chooses_a_card_of_the_sideboard_and_brings_it_into_the_game(self):
+        # Burning Wish: "You may reveal a sorcery card you own from outside the game and put it
+        # into your hand. Exile Burning Wish." A sideboard card is outside the game (400.11a);
+        # the one chosen is brought in (400.11b)
+        cards = {"wish": ("Burning Wish", "A"), "m1": ("Mountain", "A"), "m2": ("Mountain", "A"), "la": ("Forest", "A"), "lb": ("Island", "B"),
+                 "div": ("Divination", "A", "sideboard"), "growth": ("Rampant Growth", "A", "sideboard"),
+                 "bolt": ("Lightning Bolt", "A", "sideboard"), "divb": ("Divination", "B", "sideboard")}
+        self.start(cards, {"A.hand": ["wish"], "battlefield": ["m1", "m2"], "A.library": ["la"], "B.library": ["lb"]})
+        self.act(1, "A", {"kind": "cast", "card": "wish", "pay": _mana("m1", "m2", mana="R")})
+        reply = self.default()
+        # whether (608.2d), then which card
+        self.assertEqual(reply["state"]["pending"], {"seat": "A", "kind": "optional", "about": {"object": "wish"}})
+        reply = self.act(2, "A", {"kind": "optional", "yes": True})
+        self.assertEqual(reply["state"]["pending"], {"seat": "A", "kind": "choose_objects", "about": {"object": "wish"}})
+        for other in ("bolt", "divb"):  # not a sorcery; not a card A owns
+            with self.assertRaises(Refusal) as refused:
+                self.act(3, "A", {"kind": "choose_objects", "objects": [other]})
+            self.assertEqual(refused.exception.code, "illegal_action")
+        reply = self.act(3, "A", {"kind": "choose_objects", "objects": ["div"]})
+        self.assertEqual(reply["state"]["zones"]["A.hand"], ["div"])
+        self.assertEqual(reply["state"]["zones"]["exile"], ["wish"])
 
     def test_creature_type_choice_uses_rules_spelling_on_both_sides_of_native_io(self):
         # Cavern's entry choice (614.1c); C’tan is a creature type in CR 205.3m.

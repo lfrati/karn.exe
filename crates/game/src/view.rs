@@ -10,7 +10,7 @@ impl Game {
     pub(crate) fn concealed_pool(&self, chooser: PlayerId, cards: impl IntoIterator<Item = ObjId>) -> bool {
         cards.into_iter().any(|o| {
             let object = self.obj(o);
-            (matches!(object.zone, Zone::Hand | Zone::Library)
+            (matches!(object.zone, Zone::Hand | Zone::Library | Zone::Outside)
                 || object.zone == Zone::Exile && object.hidden.is_some())
                 && self.players.iter().enumerate().any(|(seat, p)| seat != chooser && !p.lost && !self.sees(seat, o))
         })
@@ -130,6 +130,9 @@ impl Game {
             Some(Zone::Exile) if obj.hidden.is_some() => obj.hidden.as_ref().is_some_and(|h| h.lookers.contains(&viewer)),
             Some(Zone::Battlefield | Zone::PhasedOut | Zone::Stack | Zone::Graveyard | Zone::Exile | Zone::Command) => true,
             Some(Zone::Hand) => obj.owner == viewer,
+            // its owner's own sideboard, which no other player sees (400.11a), but for the
+            // companion revealed as the game began (103.2b)
+            Some(Zone::Outside) => obj.owner == viewer || self.companion_card(obj.owner) == Some(o),
             Some(Zone::Library | Zone::Gone) | None => false,
         };
         by_zone

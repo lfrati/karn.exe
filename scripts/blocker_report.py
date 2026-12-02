@@ -154,8 +154,10 @@ def deck_report(snapshot: list[dict], roster: list[dict], corpus: list[dict]) ->
     """The roster decks each blocker label keeps from running, and the totals.
 
     A deck runs when the engine runs every card of its main deck, its commanders and companion
-    with it; a deck naming a card the corpus lacks never does. Per label: `cards`, the distinct
-    main-deck cards with the label among their blockers; `decks` naming one of them; `sole_decks`,
+    with it, and of its sideboard when one of those can bring a sideboard card into the game
+    (400.11b, [`deck_archive.played_cards`]); a deck naming a card the corpus lacks never does.
+    Per label: `cards`, the distinct cards played with the label among their blockers; `decks`
+    naming one of them; `sole_decks`,
     whose cards the engine does not run have no other known blocker, so that removing the label
     alone would run the deck; and `sole_fully_analyzed_decks`, those of them of whose cards
     nothing was left unanalyzed. `corpus_cards` and `sole_corpus_cards` count
@@ -176,8 +178,9 @@ def deck_report(snapshot: list[dict], roster: list[dict], corpus: list[dict]) ->
     totals = {"decks": len(roster), "unresolved_decks": 0, "main_decks_read": 0, "main_decks_that_run": 0,
               "decks_one_label_away": 0}
     missing_cards = {}
+    reaching = deck_archive.reaching_outside(corpus)
     for deck in roster:
-        cards = deck_archive.deck_cards({**deck, "sideboard": {}})
+        cards = deck_archive.played_cards(deck, reaching)
         resolved = cards <= by_name.keys()
         missing = {by_name[name]: refused[by_name[name]] for name in cards
                    if name in by_name and by_name[name] in refused}

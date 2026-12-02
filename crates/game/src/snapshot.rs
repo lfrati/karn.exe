@@ -191,6 +191,10 @@ pub struct Player {
     pub speed: Option<u8>,
     /// The hand itself, for its own player and for the harness.
     pub hand: Option<Vec<ObjId>>,
+    /// How many cards this player owns outside the game (400.11a), and those cards, for
+    /// their own player and for the harness.
+    pub outside_size: usize,
+    pub outside: Option<Vec<ObjId>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,7 +263,9 @@ impl Snapshot {
         // Enumerate only library faces some player currently knows, then apply the viewer filter.
         let known_library = g.players.iter().flat_map(|p| &p.library)
             .filter(|id| (0..g.players.len()).any(|p| g.sees(p, **id)));
-        let shown = g.players.iter().flat_map(|p| p.hand.iter().chain(&p.graveyard)).chain(&g.battlefield).chain(&g.phased_out).chain(&g.exile).chain(&g.command).chain(&g.stack).chain(known_library);
+        let shown = g.players.iter().flat_map(|p| p.hand.iter().chain(&p.graveyard)).chain(&g.battlefield).chain(&g.phased_out).chain(&g.exile).chain(&g.command).chain(&g.stack).chain(known_library)
+            // a player's own cards outside the game, which they know (400.11a)
+            .chain(g.players.iter().flat_map(|p| &p.outside));
         let mut ids: Vec<ObjId> = Vec::new();
         // a face-down permanent is there for everyone, its face for whoever may look (708.5)
         for id in shown.copied().filter(|id| viewer.is_none_or(|v| g.perceives(v, *id))).chain(offered.iter().copied()) {
@@ -290,6 +296,8 @@ impl Snapshot {
                 speed: p.speed,
                 lost: p.lost,
                 hand: viewer.is_none_or(|v| g.shares_information(v,i)).then(|| p.hand.clone()),
+                outside_size: p.outside.len(),
+                outside: viewer.is_none_or(|v| v == i).then(|| p.outside.clone()),
             }
         }).collect();
         let mut publicly_revealed: Vec<_> = g.reveal_grants()

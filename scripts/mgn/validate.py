@@ -104,7 +104,11 @@ def _check_references(action, state: State, path: str, problems: list[Problem]):
             if state.exists(ref) or (historical and state.known(ref)):
                 continue
             if ref in state.cards:
-                if state.cards[ref].get("from") == "sideboard" and kind in ("companion", "special_action"):
+                # a card outside the game (400.11a) is named where it is revealed as a companion
+                # (103.2b), put into a hand by the companion action (702.139a) or chosen by an
+                # effect that brings it into the game ("a card you own from outside the game",
+                # 400.11b)
+                if state.cards[ref].get("from") == "sideboard" and kind in ("companion", "special_action", "choose_objects"):
                     continue
                 problems.append(Problem("error", "unknown_reference", ref_path, f"{ref} is a card of the record but in no zone at this point"))
                 continue

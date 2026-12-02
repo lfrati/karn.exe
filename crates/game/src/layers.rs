@@ -1377,6 +1377,9 @@ impl Game {
         let _profile = crate::profile::span(crate::profile::Scope::Seen);
         let obj = self.obj(o);
         if obj.zone == Zone::Gone { return self.base_seen(o); }
+        // a card outside the game is affected by nothing of the game (400.11c); it is as its
+        // card is printed
+        if obj.zone == Zone::Outside { return self.printed_seen(o); }
         let decided = self.order_dependence();
         self.subscribe_cut(before, crate::query::characteristic_reads());
         if self.no_layer_effects(before) { return self.unchanged_seen(o, before); }
