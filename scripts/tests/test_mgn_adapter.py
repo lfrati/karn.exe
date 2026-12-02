@@ -472,6 +472,27 @@ class ResolutionKindTests(unittest.TestCase):
         reply = self.act(2, "A", {"kind": "declare_attackers", "attacks": [["T1", "B"]]})
         self.assertEqual(reply["state"]["objects"]["T1"]["attacking"], "B")
 
+    def test_a_devouring_creature_asks_what_it_sacrifices_as_it_enters(self):
+        # Predator Dragon: "Devour 2 (As this creature enters, you may sacrifice any number of
+        # creatures. It enters with twice that many +1/+1 counters on it.)" (702.82a, 614.12a)
+        cards = {"dragon": ("Predator Dragon", "A"), "b1": ("Grizzly Bears", "A"), "b2": ("Grizzly Bears", "A"), "bb": ("Grizzly Bears", "B"),
+                 "la": ("Forest", "A"), "lb": ("Island", "B")}
+        cards.update({f"m{i}": ("Mountain", "A") for i in range(6)})
+        self.start(cards, {"A.hand": ["dragon"], "battlefield": ["b1", "b2", "bb"] + [f"m{i}" for i in range(6)], "A.library": ["la"], "B.library": ["lb"]},
+                   objects={"bb": {"controller": "B"}})
+        self.act(1, "A", {"kind": "cast", "card": "dragon", "pay": _mana(*[f"m{i}" for i in range(6)], mana="R")})
+        reply = self.default()
+        self.assertEqual(reply["state"]["pending"], {"seat": "A", "kind": "choose_objects", "about": {"object": "dragon"}})
+        with self.assertRaises(Refusal) as refused:
+            self.act(2, "A", {"kind": "choose_objects", "objects": ["bb"]})
+        self.assertEqual(refused.exception.code, "illegal_action")
+        reply = self.act(2, "A", {"kind": "choose_objects", "objects": ["b1", "b2"]})
+        if reply["state"]["pending"]["kind"] == "order_cards":  # the owner orders the graveyard (404.3)
+            reply = self.act(3, "A", {"kind": "order_cards", "order": ["b1", "b2"]})
+        self.assertEqual(sorted(reply["state"]["zones"]["A.graveyard"]), ["b1", "b2"])
+        self.assertEqual(reply["state"]["objects"]["dragon"]["counters"], {"+1/+1": 4})
+        self.assertIn("bb", reply["state"]["zones"]["battlefield"])
+
     def test_creature_type_choice_uses_rules_spelling_on_both_sides_of_native_io(self):
         # Cavern's entry choice (614.1c); C’tan is a creature type in CR 205.3m.
         cards = {"cavern": ("Cavern of Souls", "A"), "la": ("Forest", "A"), "lb": ("Island", "B")}

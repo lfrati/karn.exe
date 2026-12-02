@@ -458,6 +458,7 @@ pub(crate) fn executable(item: &ir::token::KeywordInstance) -> Option<Ability> {
         return Some(partner_with(name));
     }
     if replicate_cost(item).is_some() { return Some(replicate_trigger()); }
+    if let Some(ability) = devour(item) { return Some(ability); }
     if let Some(ability) = triggered(item) { return Some(ability.clone()); }
     if let Some(cost) = madness_cost(item) { return Some(madness_trigger(&cost)); }
     if let Some((cost, filter)) = cycling_cost(item) { return Some(cycling(cost, filter)); }
@@ -759,6 +760,33 @@ pub(crate) fn backup(abilities: &mut [Ability]) {
         }
         abilities[index] = rule;
     }
+}
+
+/// "Devour N" means "As this object enters, you may sacrifice any number of creatures. This
+/// permanent enters with N +1/+1 counters on it for each creature sacrificed this way."
+/// (702.82a); "Devour [quality] N", the same of [quality] permanents (702.82c). Read as the
+/// creature form, its quality then put in place of "creatures" and each sacrificed permanent
+/// counted.
+fn devour(item: &ir::token::KeywordInstance) -> Option<Ability> {
+    if item.keyword.name() != "Devour" { return None; }
+    let (n, quality) = match &item.param {
+        KeywordParam::Number(ir::Amount::Const(n)) => (*n, None),
+        KeywordParam::DevourQuality(quality, ir::Amount::Const(n)) => (*n, Some(quality.clone())),
+        _ => return None,
+    };
+    let (count, plural) = counted(n)?;
+    let text = format!("As this permanent enters, you may sacrifice any number of creatures. This permanent enters with {count} +1/+1 counter{plural} on it for each creature sacrificed this way.");
+    let mut rule = CardDef::new("Devour rule", "", "Creature", &text, None).expect("the grammar reads rule 702.82a").abilities[0].clone();
+    if let Some(quality) = quality {
+        let Ability::Text(ir::Effect(sentences)) = &mut rule else { return None };
+        let [ir::Sentence::Led { rest: offer, .. }, ir::Sentence::Do(enters)] = sentences.as_mut_slice() else { return None };
+        let ir::Sentence::Do(offer) = offer.as_mut() else { return None };
+        let ir::Action::Sacrifice(what) = &mut offer.first.first.action else { return None };
+        what.items.first_mut()?.set.filter = quality;
+        let [ir::effect::Modifier::ForEach(ir::Amount::Count(counted))] = enters.first.first.mods.as_mut_slice() else { return None };
+        counted.filter = ir::Filter::All(vec![ir::Filter::Atom(ir::Atom::Reference(ir::reference::UnresolvedRef::action_result(ir::Verb::Sacrifice)))]);
+    }
+    Some(rule)
 }
 
 /// A rule's N in words as its text says it, "a" for one, with the plural ending of what it

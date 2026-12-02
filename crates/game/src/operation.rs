@@ -495,11 +495,7 @@ impl Game {
             Operation::Enter { ordering, preparation, payments, departures, .. } => {
                 if let Some(p) = preparation {
                     if let Some(decision) = p.advance(self)? { self.push_operation(operation); return Ok(Err(decision)); }
-                    let events = p.eligible(self).into_iter().map(|r| EntryEvent::new(self, r)).collect::<crate::Res<Vec<_>>>()?;
-                    let mut ordered = Ordering::new(self, events);
-                    ordered.choices = p.choices.clone();
-                    *payments = p.payments.clone();
-                    *ordering = Some(ordered);
+                    *ordering = Some(self.prepared(p, payments, departures)?);
                     *preparation = None;
                 }
                 ordering.as_mut().expect("prepared entry").advance(self)?.or_else(|| departures.prepare())
@@ -599,6 +595,22 @@ impl Game {
         self.run_operation(operation)
     }
 
+    /// The entry events of a finished preparation, to be ordered, with what was paid and
+    /// chosen for them; what devour sacrifices leaves at once with the entry's departures
+    /// (702.82a).
+    fn prepared(&mut self, p: &crate::entry::prepare::Preparation, payments: &mut EntryPayments, departures: &mut crate::departure::Batch) -> crate::Res<Ordering<EntryEvent>> {
+        let events = p.eligible(self).into_iter().map(|r| EntryEvent::new(self, r)).collect::<crate::Res<Vec<_>>>()?;
+        let mut ordered = Ordering::new(self, events);
+        ordered.choices = p.choices.clone();
+        *payments = p.payments.clone();
+        let sacrifices = payments.sacrifices();
+        if !sacrifices.is_empty() {
+            if !departures.is_empty() { return crate::unsupported("devour: sacrifices alongside other departures of an entry"); }
+            *departures = crate::departure::Batch::new(self, sacrifices);
+        }
+        Ok(ordered)
+    }
+
     pub(crate) fn operation_asks(&self) -> bool { self.operation().is_some_and(Operation::waiting) }
     pub(crate) fn answer_operation(&mut self, player: PlayerId, answer: Answer) -> crate::Res<()> {
         let mut operation = self.take_operation();
@@ -616,11 +628,8 @@ impl Game {
             Operation::Discard { ordering, .. } => ordering.answer(self, player, answer)?,
         };
         if self.decision.is_none() {
-            if let Operation::Enter { ordering, preparation: Some(p), payments, .. } = &mut operation {
-                let events = p.eligible(self).into_iter().map(|r| EntryEvent::new(self, r)).collect::<crate::Res<Vec<_>>>()?;
-                let mut ordered = Ordering::new(self, events);
-                ordered.choices = p.choices.clone();
-                *payments = p.payments.clone();
+            if let Operation::Enter { ordering, preparation: Some(p), payments, departures } = &mut operation {
+                let mut ordered = self.prepared(p, payments, departures)?;
                 self.decision = ordered.advance(self)?;
                 *ordering = Some(ordered);
                 if let Operation::Enter { preparation, .. } = &mut operation { *preparation = None; }

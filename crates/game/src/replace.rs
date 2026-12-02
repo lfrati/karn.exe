@@ -105,6 +105,10 @@ pub(crate) enum Asked {
     Behold { cards: expr::Cards, permanents: expr::Set, otherwise: Vec<Enters> },
     /// A single typed value, referred to by linked abilities (607.2d).
     Value(crate::binding::Domain),
+    /// "As this permanent enters, you may sacrifice any number of creatures. This permanent
+    /// enters with N +1/+1 counters on it for each creature sacrificed this way." (devour,
+    /// 702.82a, c): what may be sacrificed, and the counters for each.
+    Sacrifice { what: expr::Set, kind: String, each: u32 },
     /// A typed value, then the life its controller may pay, and how it enters when they
     /// don't: Multiversal Passage.
     ValueThenLife { kind: crate::binding::Domain, life: expr::Amount, otherwise: Vec<Enters> },
@@ -255,6 +259,10 @@ impl Replacement {
                             _ => unsupported("entry: gaining other than a keyword"),
                         }).collect::<Res<Vec<_>>>()?)] } },
                     AsEnters::Value(kind) => Asked::Value(kind),
+                    AsEnters::Sacrifice { what, kind, each } => {
+                        if kind.0 != "+1/+1" { return unsupported("devour: counters other than +1/+1"); }
+                        Asked::Sacrifice { what: expr::Set::compile(&what.set, support, &mut linked(support))?, kind: kind.0.clone(), each }
+                    }
                     AsEnters::ValueThenLife(kind, life, otherwise) => Asked::ValueThenLife {
                         kind, life: expr::Amount::compile(life, support, &mut linked(support))?, otherwise: arrive(otherwise)?,
                     },
@@ -834,6 +842,9 @@ pub(crate) enum Asks {
     /// enters if none.
     Behold { among: Vec<ObjId>, private: bool, otherwise: Vec<Enters> },
     Copy { effect: crate::copy::Entry, among: Vec<ObjId> },
+    /// Which of these permanents to sacrifice (devour, 702.82a), any number, and the counters
+    /// of this kind it enters with for each.
+    Sacrifice { among: Vec<ObjId>, kind: String, each: u32 },
     /// A typed choice for this producer (105.1, 205.3m, 607.2d); `then`: what the same
     /// replacement asks next, once this is answered.
     Value { kind: crate::binding::Domain, link: LinkId, then: Option<Box<Asks>> },
@@ -849,6 +860,11 @@ impl Asks {
             Asks::Have { .. } => Some(Choice::May { possible: true }),
             Asks::Reveal { among, private, .. } | Asks::Behold { among, private, .. } =>
                 (*private || !among.is_empty()).then(|| Choice::Select { among: among.clone(), min: 0, max: 1 }),
+            // what another entering at the same time devours is not devoured again (ruling)
+            Asks::Sacrifice { among, .. } => {
+                let among: Vec<ObjId> = among.iter().copied().filter(|o| !payments.sacrificing(*o)).collect();
+                (!among.is_empty()).then(|| Choice::Select { max: among.len(), among, min: 0 })
+            }
             Asks::Value { kind, .. } if kind.kind == Kind::Player => Some(Choice::Player { among: players(game, player, *kind) }),
             Asks::Value { kind, .. } => Some(kind.choice()),
         }
@@ -899,6 +915,14 @@ impl Asks {
                 else { chosen.arrivals.extend(otherwise.clone()); }
             }
             (Asks::Behold { among, private: false, otherwise }, None) if among.is_empty() => chosen.arrivals.extend(otherwise.clone()),
+            (Asks::Sacrifice { among, kind, each }, Some(Answer::Objects(objects)))
+                if objects.iter().all(|o| among.contains(o) && !payments.sacrificing(*o))
+                    && objects.iter().enumerate().all(|(i, o)| !objects[..i].contains(o)) => {
+                let count = u32::try_from(objects.len()).ok().and_then(|n| n.checked_mul(*each)).ok_or_else(|| crate::Unsupported("devour: too many counters".into()))?;
+                if count > 0 { chosen.arrivals.push(Enters::Counters { kind: kind.clone(), count: expr::Amount::constant(count) }); }
+                payments.sacrifice(player, objects);
+            }
+            (Asks::Sacrifice { .. }, None) => {}
             (Asks::Value { kind, link, then }, Some(Answer::Value(value))) if crate::binding::accepts(*kind, &value) => {
                 chosen.values.push(Record { link: link.clone(), chooser: player, value });
                 chosen.then = then.as_deref().cloned();
@@ -926,7 +950,7 @@ fn players(game: &Game, chooser: PlayerId, domain: crate::binding::Domain) -> Ve
 #[derive(Debug, Clone, Default)]
 pub(crate) struct EntryPayments(Vec<EntryPayment>);
 #[derive(Debug, Clone)]
-enum EntryPayment { Life(PlayerId, u32), Reveal(PlayerId, ObjId), Behold(PlayerId, ObjId) }
+enum EntryPayment { Life(PlayerId, u32), Reveal(PlayerId, ObjId), Behold(PlayerId, ObjId), Sacrifice(PlayerId, Vec<ObjId>) }
 
 impl EntryPayments {
     pub fn can_reserve(&self, game: &Game, player: PlayerId, life: u32) -> bool {
@@ -948,9 +972,25 @@ impl EntryPayments {
     /// several simultaneous entries.
     pub fn behold(&mut self, player: PlayerId, object: ObjId) { self.0.push(EntryPayment::Behold(player, object)); }
 
+    /// The permanents sacrificed as these permanents enter (devour, 702.82a): all of them at
+    /// once, by the departures of the entry ([`EntryPayments::sacrifices`]).
+    pub fn sacrifice(&mut self, player: PlayerId, objects: Vec<ObjId>) {
+        if !objects.is_empty() { self.0.push(EntryPayment::Sacrifice(player, objects)); }
+    }
+    pub fn sacrificing(&self, object: ObjId) -> bool {
+        self.0.iter().any(|p| matches!(p, EntryPayment::Sacrifice(_, objects) if objects.contains(&object)))
+    }
+    pub fn sacrifices(&self) -> Vec<(ObjId, crate::departure::Kind)> {
+        self.0.iter().flat_map(|p| match p {
+            EntryPayment::Sacrifice(player, objects) => objects.iter().map(|o| (*o, crate::departure::Kind::Sacrifice(*player))).collect(),
+            _ => Vec::new(),
+        }).collect()
+    }
+
     pub fn pay(self, game: &mut Game) -> Res<()> {
         for payment in self.0 {
             match payment {
+                EntryPayment::Sacrifice(..) => {}
                 EntryPayment::Life(player, life) => assert!(game.pay_life(player, life)?, "a committed entry payment must remain payable (614.12b)"),
                 EntryPayment::Reveal(player, card) => { game.reveal(player, vec![card]); }
                 EntryPayment::Behold(player, object) => game.behold(player, vec![object]),
@@ -1005,6 +1045,10 @@ pub enum AsEnters<'a> {
     Behold(&'a Selector, &'a [Arrival]),
     /// A single typed value, referred to by linked abilities (607.2d).
     Value(crate::binding::Domain),
+    /// "As this creature enters, you may sacrifice any number of creatures. This creature
+    /// enters with two +1/+1 counters on it for each creature sacrificed this way." (devour,
+    /// 702.82a): what may be sacrificed, and the counters it enters with for each.
+    Sacrifice { what: &'a Selector, kind: &'a ir::CounterKind, each: u32 },
     /// "You may have this creature enter with an additional +1/+1 counter on it. If you
     /// don't, it gains haste." (riot, 702.136a), "You may have this permanent enter with an
     /// additional +1/+1 counter on it" (unleash, 702.98a): how it may enter, and what it gains
@@ -1033,6 +1077,7 @@ pub fn as_enters(a: &Ability) -> Option<AsEnters<'_>> {
                 _ => None,
             }
         }
+        [Sentence::Led { lead: Lead::AsEnters(it), rest: offer }, Sentence::Do(enters)] if this(it) => devoured(offer, enters),
         [Sentence::Do(offer)] => Some(AsEnters::Have(have(offer)?, &[])),
         [Sentence::Do(offer), Sentence::Led { lead: Lead::Modifier(Modifier::If(Condition::Did { who, outcome: ir::condition::Outcome::Didnt })), rest: then }]
             if who.quant == Quant::Definite(Ref::You) => {
@@ -1055,6 +1100,31 @@ pub fn as_enters(a: &Ability) -> Option<AsEnters<'_>> {
         }
         _ => None,
     }
+}
+
+/// "you may sacrifice any number of creatures. This creature enters with two +1/+1 counters
+/// on it for each creature sacrificed this way." (devour, 702.82a): what may be sacrificed,
+/// and the counters for each of them, counting all that were sacrificed this way.
+fn devoured<'a>(offer: &'a Sentence, enters: &'a ir::Body) -> Option<AsEnters<'a>> {
+    let Sentence::Do(offer) = offer else { return None };
+    let Clause { subject: Some(Subject::Selector(you)), may: true, also: false, first: Act { action: Action::Sacrifice(what), mods, may: false }, rest } = &offer.first
+    else { return None };
+    if you.quant != Quant::Definite(Ref::You) || !mods.is_empty() || !rest.is_empty() || !offer.rest.is_empty() { return None; }
+    let [what] = what.items.as_slice() else { return None };
+    if what.quant != Quant::Indefinite(ir::Count::AnyNumber) || what.chooser.is_some() || what.random.is_some()
+        || what.set.domain != ir::Domain::Permanent || what.set.controller.is_some() || what.set.zone.is_some() { return None; }
+    let Clause { subject: Some(Subject::Selector(it)), may: false, also: false, first: Act { action, mods, may: false }, rest } = &enters.first
+    else { return None };
+    if it.quant != Quant::Definite(Ref::This) || !rest.is_empty() || !enters.rest.is_empty() { return None; }
+    let [Modifier::ForEach(Amount::Count(counted))] = mods.as_slice() else { return None };
+    // "for each creature sacrificed this way", "for each permanent sacrificed this way"
+    let ir::Filter::All(atoms) = &counted.filter else { return None };
+    let this_way = ir::Filter::Atom(ir::Atom::Reference(ir::reference::UnresolvedRef::action_result(ir::Verb::Sacrifice)));
+    let said: Vec<_> = atoms.iter().filter(|a| **a != this_way).cloned().collect();
+    if said.len() + 1 != atoms.len() || !(said.is_empty() || ir::Filter::All(said) == what.set.filter) { return None; }
+    let [Arrival::Counters(ir::action::CountersOn { counters: ir::action::Counters { count: Amount::Const(each), up_to: false, extra: None, kind }, on: ir::action::On::It })] = arrivals(action)?
+    else { return None };
+    Some(AsEnters::Sacrifice { what, kind, each: *each })
 }
 
 /// "You may have this creature enter with an additional +1/+1 counter on it": how its
@@ -1201,6 +1271,17 @@ impl Game {
                     }
                 }
                 Asked::Value(kind) => Asks::Value { kind: *kind, link: LinkId(key), then: None },
+                // the permanents already on the battlefield it may sacrifice: not itself, nor
+                // another entering with it (rulings)
+                Asked::Sacrifice { what, kind, each } => {
+                    let ctx = ctx.clone().with_key(key);
+                    Asks::Sacrifice {
+                        among: self.battlefield.iter().copied().filter(|on| *on != card && self.controller(*on) == player
+                            && what.contains(self, &ctx, &NoLocals, Target::Object(*on))
+                            && self.can(ir::Verb::Sacrifice, player, Target::Object(*on))).collect(),
+                        kind: kind.clone(), each: *each,
+                    }
+                }
             };
             Some(Entering { card, player, asks })
         })

@@ -463,6 +463,7 @@ pub(crate) fn declare(item: &KeywordInstance) -> Res<Declared> {
         // a permanent's own entry replacement: one a permanent on the battlefield would give
         // it is not asked of it as it enters (614.12), so they are printed only
         "Riot" if plain => generated(ability(item)?, true, vec![Context::PrintedOnly, Context::PermanentsOnly]),
+        "Devour" => generated(ability(item)?, true, vec![Context::PrintedOnly, Context::PermanentsOnly]),
         "Unleash" if plain => generated_many(crate::keyword::unleash().to_vec(), true, vec![Context::PrintedOnly, Context::PermanentsOnly]),
         "Hideaway" => {
             let Some(ability) = hideaway(item) else { return refused(item) };

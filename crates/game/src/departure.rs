@@ -181,6 +181,7 @@ pub(crate) struct Batch {
 }
 impl Batch {
     pub(crate) fn choices(&self) -> &[crate::state::PublicChoice] { &self.returns.choices }
+    pub(crate) fn is_empty(&self) -> bool { self.events.is_empty() && self.arranged.is_empty() }
     pub(crate) fn new(game: &Game, actions: Vec<(ObjId, Kind)>) -> Self {
         Self::proposing(game, actions.into_iter().map(|(object, kind)| (object, kind, None)))
     }
