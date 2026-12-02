@@ -85,7 +85,10 @@ ANSWER_KINDS = {"play_land", "cast", "activate", "special_action", "declare_atta
                 "choose_first", "companion", "opening_hand_action", "coin_call"}
 # what a chosen value is of (spec 5.4), as the engine's `value` question spells its options
 VALUE_KINDS = {"color": "color", "creature_type": "creature_type", "card_name": "card_name", "card_type": "card_type",
-               "basic_land_type": "basic_land_type", "land_type": "land_type"}
+               "basic_land_type": "basic_land_type", "land_type": "land_type", "quality": "quality"}
+# what a choice of a quality offers besides a color: "protection from colorless or from the
+# color of your choice", "from artifacts or ..." (702.16a)
+QUALITIES = ("colorless", "artifacts")
 # facts of the projection the engine does not model at all: declared once, never defaulted
 UNSUPPORTED_FACTS = ["game.initiative", "game.day_night", "players.*.designations",
                      "objects.*.flipped", "objects.*.phased_out", "objects.*.in_combat"]
@@ -1527,9 +1530,12 @@ class KarnAdapter:
             of = self._value_kind(self.state.get("asked") or {})
             keys = {"color": "color", "creature_type": "creature_type", "card_name": "card_name",
                     "basic_land_type": "basic_land_type", "card_type": "card_type", "land_type": "basic_land_type"}
+            value = do["value"]
+            if of == "quality":
+                # a color, or the one other quality offered (608.2d)
+                return {"kind": "choose", "answer": {"value": {"quality" if value in QUALITIES else "color": value}}}
             if of not in keys:
                 raise unsupported("unsupported_kind", f"a chosen {of} has no engine answer")
-            value = do["value"]
             domain = {"creature_type": "creature", "basic_land_type": "basic_land", "land_type": "land"}.get(of)
             if domain:
                 try:

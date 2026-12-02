@@ -313,7 +313,7 @@
             "cards": {"type": "array", "items": {"$ref": "#/$defs/object_id"}},
             "zone": {"type": "string", "pattern": "^[A-Z]\\.(library|graveyard)$"},
             "placement": {"$ref": "#/$defs/library_position"},
-            "of": {"enum": ["color", "creature_type", "land_type", "basic_land_type", "card_type", "card_name"]}
+            "of": {"enum": ["color", "creature_type", "land_type", "basic_land_type", "card_type", "card_name", "quality"]}
           },
           "additionalProperties": false
         }

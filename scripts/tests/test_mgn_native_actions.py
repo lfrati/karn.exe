@@ -557,6 +557,7 @@ class NativeActionTests(unittest.TestCase):
         for question, answer, expected in [
             ("choose_number", {"value": {"number": 4}}, {"number": 4}),
             ("choose_value", {"value": {"color": "red"}}, {"value": "red"}),
+            ("choose_value", {"value": {"quality": "colorless"}}, {"value": "colorless"}),
             ("choose_player", {"player": 1}, {"player": "B"}),
             ("choose_mana", {"mana": ["R"]}, {"mana": ["R"]}),
             ("choose_alternative", {"alternative": 0}, {"alternative": 1}),

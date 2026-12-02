@@ -436,6 +436,20 @@ class ResolutionKindTests(unittest.TestCase):
         self.assertEqual((passage["chosen"], passage["tapped"]), ({"basic_land_type": "Mountain"}, False))
         self.assertEqual(passage["subtypes"], ["Mountain"])  # "This land is the chosen type" (305.7)
 
+    def test_a_quality_or_a_color_is_chosen_as_the_effect_resolves(self):
+        # Razor Barrier: "Target permanent you control gains protection from artifacts or from the
+        # color of your choice until end of turn." One choice of either, on resolution (608.2d)
+        for value, native in [("artifacts", {"quality": "artifacts"}), ("red", {"color": "red"})]:
+            cards = {"barrier": ("Razor Barrier", "A"), "bears": ("Grizzly Bears", "A"), "p1": ("Plains", "A"), "p2": ("Plains", "A"),
+                     "la": ("Forest", "A"), "lb": ("Island", "B")}
+            self.start(cards, {"A.hand": ["barrier"], "battlefield": ["bears", "p1", "p2"], "A.library": ["la"], "B.library": ["lb"]})
+            self.act(1, "A", {"kind": "cast", "card": "barrier", "targets": [["bears"]], "pay": _mana("p1", "p2", mana="W")})
+            reply = self.default()
+            self.assertEqual(reply["state"]["pending"], {"seat": "A", "kind": "choose_value", "about": {"object": "barrier", "of": "quality"}})
+            self.assertEqual(self.adapter._move({"kind": "choose_value", "value": value})["answer"]["value"], native)
+            reply = self.act(2, "A", {"kind": "choose_value", "value": value})
+            self.assertEqual(reply["state"]["zones"]["A.graveyard"], ["barrier"])
+
     def test_creature_type_choice_uses_rules_spelling_on_both_sides_of_native_io(self):
         # Cavern's entry choice (614.1c); C’tan is a creature type in CR 205.3m.
         cards = {"cavern": ("Cavern of Souls", "A"), "la": ("Forest", "A"), "lb": ("Island", "B")}
