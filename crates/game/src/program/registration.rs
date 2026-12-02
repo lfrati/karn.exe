@@ -263,6 +263,35 @@ impl Restriction {
                 acts: vec![(When::Always, Rule::unpreventable(damage, *redirect)?)],
             }))());
         }
+        // "Your opponents can't cast spells or activate abilities of artifacts, creatures, or
+        // enchantments.", also while something holds: "During your turn, …" (Grand Abolisher)
+        if let Ability::Text(ir::Effect(rows)) = a
+            && let [row] = rows.as_slice()
+            && let (ir::Sentence::Static(stated), leading) = led_by(row)
+            && matches!(stated.as_ref(), ir::statics::Static::OpponentsCantCastOrActivate)
+        {
+            return Some((|| {
+                use ir::{Domain, ObjectSet, Selector};
+                let opponents = Selector { quant: ir::Quant::All, set: ObjectSet { filter: ir::Filter::All(vec![ir::Filter::Atom(ir::Atom::Opponent)]), ..ObjectSet::of(Domain::Player) }, chooser: None, random: None };
+                let a_spell = Selector { quant: ir::Quant::Indefinite(ir::Count::Exactly(ir::Amount::Const(1))), set: ObjectSet::of(Domain::Spell), chooser: None, random: None };
+                let cast = Action::Cant(vec![ir::statics::Forbidden {
+                    event: ir::EventAction::Deed(ir::event::Deed { verb: ir::Verb::Cast, passive: false, args: vec![(ir::Role::What, ir::event::Arg::Noun(a_spell))] }),
+                    within: None,
+                }]);
+                let types = [ir::CardType::Artifact, ir::CardType::Creature, ir::CardType::Enchantment];
+                let sources = ObjectSet { filter: ir::Filter::Any(types.into_iter().map(|t| ir::Filter::Atom(ir::Atom::Type(t))).collect()), ..ObjectSet::of(Domain::Permanent) };
+                let when = match leading.len() { 0 => crate::statement::When::Always, 1 => leading[0].clone(), _ => crate::statement::When::All(leading.clone()) };
+                let when = { let mut held = linked(support); When::compile(&when, support, &mut expr::SourceBinding { parent: &mut held, source: true })? };
+                Ok(Restriction {
+                    scope: crate::functions::scope(a, modes)?,
+                    subject: Subject::compile(&ir::Subject::Selector(opponents), support, &mut linked(support))?,
+                    acts: vec![
+                        (when.clone(), Rule::compile(&cast, support, &mut linked(support))?),
+                        (when, Rule::cant_activate_of(&sources, support, &mut linked(support))?),
+                    ],
+                })
+            })());
+        }
         // "Prevent all damage that would be dealt to this creature." (615.1), also while
         // something holds: "During your turn, prevent all damage that would be dealt to you."
         // (611.3a)

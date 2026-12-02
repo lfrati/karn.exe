@@ -276,6 +276,10 @@ enum Says {
     CantCauseSacrifice { controller: Option<expr::Controller>, what: Noun },
     CantActivate { unless_mana: bool },
     CantActivateFamily(crate::activate::ActivationFilter),
+    /// "can't activate abilities of artifacts, creatures, or enchantments" (602.5), said of the
+    /// players who would activate them: abilities of the permanents in the set, whoever
+    /// controls them.
+    CantActivateOf(expr::Set),
     Cant(Vec<Cant>),
     /// "doesn't untap during its controller's untap step" (502.3): an effect that keeps a
     /// permanent from untapping. `yours`: "during your untap step"; `next`: the next one.
@@ -390,6 +394,10 @@ impl Rule {
         Ok((Self(Says::CantActivateFamily(crate::activate::ActivationFilter::compile(set)?)), *this_turn))
     }
     pub(crate) fn cant_activate(unless_mana: bool) -> Self { Self(Says::CantActivate { unless_mana }) }
+    /// Its players can't activate abilities of these permanents (602.5).
+    pub(crate) fn cant_activate_of(sources: &ObjectSet, support: &Support<'_>, bind: Bind<'_>) -> Res<Self> {
+        Ok(Self(Says::CantActivateOf(expr::Set::compile(sources, support, bind)?)))
+    }
     /// What detaining a permanent says of it besides its activated abilities (701.35a): it
     /// can't attack or block.
     pub(crate) fn cant_attack_or_block() -> Self {
@@ -775,8 +783,6 @@ pub(crate) fn spells_cant_be_cast(statement: &Statement<'_>) -> Option<(ir::Subj
     Some((ir::Subject::Set(ObjectSet::of(Domain::Player)), Action::Cant(vec![Forbidden { event: EventAction::Deed(cast), within: None }])))
 }
 
-/// Is this act a restriction or a requirement? "Doesn't untap during its controller's untap
-/// step" is one: an effect that keeps a permanent from untapping (502.3).
 /// "can attack as though it didn't have defender": the keyword whose rule that it can't
 /// attack is set aside (609.4, 702.3b).
 fn attacks_as_though_not(s: &StaticAct) -> Option<ir::Keyword> {
@@ -785,6 +791,8 @@ fn attacks_as_though_not(s: &StaticAct) -> Option<ir::Keyword> {
     (defender.is_empty() && k.keyword.name() == "Defender").then_some(k.keyword)
 }
 
+/// Is this act a restriction or a requirement? "Doesn't untap during its controller's untap
+/// step" is one: an effect that keeps a permanent from untapping (502.3).
 pub(crate) fn rule(a: &Action) -> bool {
     matches!(a, Action::Static(s) if attacks_as_though_not(s).is_some()) ||
     matches!(a, Action::Cant(_) | Action::DoesntUntap { .. } | Action::KeepMana { mana: ir::mana::Pooled::Unspent(Some(_)), phases: true }) || matches!(a, Action::Static(s) if matches!(**s, StaticAct::CastOnly { .. } | StaticAct::CastAsThoughFlash { .. } | StaticAct::NoMaximumHandSize | StaticAct::IfAble { .. } | StaticAct::CanBlockAdditional { .. } | StaticAct::CanBlockOnly(_) | StaticAct::SaddlesAndCrews(_) | StaticAct::CrewsAsThoughGreater(_)))
@@ -1135,10 +1143,12 @@ impl Game {
     }
 
     /// Activation restrictions inspect the current source and the shared mana classification.
-    pub(crate) fn cant_activate(&self, source: ObjId, mana: bool, keyword: Option<ir::Keyword>) -> bool {
+    pub(crate) fn cant_activate(&self, player: PlayerId, source: ObjId, mana: bool, keyword: Option<ir::Keyword>) -> bool {
         let family = |rule: &Rule| matches!(&rule.0, Says::CantActivateFamily(filter) if filter.matches(keyword,mana));
+        let of = |r: &InForce<'_>| matches!(&r.rule.0, Says::CantActivateOf(sources) if sources.contains(self, &r.ctx, &r.locals, Target::Object(source)))
+            && r.affects(self, Target::Player(player));
         self.created_turn_rules().any(family) || self.in_force().iter().any(|r|
-            family(&r.rule) || matches!(r.rule.0, Says::CantActivate { unless_mana } if !(unless_mana && mana)) && self.affects(r,source))
+            family(&r.rule) || of(r) || matches!(r.rule.0, Says::CantActivate { unless_mana } if !(unless_mana && mana)) && self.affects(r,source))
     }
 
     /// Does an effect say this event can't happen (101.2)? Asked of the event before it

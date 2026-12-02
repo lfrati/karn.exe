@@ -617,7 +617,7 @@ impl Game {
         if mana && self.active_mana_abilities.contains(&(source,self.key(source,index)?)) {
             return Err("that mana ability is already being activated or resolving (605.3c)".into());
         }
-        if self.cant_activate(source, mana, self.activation_keyword(source, self.key(source,index)?)) { return Err("an effect prohibits activating that ability (602.5)".into()); }
+        if self.cant_activate(player, source, mana, self.activation_keyword(source, self.key(source,index)?)) { return Err("an effect prohibits activating that ability (602.5)".into()); }
         let lifetime = programs.iter().any(|p| p.announcement.limits.contains(&crate::announcement::Limit::Lifetime));
         Ok(Activation { cost, lifetime, slots, mana })
     }
