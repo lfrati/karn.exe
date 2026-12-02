@@ -298,6 +298,7 @@ impl Replacement {
             return Some(Noun::compile(who, support).map(|who| Replacement::LifeGain { who, change }));
         }
         if let Some(replacement) = token_creation(a) { return Some(replacement); }
+        if let Some(replacement) = token_each(a) { return Some(replacement); }
         if let Some(r) = counter_replacement(a) {
             if let CounterScope::Named(kind) = &r.kinds {
                 if r.on.set.domain==ir::Domain::Player {
@@ -338,14 +339,60 @@ impl Replacement {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TokenScope { All, Creature, Artifact }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TokenChange { Multiply(u32), Append(crate::copy::Token) }
+pub(crate) enum TokenScope { All, Creature, Artifact, /** "a Clue, Food, or Treasure token" */ Subtypes(Vec<ir::Subtype>) }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TokenChange {
+    Multiply(u32),
+    Append(crate::copy::Token),
+    /// "instead create one of each": as many of each of these as were to be created of
+    /// those the scope matches, in their place.
+    Each(Vec<crate::copy::Token>),
+}
 impl TokenScope {
-    pub(crate) fn matches(self,token:&crate::copy::Token)->bool {
-        match self { Self::All=>true, Self::Creature=>token.current().chars.types.contains(&ir::CardType::Creature), Self::Artifact=>token.current().chars.types.contains(&ir::CardType::Artifact) }
+    pub(crate) fn matches(&self,token:&crate::copy::Token)->bool {
+        let chars=&token.current().chars;
+        match self { Self::All=>true, Self::Creature=>chars.types.contains(&ir::CardType::Creature), Self::Artifact=>chars.types.contains(&ir::CardType::Artifact),
+            Self::Subtypes(subtypes)=>subtypes.iter().any(|s|chars.subtypes.contains(s)) }
     }
+}
+
+/// "If you would create a Clue, Food, or Treasure token, instead create one of each": of
+/// these predefined tokens, as many of each as were to be created of any of them (rulings:
+/// two such replacements make three times that many of each).
+fn token_each(a:&Ability)->Option<Res<Replacement>> {
+    use ir::{EventAction,Domain,Filter,Atom,Status,Role};
+    use ir::statics::{Static,Substitute};
+    let Ability::Text(Effect(sentences))=a else{return None};
+    let [Sentence::Static(statement)]=sentences.as_slice() else{return None};
+    let Static::Replacement(r)=statement.as_ref() else{return None};
+    let event=r.single_event()?;
+    if r.next_time || r.this_turn || r.while_.is_some() || !r.instead_first || event.counted()
+        || event.during.is_some() || event.condition.is_some() || event.cause.is_some() {return None;}
+    let [who]=event.subjects.as_slice() else{return None};
+    if !crate::select::is_you(who) {return None;}
+    let [EventAction::Deed(deed)]=event.actions.as_slice() else{return None};
+    if deed.verb!=ir::Verb::Create || deed.passive || deed.args.len()!=1 {return None;}
+    let tokens=deed.noun(Role::What)?;
+    if tokens.set!=(ir::ObjectSet { filter:tokens.set.filter.clone(), ..ir::ObjectSet::of(Domain::Permanent) })
+        || !matches!(tokens.quant,Quant::Indefinite(ir::Count::AtLeast(Amount::Const(1))))
+        || tokens.chooser.is_some() || tokens.random.is_some() {return None;}
+    let Filter::All(parts)=&tokens.set.filter else{return None};
+    let [Filter::Any(kinds),Filter::Atom(Atom::Status(Status::Token))]=parts.as_slice() else{return None};
+    let subtypes=kinds.iter().map(|k|match k {Filter::Atom(Atom::Subtype(s))=>Some(*s),_=>None}).collect::<Option<Vec<_>>>()?;
+    let Substitute::Body(body)=&r.with else{return None};
+    let Clause {subject:None,may:false,also:false,first,rest}=&body.first else{return None};
+    if !rest.is_empty() || !body.rest.is_empty() || first.may || !first.mods.is_empty() {return None;}
+    let Action::Create(specs)=&first.action else{return None};
+    if specs.conj!=ir::Conj::And {return None;}
+    let made=specs.items.iter().map(|spec|match &spec.kind {
+        ir::token::TokenKind::Predefined(p) if spec.count==Amount::That {many:true} && !spec.tapped && spec.combat.is_none() && spec.attached_to.is_none()
+            && ir::Subtype::from_name(p.name()).is_some_and(|s|subtypes.contains(&s)) => Some(spec.kind.clone()),
+        _=>None,
+    }).collect::<Option<Vec<_>>>()?;
+    if made.len()!=subtypes.len() {return None;}
+    Some(made.iter().map(crate::token::token_values).collect::<Res<Vec<_>>>()
+        .map(|each|Replacement::Tokens {scope:TokenScope::Subtypes(subtypes),change:TokenChange::Each(each),effect_only:false}))
 }
 
 /// Mandatory multipliers retain token predicates separately from entry characteristics.

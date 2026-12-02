@@ -466,7 +466,7 @@ impl Game {
                 if let Replacement::Tokens {scope,change,effect_only}=replacement
                     && !applied.contains(&id) && (!effect_only || effect)
                     && requests.iter().any(|r|r.count>0 && scope.matches(&r.values)) {
-                    found.push((id,(*scope,change.clone())));
+                    found.push((id,(scope.clone(),change.clone())));
                 }
             }
         }

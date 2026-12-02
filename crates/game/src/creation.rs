@@ -83,6 +83,16 @@ impl Event {
         events
     }
     pub(crate) fn entries(&self)->Vec<EntryRequest> { self.inventory.iter().flat_map(Request::entries).collect() }
+    /// A token a replacement creates in this creation: with the creating effect's entry
+    /// instructions, not the abilities of the tokens originally specified (Quina/Helm rulings,
+    /// 111.3); refused where the tokens it creates differ in them.
+    fn instructed(&self,count:u32,values:crate::copy::Token,what:&str)->crate::Res<Request> {
+        let instructions=self.instructions.as_ref().ok_or_else(||crate::Unsupported(
+            format!("{what}: heterogeneous token entry instructions are not implemented")))?;
+        let mut request=Request::new(self.player,count,values,instructions.tapped);
+        request.choose_defender=instructions.choose_defender;request.attached=instructions.attached;request.attacking=instructions.attacking;request.defending=instructions.defending.clone();request.must_attack=instructions.must_attack.clone();
+        Ok(request)
+    }
 }
 impl Replaced for Event {
     type Change=(crate::replace::TokenScope,crate::replace::TokenChange);
@@ -95,17 +105,23 @@ impl Replaced for Event {
             self.origin==EventOrigin::Effect || self.modified,applied))
     }
     fn apply(&mut self,(scope,change):Self::Change)->crate::Res<()> {
-        let crate::replace::TokenChange::Multiply(factor)=change else {
-            let crate::replace::TokenChange::Append(values)=change else {unreachable!()};
-            // Quina/Helm rulings: inherit the creating effect's instructions,
-            // not the abilities of the originally specified tokens (111.3).
-            let instructions=self.instructions.as_ref().ok_or_else(||crate::Unsupported(
-                "additional token: heterogeneous token entry instructions are not implemented".into()))?;
-            self.inventory.iter().try_fold(1u32,|total,r|total.checked_add(r.count))
-                .ok_or_else(||crate::Unsupported("token creation exceeds the engine numerical range".into()))?;
-            let mut request=Request::new(self.player,1,values,instructions.tapped);
-            request.choose_defender=instructions.choose_defender;request.attached=instructions.attached;request.attacking=instructions.attacking;request.defending=instructions.defending.clone();request.must_attack=instructions.must_attack.clone();
-            self.inventory.push(request);self.modified=true;return Ok(());
+        use crate::replace::TokenChange;
+        let overflow=||crate::Unsupported("token creation exceeds the engine numerical range".into());
+        let factor=match change {
+            TokenChange::Multiply(factor)=>factor,
+            TokenChange::Append(values)=>{
+                self.inventory.iter().try_fold(1u32,|total,r|total.checked_add(r.count)).ok_or_else(overflow)?;
+                let request=self.instructed(1,values,"additional token")?;
+                self.inventory.push(request);self.modified=true;return Ok(());
+            }
+            TokenChange::Each(each)=>{
+                // that many of each, in place of those it matches (Academy Manufactor rulings)
+                let total=self.inventory.iter().filter(|r|scope.matches(&r.values)).try_fold(0u32,|total,r|total.checked_add(r.count)).ok_or_else(overflow)?;
+                each.len().checked_mul(total as usize).filter(|n|*n<=u32::MAX as usize).ok_or_else(overflow)?;
+                let made=each.into_iter().map(|values|self.instructed(total,values,"one of each token")).collect::<crate::Res<Vec<_>>>()?;
+                self.inventory.retain(|r|!scope.matches(&r.values));
+                self.inventory.extend(made);self.modified=true;return Ok(());
+            }
         };
         let counts=self.inventory.iter().map(|request|if scope.matches(&request.values) {
             request.count.checked_mul(factor).ok_or_else(||crate::Unsupported("token creation exceeds the engine numerical range".into()))
