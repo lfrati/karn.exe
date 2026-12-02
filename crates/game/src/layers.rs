@@ -941,17 +941,14 @@ pub(crate) fn becoming(c: &Characteristics, support: &Support<'_>) -> Res<Vec<Ch
         Keeps::OtherTypes | Keeps::OtherCreatureTypes | Keeps::OtherLandTypes | Keeps::OtherColorsAndTypes | Keeps::StillA(_) => true,
         Keeps::OtherColors => false,
     };
-    // the engine runs only what it ran before the grammar read supertypes, names, kept subtypes,
-    // a setting listed with abilities, and a class of types listed with abilities
+    // supertypes, names and kept subtypes are not run. What follows "with" may list several
+    // things ("base power and toughness 8/8, flying, and first strike", "vigilance and all
+    // creature types"): each is the change of its own layer, all with one timestamp (613.7).
     if !c.supertypes.is_empty() || c.name.is_some() {
         return unsupported("becomes: supertypes or a name");
     }
     if matches!(&c.keeps, Keeps::StillA(k) if !k.subtypes.is_empty()) {
         return unsupported("becomes: still a subtype");
-    }
-    let listed = c.abilities.iter().any(|g| matches!(g, Granted::Every(_))) && c.abilities.len() > 1;
-    if listed || (c.base_pt.is_some() && !c.abilities.is_empty()) {
-        return unsupported("becomes: several things after 'with'");
     }
     // "with all creature types" (205.3m) is the one class of types the engine knows
     let mut every_creature_type = false;
