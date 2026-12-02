@@ -1859,3 +1859,13 @@ fn r408_1_cards_from_the_command_zone_and_a_graveyard() {
     let (_, printed) = read(text);
     assert_eq!(printed, text);
 }
+
+/// CR 118.12a: "unless its controller pays {1} and 1 life" (Mundungu) is one payment of both;
+/// "you may pay {1} and 1 life" reads as "pay {1} and pay 1 life".
+#[test]
+fn r118_12a_a_payment_of_mana_and_life() {
+    let text = "{T}: Counter target spell unless its controller pays {1} and 1 life.";
+    assert_eq!(read(text).1, text);
+    let (_, printed) = read("Whenever ~ or another Elf you control dies, you may pay {1} and 1 life. If you do, draw a card.");
+    assert_eq!(printed, "Whenever ~ or another Elf you control dies, you may pay {1} and pay 1 life. If you do, draw a card.");
+}

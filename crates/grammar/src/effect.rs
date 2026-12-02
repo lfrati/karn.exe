@@ -211,6 +211,21 @@ fn they_objects() -> Selector {
     )
 }
 
+/// "{1} and 1 life": one payment of things of different kinds, the verb said once (118.12a).
+/// Mana and more mana is one mana cost ("{3}{B}"), never "{B} and {3}".
+fn joined_payment(c: &ir::Coord<ir::Action>) -> bool {
+    let kind = |a: &ir::Action| match a {
+        ir::Action::PayMana(_) => Some(0),
+        ir::Action::PayLife(_) => Some(1),
+        ir::Action::PayEnergy(_) => Some(2),
+        _ => None,
+    };
+    let kinds: Option<Vec<_>> = c.items.iter().map(kind).collect();
+    c.conj == ir::Conj::And
+        && c.items.len() >= 2
+        && kinds.is_some_and(|k| k.iter().enumerate().all(|(i, x)| !k[..i].contains(x)))
+}
+
 /// "unless its controller pays {2}", "unless you sacrifice a creature", "unless they discard a
 /// card or sacrifice a creature", "unless that player pays {1} or 1 life": what the player may
 /// do instead, one act or alternatives joined by "or" (118.12a).
@@ -218,12 +233,9 @@ fn unless() -> P<Modifier> {
     let s = selectors();
     let they = lit("they").to(they());
     let base = alt("player", vec![lit("you").to(Selector::you()), they, s.plural.clone()]);
-    let offered = |form: Form| {
-        crate::action::actions(form).map(
-            |c| (c.items.len() == 1 || c.conj == ir::Conj::Or).then_some(c),
-            |c| (c.items.len() == 1 || c.conj == ir::Conj::Or).then(|| c.clone()),
-        )
-    };
+    // "pays {1} and 1 life" (Mundungu): one payment of both, the verb said once (118.12)
+    let paid = |c: &ir::Coord<ir::Action>| c.items.len() == 1 || c.conj == ir::Conj::Or || joined_payment(c);
+    let offered = move |form: Form| crate::action::actions(form).map(move |c| paid(&c).then_some(c), move |c| paid(c).then(|| c.clone()));
     let who_action = alt("unless clause", vec![base.then(&offered(Form::Base)), s.singular.then(&offered(Form::Third))]);
     let can = |who: &Selector, c: &ir::Coord<ir::Action>| c.items.iter().all(|a| crate::action::does(Some(who), a));
     lit("unless").then_keep(&who_action).map(
@@ -664,11 +676,22 @@ fn predicate(form: Form, prefix: &P<()>) -> P<(bool, Chain)> {
         },
         |_: &Chain| None,
     ).alias();
+    // "you may pay {1} and 1 life" (Miara, Thorn of the Glade): the same as "pay {1} and pay
+    // 1 life", as it prints
+    let bare = |a: ir::Action| Act { action: a, mods: Vec::new(), may: false };
+    let paid = crate::action::payments(form).map(
+        move |c| match c.items.as_slice() {
+            [first, rest @ ..] if joined_payment(&c) => Some((bare(first.clone()), rest.iter().map(|a| (Join::And, bare(a.clone()))).collect())),
+            _ => None,
+        },
+        |_: &Chain| None,
+    ).alias();
     alt(
         "predicate",
         vec![
             prefix.then_keep(&chain(&act(form))).map(|c| Some((false, c)), |(may, c)| (!may).then(|| c.clone())),
             prefix.then_keep(&elided).map(|c| Some((false, c)), |_| None).alias(),
+            lit("may").then_keep(prefix).then_keep(&paid).map(|c| Some((true, c)), |_| None).alias(),
             lit("may").then_keep(prefix).then_keep(&chain(&act(Form::Base))).map(|c| Some((true, c)), |(may, c)| may.then(|| c.clone())),
         ],
     )
@@ -1930,9 +1953,14 @@ mod tests {
             "Counter target spell unless its controller pays {B} or a creature",
             "Counter target spell unless its controller pays {B} or 3 damage",
             "Counter target spell unless its controller pays {B} and {3}",
+            "You may pay {B} and {3}",
         ] {
             assert!(!matches!(s.parse_all(&tokenize(text)), Outcome::Accepted { .. }), "{text} must not read");
         }
+        // things of different kinds paid together are one payment (Mundungu)
+        let text = "Counter target spell unless its controller pays {1} and 1 life";
+        let Outcome::Accepted { value, .. } = s.parse_all(&tokenize(text)) else { panic!("{text} must read") };
+        assert_eq!(s.print_text(&value, true).as_deref(), Some(text));
     }
 
     /// CR 701.7, 608.2d: what is created is one token description, several joined by "and", or
