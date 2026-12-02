@@ -124,6 +124,9 @@ pub enum Affected {
     /// A rule-changing effect keeps its predicate live (611.2c), with captured local values.
     Compiled { set: crate::program::expr::Set, locals: Vec<Option<crate::binding::Value>> },
     Union(Vec<Affected>),
+    /// Each of these at once: a source chosen as the effect began, while it still has the
+    /// properties it was chosen for (609.7b).
+    Both(Vec<Affected>),
 
 }
 
@@ -133,6 +136,7 @@ pub fn affects(game: &Game, ctx: &Ctx, affected: &Affected, t: Target) -> bool {
         Affected::Things(things) => things.contains(&t),
         Affected::Compiled { set, locals } => set.contains(game, ctx, locals, t),
         Affected::Union(items) => items.iter().any(|a| affects(game, ctx, a, t)),
+        Affected::Both(items) => items.iter().all(|a| affects(game, ctx, a, t)),
     }
 }
 
@@ -142,7 +146,7 @@ impl crate::retention::Trace for Affected {
             // These are compared to the queried target, never dereferenced.
             Affected::Things(_) => {},
             Affected::Compiled { set: _, locals } => locals.trace(visit),
-            Affected::Union(items) => items.trace(visit),
+            Affected::Union(items) | Affected::Both(items) => items.trace(visit),
         }
     }
 }

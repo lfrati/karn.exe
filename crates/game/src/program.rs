@@ -375,6 +375,9 @@ pub enum Instr {
     /// so many chosen by `chooser`. With a `gate` that was declined, none (but a group is still
     /// produced).
     Select { from: Slot, set: SelectionFilter, pick: Pick, chooser: Who, gate: Option<Slot>, still_in: Within, out: Slot },
+    /// "A red source of your choice": the controller chooses one of the objects that may be
+    /// chosen as a source of damage (609.7a) that `set` describes, as the effect is created.
+    ChooseSource { set: expr::Set, out: Slot },
     /// What is left of `of`, still in `still_in`, after the groups in `minus`.
     Remainder { of: Slot, minus: Vec<Slot>, still_in: Zone, out: Slot },
     /// Those of a group still where it was are separated into two piles, by the controller
@@ -912,6 +915,12 @@ impl Program {
                         make(&mut kinds, *possible, Kind::Consent)?;
                     }
                 }
+                Instr::ChooseSource { set, out } => {
+                    for operand in set.scalars() {
+                        if let Scalar::Local { slot, kind } = operand { need(&kinds, slot, kind)?; }
+                    }
+                    make(&mut kinds, *out, Kind::Subjects)?;
+                }
                 Instr::Remainder { of, minus, out, .. } => {
                     need(&kinds, *of, Kind::Cards)?;
                     for m in minus {
@@ -1037,6 +1046,7 @@ impl fmt::Display for Instr {
                 }
                 Ok(())
             }
+            Instr::ChooseSource { out, .. } => write!(f, "s{out} = a source of damage chosen by the controller"),
             Instr::Remainder { of, minus, out, .. } => {
                 let minus: Vec<String> = minus.iter().map(|m| format!("s{m}")).collect();
                 write!(f, "s{out} = remainder of s{of} minus [{}]", minus.join(", "))

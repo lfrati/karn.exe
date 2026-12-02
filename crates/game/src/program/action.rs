@@ -173,7 +173,9 @@ pub enum Action {
         /// What the tokens entering attacking attack, where the effect says (508.4).
         defenders: Option<Defenders> },
     /// Turn-long damage prevention, evaluated once by its resolving occurrence.
-    Prevent { to: Vec<Operand>, by: Vec<Operand>, to_or_by: bool, kind: ir::event::DamageKind, next: Option<u32> },
+    /// `once`: the next time, of all of one event's damage (609.7b); `still`: the properties a
+    /// chosen source must still have as the damage would be dealt (609.7b).
+    Prevent { to: Vec<Operand>, by: Vec<Operand>, to_or_by: bool, kind: ir::event::DamageKind, next: Option<u32>, once: bool, still: Option<expr::Set> },
     /// A regeneration shield for each permanent (701.19a).
     Regenerate { objects: Vec<Operand> },
     /// The permanents phase out (702.26b).
@@ -662,7 +664,7 @@ pub(super) fn evaluate(game: &Game, f: &Frame, action: &Action) -> crate::Res<pe
             };
             perform::Action::Damage(damage)
         }
-        Action::Prevent { to, by, to_or_by, kind, next } => {
+        Action::Prevent { to, by, to_or_by, kind, next, once, still } => {
             fn affected(game: &Game, f: &Frame, op: &Operand) -> crate::statement::Affected {
                 match op {
                     Operand::All(set) => crate::statement::Affected::Compiled { set: set.clone(), locals: f.slots.clone() },
@@ -671,10 +673,14 @@ pub(super) fn evaluate(game: &Game, f: &Frame, action: &Action) -> crate::Res<pe
                 }
             }
             let party = |ops: &[Operand]| (!ops.is_empty()).then(|| crate::statement::Affected::Union(ops.iter().map(|o|affected(game,f,o)).collect()));
-            let to = if next.is_some() { Some(crate::statement::Affected::Things(to.iter().flat_map(|o|found(game,f,o)).collect())) } else {party(to)};
+            let to = if next.is_some() && !to.is_empty() { Some(crate::statement::Affected::Things(to.iter().flat_map(|o|found(game,f,o)).collect())) } else {party(to)};
+            let by = match (party(by), still) {
+                (Some(by), Some(set)) => Some(crate::statement::Affected::Both(vec![by, crate::statement::Affected::Compiled { set: set.clone(), locals: f.slots.clone() }])),
+                (by, _) => by,
+            };
             let effect = crate::prevention::Effect {
                 id: crate::operation::ReplacementId::from_ability(f.occurrence.expect("prevention requires a resolution occurrence"), f.ctx.ability.clone().expect("compiled prevention ability"), f.occurrence_base + f.pc),
-                ctx: f.ctx.clone(), to, by: party(by), to_or_by: *to_or_by, kind: *kind, remaining: *next,
+                ctx: f.ctx.clone(), to, by, to_or_by: *to_or_by, kind: *kind, remaining: *next, once: *once,
             };
             perform::Action::Prevent(effect)
         }

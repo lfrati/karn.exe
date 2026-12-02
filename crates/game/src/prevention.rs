@@ -16,6 +16,9 @@ pub(crate) struct Effect {
     pub kind: ir::event::DamageKind,
     /// None prevents all; Some is the shield's unconsumed amount.
     pub remaining: Option<u32>,
+    /// "The next time … would deal damage …, prevent that damage": all of it, of the one
+    /// event it first prevents any of; then it is spent (609.7b, 615.7).
+    pub once: bool,
 }
 impl Effect {
     pub fn matches(&self, game: &Game, source: ObjId, to: Target, combat: bool) -> bool {
@@ -42,7 +45,7 @@ impl Trace for Effect {
         fn affected(a: &Affected, visit: &mut dyn FnMut(ObjId)) {
             match a {
                 Affected::Things(things) => things.trace(visit),
-                Affected::Union(items) => {
+                Affected::Union(items) | Affected::Both(items) => {
                     for item in items {
                         affected(item, visit);
                     }
@@ -56,6 +59,19 @@ impl Trace for Effect {
     }
 }
 impl Game {
+    /// What a player may choose as a source of damage (609.7a): a permanent, a spell on the
+    /// stack, or an object a spell or ability on the stack refers to (its source, its targets).
+    pub(crate) fn damage_sources(&self) -> Vec<ObjId> {
+        let mut out = self.battlefield.clone();
+        for o in &self.stack {
+            let item = self.obj(*o);
+            match item.ability { None => out.push(*o), Some((source, _)) => out.extend(source) }
+            out.extend(item.targets.iter().flatten().filter_map(|t| match t { Target::Object(x) => Some(*x), Target::Player(_) => None }));
+        }
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|o| seen.insert(*o));
+        out
+    }
     /// Install one already-resolved, fixed-recipient next-N shield without a cast,
     /// target event, payment or trigger (615.7). This bounded premise authenticates
     /// a single pure printed instruction; it is not arbitrary continuation restore.
@@ -81,7 +97,7 @@ impl Game {
         }
         let program=crate::program::definition_program(def,index).ok_or("prevention producer unavailable")?
             .map_err(|e|e.0)?;
-        let [Instr::Capture{operand:Operand::Targets(0),out}, Instr::Action {action:Action::Prevent{to,by,to_or_by:false,kind,next:Some(capacity)},..}]=program.instrs.as_slice()
+        let [Instr::Capture{operand:Operand::Targets(0),out}, Instr::Action {action:Action::Prevent{to,by,to_or_by:false,kind,next:Some(capacity),once:false,still:None},..}]=program.instrs.as_slice()
             else {return Err("initial prevention requires one pure fixed next-N instruction".into())};
         if to.as_slice()!=[Operand::Reference(*out)] || !by.is_empty() || remaining==0 || remaining>*capacity {
             return Err("invalid initial prevention recipient or remaining capacity".into());
@@ -97,7 +113,7 @@ impl Game {
         let occurrence=self.new_object(None,self.obj(source).chars.clone(),controller,controller,crate::Zone::Gone);
         self.obj_mut(occurrence).ability=Some((Some(source),index));
         self.begin_prevention(Effect{id:ReplacementId::from_ability(occurrence,AbilityKey::printed(index),1),
-            ctx,to:Some(Affected::Things(vec![recipient])),by:None,to_or_by:false,kind,remaining:Some(remaining)});
+            ctx,to:Some(Affected::Things(vec![recipient])),by:None,to_or_by:false,kind,remaining:Some(remaining),once:false});
         Ok(kind)
     }
 
@@ -116,6 +132,7 @@ impl Game {
             let effect = self.prevention.iter_mut().find(|e| e.id == *id).expect("retained shield");
             let remaining = effect.remaining.as_mut().expect("finite shield");
             *remaining = remaining.checked_sub(amount).expect("staged shield capacity");
+            if effect.once && amount > 0 { *remaining = 0; }
         }
         self.prevention.retain(|e| e.remaining != Some(0));
     }
@@ -159,7 +176,7 @@ mod tests {
             by: None,
             to_or_by: false,
             kind: ir::event::DamageKind::Any,
-            remaining: Some(n),
+            remaining: Some(n), once: false,
         });
         id
     }
@@ -429,7 +446,7 @@ mod lifetime_tests {
             by: None,
             to_or_by: false,
             kind: ir::event::DamageKind::Any,
-            remaining: Some(3),
+            remaining: Some(3), once: false,
         });
         g.begin_part(Part::Cleanup).unwrap();
         assert!(g.prevention.is_empty());
@@ -465,7 +482,7 @@ mod continuation_tests {
             by: None,
             to_or_by: false,
             kind: ir::event::DamageKind::Any,
-            remaining: Some(3),
+            remaining: Some(3), once: false,
         });
         let start = g.log.len();
         g.damage_as_rule(&[(source, Target::Player(1), 4)], true).unwrap();

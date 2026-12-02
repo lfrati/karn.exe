@@ -794,6 +794,17 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
             }
             f.slots[*out] = Some(Value::Cards(chosen));
         }
+        Instr::ChooseSource { set, out } => {
+            let among: Vec<ObjId> = game.damage_sources().into_iter()
+                .filter(|o| set.contains(game, &f.ctx, f, Target::Object(*o))).collect();
+            let chosen = if among.len() <= 1 { among } else {
+                match f.ask(f.ctx.controller, Choice::Objects { verb: Verb::Choose, to: None, among, count: 1 })? {
+                    Answer::Objects(c) => c,
+                    _ => Vec::new(),
+                }
+            };
+            f.slots[*out] = Some(Value::Subjects(chosen.into_iter().map(Target::Object).collect()));
+        }
         Instr::Remainder { of, minus, still_in, out } => {
             let taken: Vec<ObjId> = minus.iter().flat_map(|m| f.cards(*m)).collect();
             let rest = f.cards(*of).into_iter().filter(|c| still_there(game, *c, *still_in) && !taken.contains(c)).collect();

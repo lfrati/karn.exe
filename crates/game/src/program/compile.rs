@@ -1308,6 +1308,9 @@ enum TextStep<'a> { Reflexive(&'a Sentence, &'a [Sentence], Option<&'a ir::Event
     /// "If an instant or sorcery spell cast this way would be put into your graveyard, exile it
     /// instead": what the cast offered just before carries.
     CastRider(&'a ir::statics::Static),
+    /// "The next time a red source of your choice would deal damage to you this turn,
+    /// prevent that damage.": a prevention of one event's damage (609.7b, 615.7)
+    NextTime(&'a ir::Selector, Option<&'a ir::Selector>, ir::event::DamageKind),
     /// "If that creature would die this turn, exile it instead.": a replacement kept for the
     /// objects it names (614.1a).
     ExiledInstead(&'a Selector, crate::restrict::Exiled),
@@ -1723,6 +1726,10 @@ fn text_steps<'a>(effect: &'a Effect, support: &Support<'_>) -> Res<Vec<TextStep
             Sentence::Static(rule) if crate::restrict::Rule::exiled_instead_of(rule).is_some() => {
                 let (who, exiled) = crate::restrict::Rule::exiled_instead_of(rule).expect("read as one");
                 out.push(TextStep::ExiledInstead(who, exiled));
+            }
+            Sentence::Static(rule) if next_time_prevention(rule).is_some() => {
+                let (source, to, kind) = next_time_prevention(rule).expect("matched");
+                out.push(TextStep::NextTime(source, to, kind));
             }
             // "Then discard a card unless you attacked this turn.": the instruction is done
             // only if the condition doesn't hold as it is reached (608.2c)
@@ -2296,6 +2303,14 @@ impl Emit {
             let cards = if pile == ir::procedure::PileRef::TheOther { other } else { one };
             let out = self.slot();
             self.instrs.push(Instr::Subjects { cards, out, still_in: Some(zone) });
+            return Ok(Operand::Reference(out));
+        }
+        // "a red source of your choice": chosen as the effect is created, among what may be
+        // chosen as a source of damage (609.7a)
+        if source_of_your_choice(s) {
+            let set = expr::Set::compile_root(&s.set, support, &mut binder.scope(support))?;
+            let out = self.slot();
+            self.instrs.push(Instr::ChooseSource { set, out });
             return Ok(Operand::Reference(out));
         }
         if s.chooser.is_some() || s.random.is_some() { return unsupported("selection: chooser or random selection not lowered"); }
@@ -3405,7 +3420,7 @@ impl TextStep<'_> {
     fn instructions(&self) -> (usize, usize) {
         let all = |rest: &Sentence, more: &[Sentence]| instructions(std::slice::from_ref(rest)) + instructions(more);
         match self {
-            TextStep::Act(..) | TextStep::Rule(_) | TextStep::CastRider(_) | TextStep::ExiledInstead(..) | TextStep::KeywordCost(..) => (1, 0),
+            TextStep::Act(..) | TextStep::Rule(_) | TextStep::CastRider(_) | TextStep::ExiledInstead(..) | TextStep::KeywordCost(..) | TextStep::NextTime(..) => (1, 0),
             TextStep::Alternative(clause) => (1 + clause.rest.len(), 0),
             TextStep::CardTypes(rest) | TextStep::CardPayments(_, rest) => (all(rest, &[]), 0),
             TextStep::Reflexive(rest, more, _, _) | TextStep::Later(_, _, rest, more, _) => (0, all(rest, more)),
@@ -4219,6 +4234,15 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 continue;
             }
             TextStep::KeywordCost(..) => return unsupported("keyword cost definition: no matching preceding grant"),
+            TextStep::NextTime(source, to, kind) => {
+                if !durations.is_empty() || optional_groups != 0 { return unsupported("program: a prevention under a duration or an option"); }
+                let to = match to { Some(to) => vec![e.operand(to, support, &mut binder)?], None => Vec::new() };
+                let by = vec![e.operand(source, support, &mut binder)?];
+                let still = source_still(source, support, &mut binder)?;
+                e.instrs.push(Instr::Action { action: action::Action::Prevent { to, by, to_or_by: false, kind, next: Some(u32::MAX), once: true, still }, created: None, attempt: None });
+                e.end_act(false, None);
+                continue;
+            }
             TextStep::Act(clause, act, alone) => (clause, act, alone),
         };
         if std::ptr::eq(act, &clause.first) && heads.iter().any(|h| std::ptr::eq(*h, clause)) { e.sentence_targets = e.targets.len(); }
@@ -5870,7 +5894,11 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     return unsupported("prevention: ambiguous target announcement in coupled to/by parties");
                 }
                 let to=party(&p.to)?; let by=party(&p.by)?;
-                Some(action::Action::Prevent {to,by,to_or_by:p.to_or_by,kind:p.kind,next})
+                let still = match p.by.as_ref().map(|p| p.items.as_slice()) {
+                    Some([ir::statics::Who::One(source)]) => source_still(source, support, &mut binder)?,
+                    _ => None,
+                };
+                Some(action::Action::Prevent {to,by,to_or_by:p.to_or_by,kind:p.kind,next,once:false,still})
             }
             Action::Regenerate(objects) => Some(action::Action::Regenerate { objects: e.objects(objects, support, &mut binder)? }),
             Action::Attach { what, to } => {
@@ -7085,3 +7113,40 @@ pub(crate) fn compile_definition(def: &crate::card::CardDef) -> Vec<CompiledEffe
     compiled
 }
 
+
+/// "A source of your choice", "a red source of your choice": one damage source its controller
+/// chooses (609.7a).
+fn source_of_your_choice(s: &Selector) -> bool {
+    s.chooser.as_deref().is_some_and(crate::select::is_you) && s.random.is_none() && s.set.domain == Domain::Source
+        && s.set.zone.is_none() && s.quant == Quant::Indefinite(Count::Exactly(Amount::Const(1)))
+}
+
+/// What a chosen source must still be as its damage would be dealt (609.7b): the properties it
+/// was chosen for, when there are any.
+fn source_still(source: &Selector, support: &Support<'_>, binder: &mut Binder) -> Res<Option<expr::Set>> {
+    if !source_of_your_choice(source) || source.set.filter == ir::Filter::All(Vec::new()) { return Ok(None); }
+    expr::Set::compile_root(&source.set, support, &mut binder.scope(support)).map(Some)
+}
+
+/// "The next time a red source of your choice would deal damage to you this turn, prevent
+/// that damage.": its source, its recipient (none: whatever it is dealt to) and kind of damage.
+fn next_time_prevention(rule: &ir::statics::Static) -> Option<(&Selector, Option<&Selector>, ir::event::DamageKind)> {
+    use ir::statics::{Static, Substitute};
+    let Static::Replacement(r) = rule else { return None };
+    if !r.next_time || !r.this_turn || r.while_.is_some() || r.instead_first { return None; }
+    let event = r.single_event()?;
+    if event.counted() || event.during.is_some() || event.condition.is_some() || event.cause.is_some() { return None; }
+    let [source] = event.subjects.as_slice() else { return None };
+    let [ir::EventAction::DealsDamage { kind, amount: None, to }] = event.actions.as_slice() else { return None };
+    let to = match to.as_ref().map(|to| to.items.as_slice()) {
+        None => None,
+        Some([one]) => Some(one),
+        Some(_) => return None,
+    };
+    let Substitute::Body(body) = &r.with else { return None };
+    let Clause { subject: None, may: false, also: false, first, rest } = &body.first else { return None };
+    if !rest.is_empty() || !body.rest.is_empty() || first.may || !first.mods.is_empty() { return None; }
+    let Action::Prevent(p) = &first.action else { return None };
+    (*p == ir::Prevention { amount: ir::Prevented::That, kind: ir::event::DamageKind::Any, to: None, by: None, to_or_by: false, this_turn: None })
+        .then_some((source, to, *kind))
+}
