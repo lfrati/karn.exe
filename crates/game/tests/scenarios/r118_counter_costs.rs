@@ -147,14 +147,11 @@ fn r122_2_departure_is_not_removal_and_actual_removal_is_bounded() {
 }
 
 #[test]
-fn r118_3_counter_kind_choices_and_variable_amounts_remain_explicit_refusals() {
-    for text in [
-        "Remove a counter from this artifact: You gain 1 life.",
-        "Remove X charge counters from this artifact: You gain 1 life.",
-    ] {
-        let d = CardDef::new("Resource", "{0}", "Artifact", text, None).unwrap();
-        assert!(game::play::check(&d).unwrap_err().0.contains("counter removal needs"), "{text}");
-    }
+fn r118_3_a_choice_of_counter_kind_remains_an_explicit_refusal() {
+    // "Remove X charge counters" runs: r107_3a_remove_x_counters
+    let text = "Remove a counter from this artifact: You gain 1 life.";
+    let d = CardDef::new("Resource", "{0}", "Artifact", text, None).unwrap();
+    assert!(game::play::check(&d).unwrap_err().0.contains("counter removal needs"), "{text}");
 }
 
 #[test]

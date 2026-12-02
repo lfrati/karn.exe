@@ -201,7 +201,9 @@ fn total_power(s: &ir::Selector) -> Option<(ir::Selector, u32)> {
 enum Part { Reveal, Mana(ManaCost), Tap, Untap, Energy(u32), Life(expr::Amount), /// `blight`: with [`Verb::PutCounters`], that many -1/-1 counters put on each (701.68a).
     Objects { verb: Verb, groups: Vec<Objects>, producer: Option<AbilityKey>, blight: u32, target_minimum: bool }, Loyalty(i32),
     /// [-X]: X loyalty counters removed, X announced as the ability is activated (107.3a, 606.4).
-    LoyaltyMinusX, RemoveCounters { kind: String, count: u32, from: Option<Candidates> } }
+    LoyaltyMinusX, RemoveCounters { kind: String, count: u32, from: Option<Candidates> },
+    /// "Remove X storage counters from this land": X announced as it is activated (107.3a).
+    RemoveCountersX { kind: String } }
 /// Selected tapping and a zone-changing cost together: the current object-choice protocol
 /// requires all selected resources to be distinct, and these can reuse an object.
 fn mixed(parts: &[Part]) -> bool {
@@ -287,6 +289,7 @@ impl Part {
             Part::Life(n) => format!("pay {} life", n.evaluate(game, ctx, &NoLocals)),
             Part::Loyalty(n) => format!("{n:+} loyalty"),
             Part::LoyaltyMinusX => "-X loyalty".into(),
+            Part::RemoveCountersX { kind } => format!("remove X {kind} counter(s)"),
             Part::RemoveCounters { kind, count, from } => format!("remove {count} {kind} counter(s){}", if from.is_some() { " from a selected permanent" } else { "" }),
             Part::Objects { verb: Verb::PutCounters, blight, .. } => format!("blight {blight}"),
             Part::Objects { verb, groups, .. } => format!("{} {}", verb.entry().word, groups.iter().map(|g| match g {
@@ -396,6 +399,10 @@ impl Plan {
                         && from.set.zone.is_none() && from.chooser.is_none() && from.random.is_none() => {
                         Part::RemoveCounters { kind: kind.0.clone(), count: *count,
                             from: Some(Candidates::counters(from, kind, *count, support)?) }
+                    },
+                CostPart::Action(Action::RemoveCounters { count: ir::CounterCount::Exactly(Amount::X), kind: Some(kind), from: Some(from), among: false })
+                    if from.quant == Quant::Definite(Ref::This) && from.chooser.is_none() && from.random.is_none() && from.set.zone.is_none() => {
+                        Part::RemoveCountersX { kind: kind.0.clone() }
                     },
                 CostPart::Action(Action::RemoveCounters { .. }) => return unsupported("cost: counter removal needs a fixed named count from this source or one selected permanent"),
                 // "collect evidence N": exile any number of cards from your graveyard with total
@@ -611,7 +618,7 @@ impl Plan {
         self.parts.iter().map(|p| match p {
             Part::Mana(mana) => mana.0.iter().filter(|s| **s == X).count(),
             Part::Life(n) if n.is_x() => 1,
-            Part::LoyaltyMinusX => 1,
+            Part::LoyaltyMinusX | Part::RemoveCountersX { .. } => 1,
             Part::Objects { groups, .. } => groups.iter().filter(|g| matches!(g, Objects::Choose { among, .. } if among.reads_x())).count(),
             Part::RemoveCounters { from: Some(among), .. } => usize::from(among.reads_x()),
             _ => 0,
@@ -630,6 +637,7 @@ impl Plan {
                         Part::Mana(mana) => for s in &mut mana.0 { if *s == X { *s = ManaSymbol::Generic(x); } },
                         Part::Life(n) if n.is_x() => *n = expr::Amount::constant(x),
                         Part::LoyaltyMinusX => *part = Part::Loyalty(-i32::try_from(x).map_err(|_| format!("X can't be {x} (107.3a)"))?),
+                        Part::RemoveCountersX { kind } => *part = Part::RemoveCounters { kind: std::mem::take(kind), count: x, from: None },
                         Part::Objects { groups, .. } => for group in groups {
                             if let Objects::Choose { selection: Selection::Waterbend { generic, xs }, .. } = group { *generic += *xs * x; *xs = 0; }
                         },
@@ -945,7 +953,7 @@ impl Plan {
                 Part::Life(n) => Payment::Life(n.checked(game, ctx, &NoLocals)
                     .map_err(|_| format!("you can't pay more life than your life total of {} (119.4)", game.players[ctx.controller].life))?),
                 Part::Loyalty(n) => Payment::Loyalty(ctx.object_source(), *n),
-                Part::LoyaltyMinusX => return Err("that cost has [-X]: announce the value of X (107.3a)".into()),
+                Part::LoyaltyMinusX | Part::RemoveCountersX { .. } => return Err("that cost has X: announce the value of X (107.3a)".into()),
                 Part::RemoveCounters { kind, count, from: None } => Payment::RemoveCounters { on: Target::Object(ctx.object_source()), kind: kind.clone(), count: *count, selected: false },
                 Part::RemoveCounters { kind, count, from: Some(among) } => {
                     let selected = chosen.map(|groups| groups.get(choices).cloned().unwrap_or_default());

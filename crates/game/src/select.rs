@@ -263,7 +263,8 @@ impl<'a> Support<'a> {
         let x = |cost: &ir::mana::ManaCost| cost.0.contains(&crate::cost::X);
         let row = ability.clone().and_then(|key| def.abilities.iter().chain(def.keyword_abilities.iter().map(|(_, a)| a)).nth(key.index));
         let x_available = match row {
-            Some(ir::Ability::Activated { cost, .. }) => cost.0.iter().any(|part| part.mana().is_some_and(x) || matches!(part, ir::CostPart::Action(ir::Action::PayLife(ir::Amount::X)) | ir::CostPart::Loyalty(ir::Loyalty::Minus(ir::Amount::X)))
+            Some(ir::Ability::Activated { cost, .. }) => cost.0.iter().any(|part| part.mana().is_some_and(x) || matches!(part, ir::CostPart::Action(ir::Action::PayLife(ir::Amount::X)) | ir::CostPart::Loyalty(ir::Loyalty::Minus(ir::Amount::X))
+                    | ir::CostPart::Action(ir::Action::RemoveCounters { count: ir::CounterCount::Exactly(ir::Amount::X), .. }))
                 || matches!(part, ir::CostPart::Action(ir::Action::Waterbend(cost)) if x(cost))),
             Some(ir::Ability::Text(_)) => def.spell_x(),
             _ => false,
