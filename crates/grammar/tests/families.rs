@@ -1935,3 +1935,15 @@ fn r400_1_from_your_graveyard_or_from_exile() {
         assert_eq!(read(text).1, text);
     }
 }
+
+/// CR 701.17a, 608.2i: "a card in a graveyard that was milled this turn" (Tato Farmer, The
+/// Master, Raul): what was done to it earlier this turn, with no doer said.
+#[test]
+fn r701_17a_a_card_that_was_milled_this_turn() {
+    for text in [
+        "{T}: Put target land card from a graveyard that was milled this turn onto the battlefield tapped under your control.",
+        "Once during each of your turns, you may cast a spell from among cards in your graveyard that were milled this turn.",
+    ] {
+        assert_eq!(read(text).1, text);
+    }
+}

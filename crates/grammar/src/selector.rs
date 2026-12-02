@@ -2838,6 +2838,17 @@ fn event_relative(n: Number, sel: &P<Selector>) -> P<Post> {
     // "creatures that were destroyed this way": the same said with a clause
     let was = lit(if n == Number::Sg { "that was" } else { "that were" });
     let reduced_was = was.then_keep(&done).skip(&this_way).map(move |a| Some(event(false, a)), |_| None).alias();
+    // "a card in a graveyard that was milled this turn", "a spell that was cast this turn": a
+    // passive done to it in the turn's history, said with no doer
+    let earlier = |a: &EventAction| matches!(a, EventAction::Deed(Deed { verb: Verb::Mill | Verb::Discard | Verb::Exile | Verb::Cast, passive: true, args }) if args.is_empty());
+    let was_then = was.clone().then_keep(&done).then(&lit("this turn").to(When::ThisTurn)).map(
+        move |(action, when)| earlier(&action).then(|| Post::Event { who: false, filter: event_filter(action, when, false) }),
+        move |p| {
+            let Post::Event { who: false, filter } = p else { return None };
+            let (action, when, negated) = unevent_filter(filter)?;
+            (!negated && when == When::ThisTurn && earlier(&action)).then_some((action, when))
+        },
+    );
     // "cards they exiled this way", "a creature you sacrificed this way": the doer is named, the
     // passive's `by` role; "cards exiled by them this way" is its alias
     let they = Selector::new(Quant::Definite(Ref::Anaphor(Anaphor::They)), ObjectSet::of(Domain::Player));
@@ -2874,7 +2885,7 @@ fn event_relative(n: Number, sel: &P<Selector>) -> P<Post> {
             )
             .alias()
     };
-    alt("event relative", vec![reduced_done, reduced_not, reduced_not_context, reduced_not_bare, reduced_was, by, full, reduced(false), reduced(true), reduced_then])
+    alt("event relative", vec![reduced_done, reduced_not, reduced_not_context, reduced_not_bare, reduced_was, by, full, reduced(false), reduced(true), reduced_then, was_then])
 }
 
 /// What the lexicon's actions say of the object they were done to, with no window: "a creature
