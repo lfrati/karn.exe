@@ -531,9 +531,26 @@ fn happened(e: &Events, inherited_plural: Option<bool>) -> P<Condition> {
             _ => None,
         },
     );
+    // "if you've cast both a creature spell and a noncreature spell this turn" (Fae Offering):
+    // each of the two cast this turn, "you've cast a creature spell this turn and you've cast a
+    // noncreature spell this turn", as it prints
+    let sg = selectors().singular.clone();
+    let cast_this_turn = |what: Selector| Condition::Happened {
+        pattern: ir::event::EventPattern::new(vec![Selector::you()], vec![EventAction::does(Verb::Cast, what)]),
+        window: Some(Window::ThisTurn),
+        times: None,
+        tense: Tense::Perfect,
+        negated: false,
+    };
+    let spell = |s: &Selector| s.set.domain == ir::Domain::Spell && matches!(s.quant, ir::Quant::Indefinite(_));
+    let both = lit("you've cast both").then_keep(&sg).skip(&lit("and")).then(&sg).skip(&lit("this turn")).map(
+        move |(a, b)| (spell(&a) && spell(&b) && a != b).then(|| Condition::And(vec![cast_this_turn(a), cast_this_turn(b)])),
+        |_: &Condition| None,
+    ).alias();
     alt(
         "happened",
         vec![
+            both,
             with_window(&e.past, Tense::Past, false),
             with_window(&e.perfect, Tense::Perfect, false),
             with_window(&e.past_not, Tense::Past, true),

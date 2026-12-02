@@ -1915,3 +1915,11 @@ fn r107_1a_half_damage_rounded_before_the_recipient() {
     let (_, printed) = read("{X}, {T}: ~ deals half X damage, rounded down, to any target, and half X damage, rounded up, to you.");
     assert_eq!(printed, "{X}, {T}: ~ deals half X damage, rounded down, to any target and half X damage, rounded up, to you.");
 }
+
+/// CR 603.4, 601.2i: "if you've cast both a creature spell and a noncreature spell this turn"
+/// (Fae Offering, Eshki Dragonclaw): each of the two was cast this turn.
+#[test]
+fn r603_4_cast_both_of_two_spells_this_turn() {
+    let (_, printed) = read("At the beginning of each end step, if you've cast both a creature spell and a noncreature spell this turn, create a Clue token, a Food token, and a Treasure token.");
+    assert_eq!(printed, "At the beginning of each end step, if you've cast a creature spell this turn and you've cast a noncreature spell this turn, create a Clue token, a Food token, and a Treasure token.");
+}
