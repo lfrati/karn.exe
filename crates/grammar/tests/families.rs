@@ -1869,3 +1869,11 @@ fn r118_12a_a_payment_of_mana_and_life() {
     let (_, printed) = read("Whenever ~ or another Elf you control dies, you may pay {1} and 1 life. If you do, draw a card.");
     assert_eq!(printed, "Whenever ~ or another Elf you control dies, you may pay {1} and pay 1 life. If you do, draw a card.");
 }
+
+/// CR 201.4, 701.23a: "a card with the same name" (Mimeofacture), its comparand unsaid, is
+/// compared with the permanent the text spoke of, as "with the same name as that permanent".
+#[test]
+fn r201_4_with_the_same_name_as_the_permanent_spoken_of() {
+    let (_, printed) = read("Choose target permanent an opponent controls. Search that player's library for a card with the same name and put it onto the battlefield under your control. Then that player shuffles.");
+    assert_eq!(printed, "Choose target permanent an opponent controls. Search that player's library for a card with the same name as that permanent and put it onto the battlefield under your control. Then that player shuffles.");
+}
