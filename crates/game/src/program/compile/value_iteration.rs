@@ -44,7 +44,7 @@ pub(super) fn hand_selection(sentence: &Sentence, support: &Support<'_>, emit: &
         let (remaining, chosen) = (emit.slot(), emit.slot());
         emit.instrs.push(Instr::Remainder { of: from, minus: taken.clone(), still_in: zone, out: remaining });
         emit.instrs.push(Instr::Select { from: remaining, set: set.into(), pick: Pick::UpTo(1), chooser: Who::Controller,
-            gate: None, still_in: zone, out: chosen });
+            gate: None, still_in: zone.into(), out: chosen });
         movements.push((chosen, Dest::Hand));
         selected.push(chosen);
         taken.push(chosen);
@@ -102,7 +102,7 @@ pub(super) fn card_payments(set: &ObjectSet, sentence: &Sentence, support: &Supp
     for _ in 0..max {
         let (remaining, chosen, member, paid) = (emit.slot(), emit.slot(), emit.slot(), emit.slot());
         emit.instrs.push(Instr::Remainder { of: from, minus: taken.clone(), still_in: Zone::Hand, out: remaining });
-        emit.instrs.push(Instr::Select { from: remaining, set: any.clone().into(), pick: Pick::Exactly(1), chooser: Who::Controller, gate: None, still_in: Zone::Hand, out: chosen });
+        emit.instrs.push(Instr::Select { from: remaining, set: any.clone().into(), pick: Pick::Exactly(1), chooser: Who::Controller, gate: None, still_in: Zone::Hand.into(), out: chosen });
         emit.instrs.push(Instr::Subjects { cards: chosen, out: member, still_in: Some(Zone::Hand) });
         let present = emit.instrs.len();
         emit.instrs.push(Instr::Branch { condition: condition::Condition::present(member), end: 0, remember: None, skipped_values: Vec::new() });

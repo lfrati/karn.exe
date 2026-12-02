@@ -61,6 +61,11 @@ fn still_there(game: &Game, card: ObjId, zone: Zone) -> bool {
     now == zone || public(zone) && public(now)
 }
 
+/// [`still_there`] in either of the zones a choice is made from.
+fn still_within(game: &Game, card: ObjId, within: super::Within) -> bool {
+    within.zones().any(|zone| still_there(game, card, zone))
+}
+
 pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt> {
     match i {
         Instr::Reflexive { when, each, program } => {
@@ -711,10 +716,10 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
                 };
                 let cards = f.cards(*from);
                 let private = matches!(pick, Pick::Optional { .. } | Pick::AnyNumber | Pick::UpTo(_))
-                    && f.concealed_pool(game, player, cards.iter().copied().filter(|o| still_there(game, *o, *still_in)));
+                    && f.concealed_pool(game, player, cards.iter().copied().filter(|o| still_within(game, *o, *still_in)));
                 let mut fitting = Vec::new();
                 for card in cards {
-                    if still_there(game, card, *still_in) && set.contains(game, &ctx, f, card) {
+                    if still_within(game, card, *still_in) && set.contains(game, &ctx, f, card) {
                         fitting.push(card);
                     }
                 }

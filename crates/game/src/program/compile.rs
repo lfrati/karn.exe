@@ -2454,7 +2454,7 @@ impl Emit {
                 let (from, selected, subjects) = (self.slot(), self.slot(), self.slot());
                 self.instrs.push(Instr::Gather { objects: Operand::All(set.unfiltered()), out: from });
                 self.instrs.push(Instr::Select { from, set: binder.selection(&ObjectSet { zone: None, ..s.set.clone() }, support)?.into(),
-                    pick, chooser: Who::Controller, gate: None, still_in: Zone::Hand, out: selected });
+                    pick, chooser: Who::Controller, gate: None, still_in: Zone::Hand.into(), out: selected });
                 self.instrs.push(Instr::Subjects { cards: selected, out: subjects, still_in: None });
                 binder.name(subjects, s.set.clone(), (0,*n), false);
                 Ok(Operand::Reference(subjects))
@@ -2525,7 +2525,8 @@ impl Emit {
                     Instr::Subjects { cards, out, still_in } if out == slot =>
                         Some(still_in.map(CastOrigin::Fixed).or_else(|| self.cast_origin(&Operand::Reference(*cards)))),
                     Instr::Show { from, out, .. } if out == slot => Some(self.cast_origin(&Operand::Reference(*from))),
-                    Instr::Select { out, still_in, .. } | Instr::Remainder { out, still_in, .. } if out == slot => Some(Some(CastOrigin::Fixed(*still_in))),
+                    Instr::Select { out, still_in, .. } if out == slot => Some(still_in.only().map(CastOrigin::Fixed)),
+                    Instr::Remainder { out, still_in, .. } if out == slot => Some(Some(CastOrigin::Fixed(*still_in))),
                     Instr::TakeTop { out, .. } if out == slot => Some(Some(CastOrigin::Fixed(Zone::Library))),
                     Instr::TakeUntil { out, matched, .. } if out == slot || matched == slot => Some(Some(CastOrigin::Fixed(Zone::Library))),
                     Instr::LibraryScan { all, hit, .. } if all == slot || hit == slot => Some(Some(CastOrigin::Fixed(Zone::Exile))),
@@ -2638,7 +2639,7 @@ impl Emit {
         pick: Pick, zone: Zone, chooser: Who, binder: &mut Binder) -> (action::Operand, Slot) {
         let (cards, subjects) = (self.slot(), self.slot());
         let max = match &pick { Pick::Exactly(n) | Pick::UpTo(n) | Pick::Whole(n) => *n as u32, _ => u32::MAX };
-        self.instrs.push(Instr::Select { from, set: set.into(), pick, chooser, gate: None, still_in: zone, out: cards });
+        self.instrs.push(Instr::Select { from, set: set.into(), pick, chooser, gate: None, still_in: zone.into(), out: cards });
         self.instrs.push(Instr::Subjects { cards, out: subjects, still_in: None });
         binder.result = Some((subjects, description.clone(), max));
         binder.name(subjects, description, (0, max), false);
@@ -2698,7 +2699,7 @@ impl Emit {
     fn select_consented(&mut self, selector: &Selector, chooser: Who, verb: Verb, role: ir::Role, enters: bool, consent: bool,
         support: &Support<'_>, binder: &mut Binder) -> Res<action::Operand> {
         let permanent = selector.set.domain == Domain::Permanent && selector.set.zone.is_none();
-        let Some(still_in) = (if permanent { Some(Zone::Battlefield) } else { chosen_on_resolution(&selector.set) }) else {
+        let Some(still_in) = (if permanent { Some(Zone::Battlefield.into()) } else { chosen_within(&selector.set) }) else {
             return unsupported("selected object: a permanent or a card in a graveyard");
         };
         if selector.chooser.is_some() || selector.random.is_some() {
@@ -2725,7 +2726,7 @@ impl Emit {
         let (from, selected, subjects) = (self.slot(), self.slot(), self.slot());
         self.instrs.push(Instr::Gather { objects: action::Operand::All(set.clone()), out: from });
         self.instrs.push(Instr::Select { from, set: SelectionFilter::Action { set, verb, role, enters },
-            pick, chooser, gate: None, still_in, out: selected });
+            pick, chooser, gate: None, still_in: still_in.into(), out: selected });
         self.instrs.push(Instr::Subjects { cards: selected, out: subjects, still_in: None });
         binder.result = Some((subjects, selector.set.clone(), max));
         binder.name(subjects, selector.set.clone(), (0, max), false);
@@ -2778,7 +2779,7 @@ impl Emit {
         // from their hand": cards of a hidden zone, chosen by the one player whose hand it is
         // (608.2d), unseen by the others (402.3)
         let from_their_hand = |s: &Selector| hand_choice(s) == Some(true) && !controller_only(clause.subject.as_ref());
-        let chosen = |s: &Selector| matches!(s.quant, Quant::Indefinite(_)) && chosen_on_resolution(&s.set).is_some() || from_their_hand(s);
+        let chosen = |s: &Selector| matches!(s.quant, Quant::Indefinite(_)) && chosen_within(&s.set).is_some() || from_their_hand(s);
         if !objects.items.iter().any(chosen) { return self.objects(objects, support, binder); }
         // "a creature they control and their graveyard": the one chosen, and the others named
         // beside it, all done together
@@ -2829,7 +2830,7 @@ impl Emit {
         self.instrs.push(Instr::Gather { objects: action::Operand::Zone(cards), out: from });
         let description = ObjectSet { zone: None, ..s.set.clone() };
         let set = binder.selection(&description, support)?;
-        self.instrs.push(Instr::Select { from, set: set.into(), pick, chooser, gate: None, still_in: Zone::Hand, out: selected });
+        self.instrs.push(Instr::Select { from, set: set.into(), pick, chooser, gate: None, still_in: Zone::Hand.into(), out: selected });
         self.instrs.push(Instr::Subjects { cards: selected, out: subjects, still_in: Some(Zone::Hand) });
         binder.result = Some((subjects, s.set.clone(), max));
         binder.name(subjects, s.set.clone(), (0, max), false);
@@ -5344,7 +5345,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 for _ in 0..n {
                     let (among, chosen, card) = (e.slot(), e.slot(), e.slot());
                     e.instrs.push(Instr::Remainder { of: from, minus: prior.clone(), still_in: zone, out: among });
-                    e.instrs.push(Instr::Select { from: among, set: set.clone().into(), pick: Pick::Exactly(1), chooser: by, gate: None, still_in: zone, out: chosen });
+                    e.instrs.push(Instr::Select { from: among, set: set.clone().into(), pick: Pick::Exactly(1), chooser: by, gate: None, still_in: zone.into(), out: chosen });
                     prior.push(chosen);
                     e.instrs.push(Instr::Subjects { cards: chosen, out: card, still_in: None });
                     binder.name(card, ObjectSet::of(Domain::Card), (0, 1), false);
@@ -5365,7 +5366,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     let (taken, looked, chosen, card, rest) = (e.slot(), e.slot(), e.slot(), e.slot(), e.slot());
                     e.instrs.push(Instr::TakeTop { n: expr::Amount::constant(2), whose: whose.clone(), out: taken });
                     e.instrs.push(Instr::Show { from: taken, by, to: Audience::Only(by), out: looked });
-                    e.instrs.push(Instr::Select { from: looked, set: any.clone().into(), pick: Pick::Exactly(1), chooser: by, gate: None, still_in: Zone::Library, out: chosen });
+                    e.instrs.push(Instr::Select { from: looked, set: any.clone().into(), pick: Pick::Exactly(1), chooser: by, gate: None, still_in: Zone::Library.into(), out: chosen });
                     e.instrs.push(Instr::Subjects { cards: chosen, out: card, still_in: None });
                     binder.name(card, ObjectSet::of(Domain::Card), (0, 1), false);
                     permanents.push(e.enter_face_down(card, by, crate::face::Concealment::Manifested, &mut binder));
@@ -5548,7 +5549,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                         e.instrs.push(Instr::Gather { objects: action::Operand::All(set.unfiltered()), out: from });
                         binder.outcome = Some((action::Operand::Controller, paid, possible, e.instrs.len()));
                         e.instrs.push(Instr::Select { from, set: SelectionFilter::Action { set, verb: Verb::Move, role: ir::Role::What, enters: true },
-                            pick: Pick::Optional { count: 1, paid, possible }, chooser: Who::Controller, gate: None, still_in: Zone::Hand, out: selected });
+                            pick: Pick::Optional { count: 1, paid, possible }, chooser: Who::Controller, gate: None, still_in: Zone::Hand.into(), out: selected });
                         e.instrs.push(Instr::Subjects { cards: selected, out: subjects, still_in: None });
                         binder.name(subjects, s.set.clone(), (0, 1), false);
                         optional_selection = true;
@@ -5992,7 +5993,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     let set = expr::Set::compile(&of.set, support, &mut binder.scope(support))?;
                     let (from, selected, subjects) = (e.slot(), e.slot(), e.slot());
                     e.instrs.push(Instr::Gather { objects: action::Operand::All(set), out: from });
-                    e.instrs.push(Instr::Select { from, set: expr::Cards::compile(&ObjectSet::of(Domain::Card), support, &mut binder.scope(support))?.into(), pick: Pick::Exactly(1), chooser: Who::Controller, gate: None, still_in: Zone::Exile, out: selected });
+                    e.instrs.push(Instr::Select { from, set: expr::Cards::compile(&ObjectSet::of(Domain::Card), support, &mut binder.scope(support))?.into(), pick: Pick::Exactly(1), chooser: Who::Controller, gate: None, still_in: Zone::Exile.into(), out: selected });
                     e.instrs.push(Instr::Subjects { cards: selected, out: subjects, still_in: None });
                     action::Operand::Reference(subjects)
                 } else { e.operand(of, support, &mut binder)? };
@@ -6368,7 +6369,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             let (found, one, other, subjects, entered) = (e.slot(), e.slot(), e.slot(), e.slot(), e.slot());
             e.instrs.push(Instr::Gather { objects: action::Operand::Reference(source), out: found });
             e.instrs.push(Instr::Select { from: found, set: set.into(), pick: Pick::Exactly(1),
-                chooser: doer, gate: None, still_in: Zone::Library, out: one });
+                chooser: doer, gate: None, still_in: Zone::Library.into(), out: one });
             e.instrs.push(Instr::Remainder { of: found, minus: vec![one], still_in: Zone::Library, out: other });
             e.instrs.push(Instr::Subjects { cards: one, out: subjects, still_in: None });
             e.instrs.push(Instr::MoveTogether { parts: vec![(subjects,Dest::Battlefield(to)),(other,Dest::Hand)], entered: vec![(subjects,entered)] });
@@ -6406,7 +6407,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     pick => pick,
                 };
                 let out = e.slot();
-                e.instrs.push(Instr::Select { from, set: set.into(), pick, chooser: doer, gate: None, still_in: zone, out });
+                e.instrs.push(Instr::Select { from, set: set.into(), pick, chooser: doer, gate: None, still_in: zone.into(), out });
                 binder.resolve(&mention.reference)?.taken.push(out);
                 let subjects = e.slot();
                 e.instrs.push(Instr::Subjects { cards: out, out: subjects, still_in: None });
@@ -6442,10 +6443,10 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 }
                 let out = e.slot();
                 match mention.taking {
-                    Taking::AnyNumber => e.instrs.push(Instr::Select { from, set: set.into(), pick: Pick::AnyNumber, chooser: doer, gate: None, still_in: zone, out }),
-                    Taking::All => e.instrs.push(Instr::Select { from, set: set.into(), pick: Pick::All, chooser: doer, gate: None, still_in: zone, out }),
-                    Taking::Exactly(n) => e.instrs.push(Instr::Select { from, set: set.into(), pick: Pick::Exactly(n), chooser: doer, gate: None, still_in: zone, out }),
-                    Taking::UpTo(n) => e.instrs.push(Instr::Select { from, set: set.into(), pick: Pick::UpTo(n), chooser: doer, gate: None, still_in: zone, out }),
+                    Taking::AnyNumber => e.instrs.push(Instr::Select { from, set: set.into(), pick: Pick::AnyNumber, chooser: doer, gate: None, still_in: zone.into(), out }),
+                    Taking::All => e.instrs.push(Instr::Select { from, set: set.into(), pick: Pick::All, chooser: doer, gate: None, still_in: zone.into(), out }),
+                    Taking::Exactly(n) => e.instrs.push(Instr::Select { from, set: set.into(), pick: Pick::Exactly(n), chooser: doer, gate: None, still_in: zone.into(), out }),
+                    Taking::UpTo(n) => e.instrs.push(Instr::Select { from, set: set.into(), pick: Pick::UpTo(n), chooser: doer, gate: None, still_in: zone.into(), out }),
                     Taking::Quantity(_) => return unsupported("variable selected exile not lowered"),
                     Taking::Remainder => {
                         let minus = binder.resolve(&mention.reference)?.taken.clone();
@@ -6481,7 +6482,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     let (paid, possible, selected) = (e.slot(), e.slot(), e.slot());
                     binder.outcome = Some((action::Operand::Controller, paid, possible, e.instrs.len()));
                     e.instrs.push(Instr::Gate { who: Who::Controller, probe: Some(Probe { from: taken, set: set.clone(), count: n, still_in: Zone::Library }), out: paid, possible: Some(possible) });
-                    e.instrs.push(Instr::Select { from: taken, set: set.into(), pick: Pick::All, chooser: Who::Controller, gate: Some(paid), still_in: Zone::Library, out: selected });
+                    e.instrs.push(Instr::Select { from: taken, set: set.into(), pick: Pick::All, chooser: Who::Controller, gate: Some(paid), still_in: Zone::Library.into(), out: selected });
                     taken = selected;
                 }
                 let (by, zone) = if matches!(act.action, Action::Exile(_)) {
@@ -6562,13 +6563,13 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     }
                     let out = e.slot();
                     match mention.taking {
-                        Taking::AnyNumber => e.instrs.push(Instr::Select { from, set: set.clone().into(), pick: Pick::AnyNumber, chooser: doer, gate, still_in: zone, out }),
-                        Taking::All => e.instrs.push(Instr::Select { from, set: set.clone().into(), pick: Pick::All, chooser: doer, gate, still_in: zone, out }),
-                        Taking::Exactly(n) => e.instrs.push(Instr::Select { from, set: set.clone().into(), pick: Pick::Exactly(n), chooser: doer, gate, still_in: zone, out }),
-                        Taking::UpTo(n) => e.instrs.push(Instr::Select { from, set: set.clone().into(), pick: Pick::UpTo(n), chooser: doer, gate, still_in: zone, out }),
+                        Taking::AnyNumber => e.instrs.push(Instr::Select { from, set: set.clone().into(), pick: Pick::AnyNumber, chooser: doer, gate, still_in: zone.into(), out }),
+                        Taking::All => e.instrs.push(Instr::Select { from, set: set.clone().into(), pick: Pick::All, chooser: doer, gate, still_in: zone.into(), out }),
+                        Taking::Exactly(n) => e.instrs.push(Instr::Select { from, set: set.clone().into(), pick: Pick::Exactly(n), chooser: doer, gate, still_in: zone.into(), out }),
+                        Taking::UpTo(n) => e.instrs.push(Instr::Select { from, set: set.clone().into(), pick: Pick::UpTo(n), chooser: doer, gate, still_in: zone.into(), out }),
                         Taking::Quantity(n) => {
                             let n = quantity(&n, support, &binder)?;
-                            e.instrs.push(Instr::Select { from, set: set.clone().into(), pick: Pick::Quantity(n), chooser: doer, gate, still_in: zone, out });
+                            e.instrs.push(Instr::Select { from, set: set.clone().into(), pick: Pick::Quantity(n), chooser: doer, gate, still_in: zone.into(), out });
                         },
                         Taking::Remainder => {
                             let minus = binder.resolve(&mention.reference)?.taken.clone();

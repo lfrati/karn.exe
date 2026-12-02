@@ -234,6 +234,21 @@ pub enum CastOrigin {
 
 /// One instruction. Operands are slots; every slot an instruction reads is produced by an
 /// earlier one ([`Program::new`] checks it).
+/// Where a card chosen from a group must still be: one zone, or either of two ("a land card
+/// from your hand or graveyard"). One that has left is a new object (400.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Within(pub Zone, pub Option<Zone>);
+
+impl From<Zone> for Within {
+    fn from(zone: Zone) -> Self { Within(zone, None) }
+}
+
+impl Within {
+    /// The one zone, if it is one.
+    pub fn only(self) -> Option<Zone> { if self.1.is_none() { Some(self.0) } else { None } }
+    pub fn zones(self) -> impl Iterator<Item = Zone> { std::iter::once(self.0).chain(self.1) }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Instr {
     /// The exact permanent endures N, with one optional counter cost (701.63).
@@ -354,7 +369,7 @@ pub enum Instr {
     /// The cards of a group, still in `still_in`, that the description fits: all of them or
     /// so many chosen by `chooser`. With a `gate` that was declined, none (but a group is still
     /// produced).
-    Select { from: Slot, set: SelectionFilter, pick: Pick, chooser: Who, gate: Option<Slot>, still_in: Zone, out: Slot },
+    Select { from: Slot, set: SelectionFilter, pick: Pick, chooser: Who, gate: Option<Slot>, still_in: Within, out: Slot },
     /// What is left of `of`, still in `still_in`, after the groups in `minus`.
     Remainder { of: Slot, minus: Vec<Slot>, still_in: Zone, out: Slot },
     /// Those of a group still where it was are separated into two piles, by the controller
@@ -1059,6 +1074,17 @@ pub enum Taking {
 /// Where an object an instruction says "a"/"an" of is chosen from as it is followed
 /// (608.2d): a permanent, or a card in a graveyard. Other zones, and "another", are not
 /// lowered here.
+/// [`chosen_on_resolution`], or "a land card from your hand or graveyard": a card of either
+/// of its owner's two zones, chosen by them (608.2d). The hand is seen by them alone (402.3).
+fn chosen_within(set: &ObjectSet) -> Option<Within> {
+    if let Some(zone) = chosen_on_resolution(set) { return Some(zone.into()); }
+    let zone = set.zone.as_ref()?;
+    let yours = zone.owner.as_deref().is_some_and(crate::select::is_you);
+    let either = matches!(zone.zones.items.as_slice(), [ir::Zone::Hand, ir::Zone::Graveyard] | [ir::Zone::Graveyard, ir::Zone::Hand]);
+    (set.domain == Domain::Card && !set.other && yours && either && zone.zones.conj == ir::Conj::Or && zone.slice.is_none())
+        .then_some(Within(Zone::Hand, Some(Zone::Graveyard)))
+}
+
 fn chosen_on_resolution(set: &ObjectSet) -> Option<Zone> {
     if set.other { return None; }
     match (&set.domain, &set.zone) {
