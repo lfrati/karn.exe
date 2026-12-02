@@ -291,7 +291,13 @@ impl Restriction {
             let mut acts = Vec::new();
             for (action, when, _) in &statement.acts {
                 let action = cast.as_ref().map_or(*action, |(_, a)| a);
-                let rule = Rule::compile(action, support, &mut linked(support))?;
+                // "Each opponent can't cast … the number of lands that player controls": a
+                // prohibition on players casting reads "that player" as the one who would cast
+                let casting = matches!(cast.as_ref().map_or(&statement.subject, |(s, _)| s), ir::Subject::Selector(s) if s.set.domain == ir::Domain::Player)
+                    && matches!(action, Action::Cant(forbidden) if forbidden.iter().all(|f| matches!(&f.event, ir::EventAction::Deed(d) if d.verb == ir::Verb::Cast && !d.passive)));
+                let rule = if casting {
+                    Rule::compile(action, support, &mut expr::ActorBinding { parent: &mut linked(support) })?
+                } else { Rule::compile(action, support, &mut linked(support))? };
                 rule.validate_entry_subject(Some(&subject))?;
                 // "its controller's next untap step" is how long a resolved effect lasts, not
                 // something a static ability says

@@ -724,6 +724,15 @@ impl Locals for Kept<'_> {
     }
 }
 
+/// Those values, with the player a prohibition is asked of: who would cast, whom "that
+/// player" of "Each opponent can't cast … that player controls" names.
+struct Acting<'a>(&'a Kept<'a>, PlayerId);
+
+impl Locals for Acting<'_> {
+    fn local(&self, slot: usize) -> Option<&Value> { self.0.local(slot) }
+    fn actor(&self) -> Option<PlayerId> { Some(self.1) }
+}
+
 /// An effect of a resolved spell or ability that lasts (611.2a): until the cleanup step
 /// (514.2), through the next named untap steps, or until its controller's next turn begins.
 #[derive(Debug, Clone)]
@@ -1137,7 +1146,8 @@ impl Game {
                                 (set.contains(self, &r.ctx, &r.locals, card)
                                     && (!own || matches!((card, would.doer()), (Target::Object(c), Some(Target::Player(p))) if self.obj(c).owner == p))) != *except)
                                 // as the card is, without an announced face (see [`Game::cast_forbidden`])
-                                && spell.as_ref().is_none_or(|filter| filter.matches(self, &r.ctx, &r.locals, card)))
+                                && spell.as_ref().is_none_or(|filter| matches!(would.doer(), Some(Target::Player(p))
+                                    if filter.matches(self, &r.ctx, &Acting(&r.locals, p), card))))
                             && limit.is_none_or(|n| matches!(would.doer(), Some(Target::Player(p)) if self.cast_this_turn(&r, p, spell.as_ref()) >= n))
                     }
                     _ => false,
@@ -1158,7 +1168,7 @@ impl Game {
                         && (!own || self.obj(card).owner == player)) != *except)
                     && spell.as_ref().is_none_or(|filter| {
                         let ctx = Ctx { casting: Some((card, cast_as)), x, ..r.ctx.clone() };
-                        filter.matches(self, &ctx, &r.locals, Target::Object(card))
+                        filter.matches(self, &ctx, &Acting(&r.locals, player), Target::Object(card))
                     })
                     && limit.is_none_or(|n| self.cast_this_turn(&r, player, spell.as_ref()) >= n)
             })
@@ -1172,7 +1182,7 @@ impl Game {
         for fact in self.facts_of(crate::history::Turn::This) {
             if fact.verb() != Verb::Cast || fact.doer() != Some(Target::Player(player)) { continue; }
             let Some(cast) = fact.role(Role::What) else { continue };
-            if spell.is_none_or(|filter| filter.matches(self, &r.ctx, &r.locals, cast)) { count = count.saturating_add(1); }
+            if spell.is_none_or(|filter| filter.matches(self, &r.ctx, &Acting(&r.locals, player), cast)) { count = count.saturating_add(1); }
         }
         count
     }

@@ -200,6 +200,19 @@ impl<F: FnMut(&UnresolvedRef) -> Res<Scalar>> Binding for F {
 
 pub type Bind<'b> = &'b mut dyn Binding;
 
+/// "Each opponent can't cast noncreature spells with mana value greater than the number of
+/// lands that player controls.": "that player" is the player the prohibition is asked of, the
+/// one who would cast (its actor). Other references retain the surrounding binder's meaning.
+pub(crate) struct ActorBinding<'a> { pub parent: &'a mut dyn Binding }
+impl Binding for ActorBinding<'_> {
+    fn scalar(&mut self, r: &UnresolvedRef) -> Res<Scalar> { self.parent.scalar(r) }
+    fn subject(&mut self, s: &ir::Selector) -> Res<Subject> {
+        if s.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::That)) && s.set == ir::ObjectSet::of(ir::Domain::Player) && s.chooser.is_none() && s.random.is_none() {
+            Ok(Subject::Actor)
+        } else { self.parent.subject(s) }
+    }
+}
+
 /// A statement whose explicit subject is its source binds "it" to that source.
 /// Other references retain the surrounding binder's meaning.
 pub(crate) struct SourceBinding<'a> { pub parent: &'a mut dyn Binding, pub source: bool }
