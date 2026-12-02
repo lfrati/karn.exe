@@ -387,6 +387,11 @@ impl Rule {
         Ok((Self(Says::CantActivateFamily(crate::activate::ActivationFilter::compile(set)?)), *this_turn))
     }
     pub(crate) fn cant_activate(unless_mana: bool) -> Self { Self(Says::CantActivate { unless_mana }) }
+    /// What detaining a permanent says of it besides its activated abilities (701.35a): it
+    /// can't attack or block.
+    pub(crate) fn cant_attack_or_block() -> Self {
+        Self(Says::Cant(vec![Cant::Attack(Vec::new()), Cant::Block { blocked: None, except: false }]))
+    }
     pub(crate) fn cant_cause(sources: &ObjectSet, event: &EventAction, support: &Support<'_>, bind: Bind<'_>) -> Res<Self> {
         let mut description = sources.clone();
         description.controller = None;

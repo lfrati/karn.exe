@@ -5995,6 +5995,24 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             // (701.40a, 701.58a): that card is put onto the battlefield face down, under the
             // control of the player who manifests it, who chooses a card from their hand;
             // "it" is then the face-down permanent (400.7j).
+            // "detain target creature an opponent controls": "Until your next turn, that permanent
+            // can't attack or block and its activated abilities can't be activated." (701.35a),
+            // of the permanents detained as it is followed, not of whatever matches later
+            Action::OnObjects(ir::action::ObjectAction::Detain, objects) => {
+                if optional || each.is_some() || !act.mods.is_empty() || !controller_only(clause.subject.as_ref()) || binder.actor.is_some() {
+                    return unsupported("detain: the controller's own instruction, unmodified");
+                }
+                let mut operands = e.objects(objects, support, &mut binder)?;
+                let operand = if operands.len() == 1 { operands.remove(0) } else { action::Operand::Union(operands) };
+                let detained = e.slot();
+                e.instrs.push(Instr::Capture { operand, out: detained });
+                for rule in [crate::restrict::Rule::cant_attack_or_block(), crate::restrict::Rule::cant_activate(false)] {
+                    e.instrs.push(Instr::Register { subject: action::Operand::Reference(detained), rule,
+                        lifetime: crate::restrict::Lifetime::UntilYourNextTurn, during: None });
+                }
+                e.end_act(false, None);
+                continue;
+            }
             Action::OnObjects(verb @ (ir::action::ObjectAction::Manifest | ir::action::ObjectAction::Cloak), objects) => {
                 let [selector] = objects.items.as_slice() else { return unsupported("manifest or cloak: several groups of cards"); };
                 let by = e.face_down_actor(clause, support, &mut binder)?;
