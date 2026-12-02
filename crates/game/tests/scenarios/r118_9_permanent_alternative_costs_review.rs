@@ -36,7 +36,7 @@ fn r118_9b_a_legate_needs_both_halves_of_its_condition() {
     for (legate, theirs, mine) in LEGATES {
         let cases: [(&[&str], &[&str], bool); 5] = [(&[], &[], false), (&[theirs], &[], false), (&[], &[mine], false), (&[mine], &[theirs], false), (&[theirs], &[mine], true)];
         for (opponent, own, cast) in cases {
-            let mut t = Board::new(2).fill(10).hand(0, &[legate]).battlefield(1, opponent).battlefield(0, own).build();
+            let t = Board::new(2).fill(10).hand(0, &[legate]).battlefield(1, opponent).battlefield(0, own).build();
             let card = t.find_in(0, Zone::Hand, legate);
             let case = format!("{legate}: player 1 {opponent:?}, player 0 {own:?}");
             let result = t.g.clone().act(0, free(card));
