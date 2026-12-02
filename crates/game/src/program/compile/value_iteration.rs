@@ -106,7 +106,7 @@ pub(super) fn card_payments(set: &ObjectSet, sentence: &Sentence, support: &Supp
         emit.instrs.push(Instr::Subjects { cards: chosen, out: member, still_in: Some(Zone::Hand) });
         let present = emit.instrs.len();
         emit.instrs.push(Instr::Branch { condition: condition::Condition::present(member), end: 0, remember: None, skipped_values: Vec::new() });
-        emit.instrs.push(Instr::Pay { payer: action::Operand::Controller, cost: cost.clone(), each: None, paid });
+        emit.instrs.push(Instr::Pay { payer: action::Operand::Controller, cost: cost.clone(), each: None, paid, choose_x: false });
         let payment = emit.instrs.len();
         emit.instrs.push(Instr::Branch { condition: condition::Condition::stored(paid, false), end: 0, remember: None, skipped_values: Vec::new() });
         emit.instrs.push(Instr::Place { objects: vec![action::Operand::Reference(member)], position: ir::Position::One(LibraryPosition::Top), chooser: None, order: None, attempt: None, by: None, before_shuffle: false });

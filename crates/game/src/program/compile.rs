@@ -274,6 +274,8 @@ struct Binder {
     /// The clause being lowered says what X is ("where X is …") and it is not computed yet:
     /// whether the act being lowered reads it.
     x: Option<std::cell::Cell<bool>>,
+    /// An earlier payment of this resolution had its controller choose X (107.3f): X is that.
+    chosen_x: bool,
 }
 
 /// `to_players`: inside a damage action whose recipients may be players, where a per-source
@@ -373,7 +375,7 @@ impl expr::Binding for Scoped<'_, '_> {
             .ok_or_else(|| crate::Unsupported("past condition: no retained movement input".into()))
     }
     fn x(&mut self) -> bool {
-        self.binder.x.as_ref().is_some_and(|read| { read.set(true); true })
+        self.binder.chosen_x || self.binder.x.as_ref().is_some_and(|read| { read.set(true); true })
     }
     fn removals(&mut self) -> Res<Slot> {
         match self.binder.removed.as_slice() { [slot] => Ok(*slot), _ => unsupported("counter removal result: absent or ambiguous producer") }
@@ -2028,7 +2030,7 @@ impl Emit {
                 if each.is_some() { cost.clone().repeated(1)?; }
                 // "If they do": whether the player asked paid (118.12)
                 binder.outcome = Some((payer.clone(), paid, paid, self.instrs.len()));
-                self.instrs.push(Instr::Pay { payer, cost, each, paid });
+                self.instrs.push(Instr::Pay { payer, cost, each, paid, choose_x: false });
             }
             Unless::Objects(action) => {
                 let asked = payer.clone();
@@ -3635,6 +3637,10 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                         _ => body.push(sentence.clone()),
                     }
                 }
+                // "you may pay {X}. When you do, …": the X chosen as it was paid is the X of
+                // the reflexive ability, its targets too
+                let chosen = support.clone().with_x(true);
+                let support = if binder.chosen_x { &chosen } else { support };
                 let program = said(lower_scoped(&Effect(body.clone()), support, scope, kinds)?, whole, &body[1..]);
                 e.instrs.push(Instr::Reflexive { when, each: each.map(|(each, _)| each), program });
                 e.end_act(false, None);
@@ -4999,15 +5005,20 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             let payer = e.clause_subject(clause, support, &mut binder)?;
             let part = match &act.action { Action::PayMana(mana) => ir::CostPart::Mana(mana.clone()), _ => ir::CostPart::Action(act.action.clone()) };
             let cost = crate::cost::Plan::compile(&ir::Cost(vec![part]), support)?;
-            if cost.x() > 0 && !support.x_available() { return unsupported("program: an effect's payment of {X} without a bound X"); }
+            // "you may pay {X}. If you do, draw X cards": X is what the controller chooses as
+            // they pay (107.3f), from then on in this resolution
+            let choose_x = cost.x() > 0 && !support.x_available() && !binder.chosen_x;
+            if choose_x && payer != action::Operand::Controller { return unsupported("program: an {X} another player than the controller pays"); }
             if !cost.phyrexian().is_empty() { return unsupported("program: an effect's payment of Phyrexian mana"); }
+            if choose_x && each.is_some() { return unsupported("program: an {X} payment repeated for each"); }
             let each = each.map(|n| quantity(n, support, &binder)).transpose()?;
             if each.is_some() { cost.clone().repeated(1)?; }
             let paid = e.slot();
             // Only Did/Didnt are admitted for mana payments; both read `paid`.
             // Couldnt is refused above rather than fabricating a feasibility result.
             binder.outcome = Some((payer.clone(), paid, paid, e.instrs.len()));
-            e.instrs.push(Instr::Pay { payer, cost, each, paid });
+            e.instrs.push(Instr::Pay { payer, cost, each, paid, choose_x });
+            if choose_x { binder.chosen_x = true; }
             e.end_act(false, optional_branch);
             continue;
         }

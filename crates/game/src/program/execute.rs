@@ -486,7 +486,7 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
             for card in all { game.revoke(player, card); }
             f.cast_origins.retain(|(slot, _, _)| slot != offered);
         }
-        Instr::Pay { payer, cost, each, paid } => {
+        Instr::Pay { payer, cost, each, paid, choose_x } => {
             let outcome = |f: &mut Frame, made: bool| {
                 f.slots[*paid] = Some(Value::Consent(made));
             };
@@ -500,6 +500,16 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
             }
             let Some(player) = action::players(game, f, payer).first().copied() else { outcome(f, false); return Ok(()) };
             let source = f.ctx.object_source();
+            // "you may pay {X}": the controller chooses X as the ability resolves (107.3f); any
+            // value they cannot pay is one they do not pay
+            if *choose_x && f.ctx.x.is_none() {
+                let most = u32::try_from(i32::MAX).unwrap_or(u32::MAX) / u32::try_from(cost.x().max(1)).unwrap_or(u32::MAX);
+                let Answer::Value(crate::binding::Value::Number(x)) = f.ask(player, Choice::Number { min: 0, max: most })? else {
+                    unreachable!("validated number answer");
+                };
+                f.ctx.x = Some(x);
+                f.base_x = Some(x);
+            }
             let cost = if cost.x()>0 { cost.clone().announced(f.ctx.x).map_err(crate::Unsupported)? } else { cost.clone() };
             let cost = match each { Some(n) => cost.repeated(n.checked(game, &f.ctx, f)?)?, None => cost };
             let mana = cost.mana();

@@ -292,7 +292,10 @@ pub enum Instr {
     Place { objects: Vec<action::Operand>, position: ir::Position, chooser: Option<action::Operand>, order: Option<Order>, attempt: Option<Attempt>, by: Option<Who>, before_shuffle: bool },
     /// "You may pay {B}" (118.12): ask the payer, then run the payment as a child procedure.
     /// `paid`: the supplied payment completed. Impossibility predicates are refused.
-    Pay { payer: action::Operand, cost: crate::cost::Plan, each: Option<expr::Amount>, paid: Slot },
+    /// `choose_x`: the cost has an {X} nothing defined, whose value the payer, this
+    /// resolution's controller, chooses first (107.3f); it is then X for the rest of the
+    /// resolution, and for what it creates.
+    Pay { payer: action::Operand, cost: crate::cost::Plan, each: Option<expr::Amount>, paid: Slot, choose_x: bool },
     /// "You may play it this turn", "until the end of your next turn, you may play those
     /// cards": the permission is the effect; nothing is asked now. `play`: a land may be
     /// played that way too, not only a spell cast. `until`: when it ends (611.2a).
@@ -969,7 +972,7 @@ impl fmt::Display for Instr {
             Instr::Explore { objects } => write!(f,"{objects:?} explore"),
             Instr::Arrange { players, verb, amount, .. } => write!(f, "{players:?} {verb:?} {amount:?}"),
             Instr::Place { objects, position, order, .. } => write!(f, "place {objects:?} {position:?} {order:?}"),
-            Instr::Pay { payer, cost, each, paid } => write!(f, "s{paid} = {payer:?} may pay {cost:?} each {each:?}"),
+            Instr::Pay { payer, cost, each, paid, choose_x } => write!(f, "s{paid} = {payer:?} may pay {cost:?} each {each:?}{}", if *choose_x { ", choosing X" } else { "" }),
             Instr::Permit { player, cards, play, until } => write!(f, "{player:?} may {} {cards:?} until {until:?}", if *play { "play" } else { "cast" }),
             Instr::Cast { player, cards, offered, costs, cast, possible, from, rider, .. } => write!(f, "#{offered}, s{cast}, s{possible} = {player:?} casts of {cards:?} from {from:?} now, for {costs:?}, carrying {rider:?}, or declines"),
             Instr::ChangeTargets { object, policy } => write!(f, "change {object:?} targets: {policy:?}"),
