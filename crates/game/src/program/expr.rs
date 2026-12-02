@@ -331,18 +331,8 @@ impl Subject {
             },
             Subject::Source => ctx.source.into_iter().map(Target::Object).collect(),
             Subject::Attached => ctx.source.and_then(|source| game.obj(source).attached_to).into_iter().collect(),
-            Subject::DefendingPlayer => {
-                let mut of_subject = Vec::new();
-                for o in locals.input(Input::Subject).unwrap_or_default().iter().filter_map(|t| if let Target::Object(o) = t { Some(*o) } else { None }) {
-                    if let Some(player) = game.defending_player_of(o) && !of_subject.contains(&player) { of_subject.push(player); }
-                }
-                match of_subject.as_slice() {
-                    [player] => vec![Target::Player(*player)],
-                    // creatures attacking different players: the controller would choose one
-                    // (508.5a), which is not asked
-                    _ => ctx.source.and_then(|source| game.defending_player_of(source)).map(Target::Player).into_iter().collect(),
-                }
-            }
+            Subject::DefendingPlayer => game.defending_player_meant(&locals.input(Input::Subject).unwrap_or_default(), ctx.source)
+                .map(Target::Player).into_iter().collect(),
             Subject::LinkedExile(writer) => game.exiled_with.iter().filter_map(|(source, ability, card, generation)|
                 (Some(*source) == ctx.source && *ability == Some(ctx.link(writer.clone())) && *generation == ctx.link_generation
                     && game.linked_generation_live(*source, &ctx.link(writer.clone()), *generation)

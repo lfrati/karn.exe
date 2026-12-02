@@ -611,7 +611,16 @@ impl Binder {
         }
         if let Some(actor) = &self.recipients.subject { return Ok(Some(actor.clone())); }
         // An explicitly self-naming acting clause wins over an earlier announced target.
-        if self.clause == Some(expr::Subject::Source) { return Ok(Some(expr::Subject::Source)); }
+        if self.clause == Some(expr::Subject::Source) {
+            // "Whenever equipped creature deals damage to a blocking creature, this Equipment
+            // deals that much damage to each other creature defending player controls": the
+            // Equipment is no creature; "other" sets apart one said elsewhere, not followed
+            let creatures = set.filter == ir::Filter::All(vec![ir::Filter::Atom(ir::Atom::Type(ir::CardType::Creature))]);
+            if creatures && support.printed_noncreature() {
+                return unsupported("other: the acting source is not a creature; the creature it sets apart is not followed");
+            }
+            return Ok(Some(expr::Subject::Source));
+        }
         if let Some((slot, expected)) = &self.contrast && expected == set {
             return Ok(Some(expr::Subject::Local(*slot)));
         }

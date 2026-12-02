@@ -10,7 +10,7 @@ use ir::Ability;
 
 #[test]
 fn the_cards_of_these_tests_run() {
-    for name in ["Heart-Piercer Bow", "Lothlórien Blade", "Pretender's Claim", "Kusari-Gama", "Ancient Hellkite", "Silumgar, the Drifting Death",
+    for name in ["Heart-Piercer Bow", "Lothlórien Blade", "Pretender's Claim", "Ancient Hellkite", "Silumgar, the Drifting Death",
         "Shivan Dragon", "Vampire Nighthawk", "Zombie Outlander", "Tel-Jilad Chosen", "Reaper of Night // Harvest Fear", "Grizzly Bears", "Hill Giant", "Ornithopter", "Forest", "Island"] {
         // Uncited (admission): the engine runs each card of these tests.
         assert_eq!(game::play::check(&oracle(name)).err().map(|u| u.0), None, "{name}");
@@ -121,28 +121,18 @@ fn r508_5_pretenders_claim_on_an_opponents_creature_taps_its_controllers_own_lan
     cite!(["508.5", "509.1h"]; assert_eq!((tapped(0), tapped(1)), (2, 0)));
 }
 
-// Rules: 508.5, 510.2
-// Given: player 0 controls Kusari-Gama ("Whenever equipped creature deals damage to a blocking
-// creature, this Equipment deals that much damage to each other creature defending player
-// controls.") on Hill Giant (3/3), and Ornithopter; player 1 controls two Grizzly Bears.
-// When: the Giant attacks; one Bears blocks it.
-// Expect: the Giant deals 3 to the blocker, the Kusari-Gama 3 to the other Bears: both die;
-// player 0's Ornithopter is not dealt damage.
+// Rules: 508.5
+// Given: Kusari-Gama ("Whenever equipped creature deals damage to a blocking creature, this
+// Equipment deals that much damage to each other creature defending player controls.").
+// Expect: refused. "Each other creature" sets apart the blocking creature the equipped one
+// dealt damage to; the engine read it as other than the Equipment, which is no creature, so
+// the blocker was dealt the damage twice. That creature is not followed yet.
+// When it is rebuilt: equipped Hill Giant (3/3) attacks, one of player 1's two Grizzly Bears
+// blocks; the Giant deals 3 to the blocker and the Kusari-Gama 3 to the other Bears only (the
+// blocker is dealt 3, not 6); player 0's Ornithopter is not dealt damage.
 #[test]
-fn r508_5_kusari_gama_deals_to_each_other_creature_of_the_defending_player() {
-    let mut t = Board::new(2).fill(10).battlefield(0, &["Kusari-Gama", "Hill Giant", "Ornithopter"]).battlefield(1, &["Grizzly Bears", "Grizzly Bears"]).build();
-    t.to_no_combat(0, Part::PrecombatMain);
-    let (gama, giant, thopter) = (t.find_in_battlefield("Kusari-Gama"), t.find_in_battlefield("Hill Giant"), t.find_in_battlefield("Ornithopter"));
-    let blocker = mine(&t, 1, "Grizzly Bears");
-    activate(&mut t, 0, gama, 0, Target::Object(giant), "{3}", "CCC").unwrap();
-    t.resolve();
-    until(&mut t, attackers);
-    t.g.act(0, Move::Attack(vec![(giant, Target::Player(1))])).unwrap();
-    until(&mut t, blockers);
-    t.g.act(1, Move::Block(vec![(blocker, giant)])).unwrap();
-    until(&mut t, |t| t.g.part == Part::PostcombatMain);
-    t.expect().rules(["508.5", "510.2"]).zone(1, Zone::Graveyard, &["Grizzly Bears", "Grizzly Bears"]).check();
-    cite!(["508.5"]; assert_eq!(t.g.obj(thopter).damage, 0));
+fn r508_5_kusari_gama_is_refused_until_the_blocker_it_sets_apart_is_followed() {
+    cite!(["508.5"]; refused("other: the acting source is not a creature"): game::play::check(&oracle_read("Kusari-Gama")).map_err(|e| e.0));
 }
 
 // Rules: 508.5, 602.5b

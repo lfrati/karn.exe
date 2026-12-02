@@ -407,6 +407,12 @@ impl<'a> Support<'a> {
         else if types.iter().any(|t| matches!(t, ir::CardType::Instant | ir::CardType::Sorcery | ir::CardType::Planeswalker)) { Some(false) }
         else { None }
     }
+    /// Is the printed card whose text this is not a creature card? Not known for a given
+    /// ability or a rule's.
+    pub(crate) fn printed_noncreature(&self) -> bool {
+        !self.ability.clone().is_some_and(|key| matches!(key.origin, crate::binding::Origin::Given { .. } | crate::binding::Origin::Rule(_)))
+            && self.def.is_some_and(|d| !d.types().contains(&ir::CardType::Creature))
+    }
     pub(crate) fn has_kicker(&self) -> bool { self.def.is_some_and(|d| crate::keyword::kicker(d).is_some()) }
     /// Whether the spell whose text this is has bargain (702.166a).
     pub(crate) fn has_bargain(&self) -> bool { self.def.is_some_and(crate::keyword::bargain) }

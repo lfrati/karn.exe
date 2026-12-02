@@ -171,6 +171,33 @@ impl Game {
             .find(|(a, _)| *a == creature).map(|(_, attacked)| self.defending(*attacked))
     }
 
+    /// "Defending player" as an ability says it (508.5, 508.5a): the player an attacking
+    /// creature the ability names is attacking, or was before it was removed from combat
+    /// ("Whenever a creature you control attacks, defending player loses 1 life"); else the
+    /// one its source is; else, during combat, the only defending player (506.2). Where several
+    /// could be meant, the controller of the ability would choose one (508.5a): that is not
+    /// asked, and the action in progress is refused rather than one read silently.
+    pub(crate) fn defending_player_meant(&self, named: &[Target], source: Option<ObjId>) -> Option<PlayerId> {
+        let mut of_named: Vec<PlayerId> = Vec::new();
+        for t in named {
+            if let Target::Object(o) = t && let Some(player) = self.defending_player_of(*o) && !of_named.contains(&player) { of_named.push(player); }
+        }
+        let candidates = match (of_named.is_empty(), source.and_then(|s| self.defending_player_of(s))) {
+            (false, _) => of_named,
+            (true, Some(player)) => return Some(player),
+            (true, None) if self.part.phase() == ir::Phase::Combat => self.defending_players(),
+            (true, None) => return None,
+        };
+        match candidates.as_slice() {
+            [player] => Some(*player),
+            [] => None,
+            _ => {
+                self.defer_refusal(crate::Unsupported("\"defending player\" could be any of several defending players: the controller of the ability chooses one (508.5a), which is not asked".into()));
+                None
+            }
+        }
+    }
+
     pub(crate) fn defending(&self, attacked: Target) -> PlayerId {
         match attacked {
             Target::Player(p) => p,
@@ -771,6 +798,41 @@ impl crate::retention::Trace for Combat {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{CardDef, Zone};
+
+    /// "Defending player" (508.5, 508.5a, 506.2): the player the named attacking creature
+    /// attacks, else the one the source attacks, else the only defending player; refused
+    /// where several could be meant, since the controller's choice is not asked.
+    #[test]
+    fn the_defending_player_meant_is_one_or_refused() {
+        let bear = || CardDef::new("Bear", "{0}", "Creature — Bear", "", Some((2, 2))).unwrap();
+        let mut g = Game::new(vec![bear()], 3, 20);
+        let (a, b, c) = (g.put(0, 0, Zone::Battlefield), g.put(0, 0, Zone::Battlefield), g.put(0, 0, Zone::Battlefield));
+        g.part = ir::Part::DeclareAttackers;
+        g.combat.attackers = vec![(a, Target::Player(1)), (b, Target::Player(2))];
+        let meant = |g: &mut Game, named: &[Target], source: ObjId| g.deferring(|g| Ok(g.defending_player_meant(named, Some(source))));
+        let refused = |r: Result<Option<PlayerId>, crate::play::ActionError>| matches!(r, Err(crate::play::ActionError::Unsupported(why)) if why.0.contains("508.5a"));
+        // the named attacker's, even where the source attacks another player
+        assert_eq!(meant(&mut g, &[Target::Object(a)], b).ok(), Some(Some(1)));
+        // nothing named: the source's
+        assert_eq!(meant(&mut g, &[], b).ok(), Some(Some(2)));
+        // named attackers at different players, or nothing attacking said among two
+        // defending players (802.2): the controller would choose
+        assert!(refused(meant(&mut g, &[Target::Object(a), Target::Object(b)], c)));
+        assert!(refused(meant(&mut g, &[], c)));
+        // one removed from combat keeps the player it was attacking (508.5)
+        g.combat.remove(a);
+        assert_eq!(meant(&mut g, &[Target::Object(a)], c).ok(), Some(Some(1)));
+        // outside combat there is none
+        g.part = ir::Part::PostcombatMain;
+        g.combat = Combat::default();
+        assert_eq!(meant(&mut g, &[], c).ok(), Some(None));
+        // two players: the nonactive player is the defending player (506.2)
+        let mut g = Game::new(vec![bear()], 2, 20);
+        let c = g.put(0, 0, Zone::Battlefield);
+        g.part = ir::Part::DeclareBlockers;
+        assert_eq!(meant(&mut g, &[], c).ok(), Some(Some(1)));
+    }
 
     /// An attacker that leaves keeps whether it was blocked or unblocked as it last existed
     /// (509.1h, 506.4, 608.2h); a blocker, that it was blocking.

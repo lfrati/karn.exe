@@ -65,3 +65,15 @@ fn r508_5_reapers_talisman_drains_the_player_the_lone_equipped_creature_attacks(
     combat(&mut t, &[(bears, 1)], vec![]);
     t.expect().rules(["508.5", "506.5"]).life(1, 20 - 2 - 2).life(0, 22).check();
 }
+
+#[test]
+fn r508_5a_silumgar_weakens_the_creatures_of_the_player_each_dragon_attacks() {
+    // "Whenever a Dragon you control attacks, creatures defending player controls get -1/-1
+    // until end of turn.": with three players, Silumgar attacking player 1 and Shivan Dragon
+    // player 2, each trigger's defending player is the one its Dragon attacks
+    let mut t = Board::new(3).battlefield(0, &["Silumgar, the Drifting Death", "Shivan Dragon"])
+        .battlefield(1, &["Llanowar Elves"]).battlefield(2, &["Hill Giant"]).build();
+    let (silumgar, shivan) = (t.find_in_battlefield("Silumgar, the Drifting Death"), t.find_in_battlefield("Shivan Dragon"));
+    combat(&mut t, &[(silumgar, 1), (shivan, 2)], vec![]);
+    t.expect().rules(["508.5", "508.5a"]).zone(1, Zone::Graveyard, &["Llanowar Elves"]).pt("Hill Giant", 2, 2).check();
+}
