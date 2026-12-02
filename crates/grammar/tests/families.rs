@@ -1893,3 +1893,15 @@ fn r201_4_with_the_same_name_as_what_the_sentence_is_about() {
         assert!(!format!("{:?}", read(text).0).contains("with: Selector { quant: Definite(Anaphor(That))"), "{text}");
     }
 }
+
+/// CR 202.3, 208.1: "with power 4, 5, or 6" (Sarkhan's Unsealing) is one stat equal to any of
+/// several values.
+#[test]
+fn r208_1_a_stat_equal_to_one_of_several_values() {
+    for text in [
+        "Whenever you cast a creature spell with power 4, 5, or 6, ~ deals 4 damage to any target.",
+        "Whenever you cast a creature spell with mana value 4 or 5, you draw a card.",
+    ] {
+        assert_eq!(read(text).1, text);
+    }
+}

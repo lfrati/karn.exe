@@ -998,6 +998,21 @@ fn post_filter(n: Number, sel: &P<Selector>) -> P<Filter> {
             _ => None,
         },
     );
+    // "with mana value 4, 5, or 6" (Kozilek's Unsealing): one stat equal to any of several values
+    let one_of = lit("with").then_keep(&own_stat()).then(&stat_amount().list("or")).map(
+        |(stat, values)| Some(Filter::Any(values.into_iter().map(|value| Filter::Atom(Atom::Stat { stat, cmp: Cmp::Eq, value })).collect())),
+        |f| match f {
+            Filter::Any(items) if items.len() >= 2 => {
+                let values = items.iter().map(|i| match i {
+                    Filter::Atom(Atom::Stat { stat, cmp: Cmp::Eq, value }) => Some((*stat, value.clone())),
+                    _ => None,
+                }).collect::<Option<Vec<_>>>()?;
+                let stat = values[0].0;
+                values.iter().all(|(s, _)| *s == stat).then(|| (stat, values.into_iter().map(|(_, v)| v).collect()))
+            }
+            _ => None,
+        },
+    );
     // "with power or toughness 2 or less", "with base power or toughness 1 or less": any of
     // several stats under one comparison
     let any_of = |stats: Vec<Stat>, cmp: Cmp, value: Amount| {
@@ -1168,6 +1183,7 @@ fn post_filter(n: Number, sel: &P<Selector>) -> P<Filter> {
             kw_with,
             without,
             stat_cmp,
+            one_of,
             stat_parity,
             stat_same,
             either_stat,
