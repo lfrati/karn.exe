@@ -1388,8 +1388,9 @@ fn card_zones(set: &ir::ObjectSet) -> Res<Option<(Vec<Zone>, bool, bool)>> {
         Some(who) if is_you(who) => true,
         Some(who) if who.set.domain == ir::Domain::Player && who.chooser.is_none() && who.random.is_none()
             && (crate::select::controlled_by_you(who) == Some(false) || matches!(who.quant, Quant::Definite(_))) => false,
-        // "a graveyard", or "graveyards", which are all of them
-        Some(who) if players(who) && matches!(&who.quant, Quant::Indefinite(Count::Exactly(ir::Amount::Const(1))) | Quant::Each) => false,
+        // "a graveyard", or "graveyards", which are all of them; "each player … their
+        // graveyard", every player's, also all of them
+        Some(who) if players(who) && matches!(&who.quant, Quant::Indefinite(Count::Exactly(ir::Amount::Const(1))) | Quant::Each | Quant::All) => false,
         _ => return unsupported("noun phrase: an unsupported zone or zone owner"),
     };
     let also_permanents = zone.zones.items == [ir::Zone::Battlefield, ir::Zone::Graveyard]

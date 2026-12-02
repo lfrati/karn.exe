@@ -1425,6 +1425,24 @@ fn each_moves_all_their_own(players: &Selector, groups: &[(ir::action::Objects, 
             && matches!(to, Destination::Hand(Whose::Their | Whose::Owner | Whose::Owners) | Destination::Graveyard(Whose::Their | Whose::Owner | Whose::Owners)))
 }
 
+/// "Each player exiles all creature cards from their graveyard, then … puts all cards they
+/// exiled this way onto the battlefield": what each of several players exiled this way is,
+/// all together, what this text exiled (608.2c); each exiled their own cards, so each card
+/// is put there by its owner. The groups said so; None where they are not.
+fn each_exiled(subject: Option<&Subject>, groups: &[(ir::action::Objects, Destination)]) -> Option<Vec<(ir::action::Objects, Destination)>> {
+    let Some(Subject::Selector(players)) = subject else { return None };
+    if !matches!(players.quant, Quant::Each | Quant::All) || players.set.domain != Domain::Player || players.chooser.is_some() || players.random.is_some() { return None; }
+    let they = Selector::new(Quant::Definite(Ref::Anaphor(ir::Anaphor::They)), ObjectSet::of(Domain::Player));
+    let exiled_by_them = ir::Filter::All(vec![ir::Filter::Atom(Atom::Did { action: Box::new(ir::EventAction::Deed(ir::event::Deed { verb: Verb::Exile, passive: true,
+        args: vec![(ir::Role::By, ir::event::Arg::Noun(they))] })), when: ir::amount::When::ThisWay, negated: false })]);
+    let said = |s: &Selector| s.quant == Quant::All && s.chooser.is_none() && s.random.is_none()
+        && s.set == ObjectSet { filter: exiled_by_them.clone(), ..ObjectSet::of(Domain::Card) };
+    if groups.is_empty() || !groups.iter().all(|(objects, to)| objects.items.iter().all(said) && matches!(to, Destination::Battlefield(_))) { return None; }
+    let result = Selector::new(Quant::Definite(Ref::Anaphor(ir::Anaphor::The { plural: true })), ObjectSet { filter: ir::Filter::All(vec![ir::Filter::Atom(Atom::Reference(UnresolvedRef {
+        expected: Kind::Cards, form: RefForm::ActionResult, qualifiers: vec![Qualifier::ThisWay(Verb::Exile)] }))]), ..ObjectSet::of(Domain::Card) });
+    Some(groups.iter().map(|(objects, to)| (ir::action::Objects { items: vec![result.clone(); objects.items.len()], ..objects.clone() }, to.clone())).collect())
+}
+
 /// "If the player does, they may copy this spell and may choose a new target for that copy.":
 /// one player other than the controller who copies a spell and may choose new targets for
 /// the copy. Both are that player's to do: the copy is put onto the stack under their control
@@ -5624,6 +5642,8 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     binder.name(out, players.set.clone(), (0, u32::MAX), false);
                     binder.clause = Some(expr::Subject::Local(out));
                 }
+                let exiled_each = each_exiled(clause.subject.as_ref(), groups);
+                let groups = exiled_each.as_deref().unwrap_or(groups);
                 let groups = groups.iter().map(|(objects, to)| {
                     let zone = match to {
                         Destination::Hand(Whose::Owner | Whose::Owners | Whose::You) => action::Destination::Zone(Zone::Hand),
@@ -5635,9 +5655,15 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                         },
                         Destination::Battlefield(entries) => {
                             // another player puts it there only as the player a clause is said of,
-                            // or as each of the players it is said of, what they found
-                            if !controller_only(clause.subject.as_ref()) && binder.actor.is_none() && !binder.each_does { return unsupported("battlefield movement by another player not lowered"); }
-                            battlefield_destination(entries, support, &binder)?
+                            // or as each of the players it is said of, what they found or exiled
+                            if exiled_each.is_some() {
+                                let mut put = battlefield_destination(entries, support, &binder)?;
+                                if let action::Destination::Battlefield { owner_controls, .. } = &mut put { *owner_controls = true; }
+                                put
+                            } else {
+                                if !controller_only(clause.subject.as_ref()) && binder.actor.is_none() && !binder.each_does { return unsupported("battlefield movement by another player not lowered"); }
+                                battlefield_destination(entries, support, &binder)?
+                            }
                         },
                         _ => return unsupported("program: movement destination not lowered"),
                     };
@@ -5827,6 +5853,10 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     && objects.items.iter().all(|s| s.quant == Quant::All) {
                     e.clause_subject(clause, support, &mut binder)?;
                 }
+                // "Each player exiles all creature cards from their graveyard": each one's own,
+                // which together are every such player's
+                let each = objects.items.iter().all(|s| s.quant == Quant::All).then(|| each_their(clause.subject.as_ref(), objects)).flatten();
+                let objects = each.as_ref().unwrap_or(objects);
                 Some(action::Action::Move { groups: vec![(e.chosen_objects(objects, clause, optional, Verb::Exile, ir::Role::What, false, support, &mut binder)?, action::Destination::Zone(Zone::Exile))], said: ir::action::MoveVerb::Put })
             }
             Action::Destroy(objects) => {
