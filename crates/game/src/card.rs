@@ -192,6 +192,7 @@ impl CardDef {
         for a in &mut abilities { if let Some(meant) = crate::speed::max_speed(a) { *a = meant; } }
         let declaration_abilities = abilities.clone();
         for a in &mut abilities { if let Some(meant) = crate::case::to_solve(a) { *a = meant; } }
+        crate::keyword::backup(&mut abilities);
         let activation_keywords = abilities.iter_mut().map(|ability| {
             crate::activate::keyword_activation(ability).map(|(keyword, lowered)| {
                 *ability = lowered;

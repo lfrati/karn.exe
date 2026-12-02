@@ -715,6 +715,49 @@ fn poisonous(item: &ir::token::KeywordInstance) -> Option<Ability> {
         .expect("the grammar reads rule 702.70a").abilities[0].clone())
 }
 
+/// "Backup N" means "When this creature enters, put N +1/+1 counters on target creature. If
+/// that's another creature, it gains the non-backup abilities of this creature printed below
+/// this one until end of turn." (702.165a). The abilities are the printed ones, fixed when the
+/// definition is made: abilities the permanent gains or loses do not change them (702.165a;
+/// ruling: "Backup confers only abilities that are actually printed below it"). Each row that
+/// is one Backup instance becomes its trigger; a row of several (Conclave Sledge-Captain's
+/// "Backup 1, backup 1, backup 1") stays the keyword and is refused.
+pub(crate) fn backup(abilities: &mut [Ability]) {
+    let is_backup = |a: &Ability| match a {
+        Ability::Keywords(ks) => ks.iter().any(|k| k.keyword.name() == "Backup"),
+        _ => false,
+    };
+    for index in 0..abilities.len() {
+        let Ability::Keywords(ks) = &abilities[index] else { continue };
+        let [k] = ks.as_slice() else { continue };
+        if k.keyword.name() != "Backup" { continue; }
+        let KeywordParam::Number(ir::Amount::Const(n)) = k.param else { continue };
+        let Some((count, plural)) = counted(n) else { continue };
+        let below: Vec<ir::action::Granted> = abilities[index + 1..].iter().filter(|a| !is_backup(a)).flat_map(|a| match a {
+            Ability::Keywords(ks) => ks.iter().map(|k| ir::action::Granted::Keyword(Box::new(k.clone()))).collect(),
+            other => vec![ir::action::Granted::Ability(Box::new(other.clone()))],
+        }).collect();
+        // read as "if it's a creature, it gains flying": "that's another creature" and the
+        // printed abilities are then put in
+        let text = format!("When this creature enters, put {count} +1/+1 counter{plural} on target creature. If it's a creature, it gains flying until end of turn.");
+        let mut rule = CardDef::new("Backup rule", "", "Creature", &text, None)
+            .expect("the grammar reads rule 702.165a").abilities[0].clone();
+        let Ability::Triggered { effect, .. } = &mut rule else { unreachable!("backup triggers") };
+        if below.is_empty() {
+            // nothing printed below: the counters alone
+            effect.0.truncate(1);
+        } else {
+            let ir::Sentence::Led { lead: ir::Lead::Modifier(ir::Modifier::If(ir::Condition::Is { pred: ir::Predicate::A(set), .. })), rest } = &mut effect.0[1]
+                else { unreachable!("backup's grant is conditional") };
+            set.other = true;
+            let ir::Sentence::Do(body) = rest.as_mut() else { unreachable!("backup grants") };
+            let ir::Act { action: ir::Action::Gains(granted), .. } = &mut body.first.first else { unreachable!("backup grants") };
+            *granted = below;
+        }
+        abilities[index] = rule;
+    }
+}
+
 /// A rule's N in words as its text says it, "a" for one, with the plural ending of what it
 /// counts; None for none or past ten, which no printed instance reaches.
 pub(crate) fn counted(n: u32) -> Option<(&'static str, &'static str)> {
