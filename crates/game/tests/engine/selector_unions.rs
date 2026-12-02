@@ -28,9 +28,9 @@ fn r113_7a_ability_source_qualifiers_belong_only_to_the_ability_arm() {
     assert!(!ir::lexicon::of_kind(&noun, &[Sort::Spell]));
     let rule = &grammar::selector::selectors().set_pl;
     assert_eq!(rule.print_text(&s, false).as_deref(), Some("black spells or abilities from black sources"));
-    // Reading a new set does not authorize execution through a source/ability shortcut.
+    // A description reads an ability's source (113.7a); a target prohibition does not yet.
     let d = CardDef::new("Witness", "{0}", "Creature", "This creature can't be the target of black spells or abilities from black sources.", Some((2, 2))).unwrap();
-    crate::support::refused(game::play::check(&d).map_err(|e|e.0),"description: Source");
+    crate::support::refused(game::play::check(&d).map_err(|e|e.0),"target prohibition: qualities of abilities or their sources");
 }
 
 #[test]
@@ -63,8 +63,8 @@ fn r608_2c_an_unsupported_union_arm_is_rejected_even_when_an_earlier_arm_matches
 
     let mut g = Game::new(vec![CardDef::new("Creature", "{0}", "Creature", "", Some((2, 2))).unwrap()], 2, 20);
     let o = g.put(0, 0, Zone::Battlefield);
-    let union = ObjectSet::of(Domain::Union(vec![ObjectSet::of(Domain::Permanent), ObjectSet::of(Domain::Source)]));
-    crate::support::refused(in_set(&g, &Ctx::new(0, o), &union, Target::Object(o)).map_err(|e|e.0),"noun phrase: Source");
+    let union = ObjectSet::of(Domain::Union(vec![ObjectSet::of(Domain::Permanent), ObjectSet::of(Domain::Card)]));
+    crate::support::refused(in_set(&g, &Ctx::new(0, o), &union, Target::Object(o)).map_err(|e|e.0),"noun phrase: Card");
     crate::support::refused(all_in(&g, &Ctx::new(0, o), &ObjectSet::of(Domain::Union(vec![]))).map_err(|e|e.0),"an empty selector union");
     assert!(in_set(&g,&Ctx::new(0,o),&ObjectSet::of(Domain::Permanent),Target::Object(o)).unwrap());
 }

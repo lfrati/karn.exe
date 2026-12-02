@@ -460,6 +460,10 @@ pub(crate) enum Atom {
     /// "except for creatures you control with flying", "other than a basic land card": it is
     /// one the set describes.
     In(Box<Set>),
+    /// "abilities from artifact sources", "target activated ability from a creature": an
+    /// ability on the stack whose source, as it is or last existed, is one the set describes
+    /// (113.7a).
+    SourceIn(Box<Set>),
     Type(ir::CardType),
     PermanentType,
     HasAdventure,
@@ -574,7 +578,7 @@ impl Filter {
             Filter::Atom(Atom::Stat { value, .. }) => value.reads(),
             Filter::Atom(Atom::Most{among,..}) => among.reads(),
             Filter::Atom(Atom::Targets(sets)) => Reads::each(sets, Set::reads),
-            Filter::Atom(Atom::In(set)) => set.reads(),
+            Filter::Atom(Atom::In(set) | Atom::SourceIn(set)) => set.reads(),
             Filter::Atom(Atom::Is(_)) => Reads::NONE,
             Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)
                 | Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored
@@ -809,6 +813,7 @@ impl Filter {
                     Quant::All | Quant::Indefinite(Count::Exactly(ir::Amount::Const(1))) => Atom::In(Box::new(Set::compile(&of.set, support, bind)?)),
                     _ => return unsupported("description: among some number of a set"),
                 },
+                ir::Atom::Source(of) => Atom::SourceIn(Box::new(Set::compile(of, support, bind)?)),
                 other => return unsupported(format!("description: {}", name(other))),
             }),
         })
@@ -980,7 +985,7 @@ impl Filter {
             Filter::Atom(Atom::Stat { value, .. }) => value.scalars(out),
             Filter::Atom(Atom::Most{among,..}) => among.collect(out),
             Filter::Atom(Atom::Targets(sets)) => sets.iter().for_each(|set| set.collect(out)),
-            Filter::Atom(Atom::In(set)) => set.collect(out),
+            Filter::Atom(Atom::In(set) | Atom::SourceIn(set)) => set.collect(out),
             Filter::Atom(Atom::Is(subject)) => subject.scalars(out),
             Filter::Atom(_) => {}
         }
@@ -1072,6 +1077,13 @@ impl Atom {
         if let Atom::Attached(kind) = self { return game.has_attachment(ctx, t, *kind); }
         if let Atom::Is(of) = self { return of.evaluate(game, ctx, locals).contains(&t); }
         if let Atom::In(set) = self { return set.contains(game, ctx, locals, t); }
+        if let Atom::SourceIn(set) = self {
+            let Target::Object(o) = t else { return false };
+            let Some((Some(source), _)) = game.obj(o).ability else { return false };
+            // a source that has left is asked as it last existed (113.7a)
+            let was = if game.obj(source).zone == Zone::Gone { Some(source) } else { ctx.was };
+            return set.contains(game, &Ctx { was, ..ctx.clone() }, locals, Target::Object(source));
+        }
         let o = match t {
             Target::Object(o) => game.obj(o),
             // what describes objects is false of a player
@@ -1162,7 +1174,7 @@ impl Atom {
             Atom::EnteredThisTurn => o.zone == Zone::Battlefield && o.entered != 0 && o.entered == game.turn,
             Atom::Counters { kind, min, max } => (u64::from(*min)..=u64::from(*max)).contains(&crate::select::counters_on(game, o.id, kind.as_ref())),
             Atom::Level { min, max } => (*min..=*max).contains(&o.level.unwrap_or(1)),
-            Atom::Attached(_) | Atom::Is(_) | Atom::In(_) => unreachable!("tested before object lookup"),
+            Atom::Attached(_) | Atom::Is(_) | Atom::In(_) | Atom::SourceIn(_) => unreachable!("tested before object lookup"),
             Atom::Combat(s) => crate::combat::status(game, o.id, *s).unwrap_or(false),
             Atom::Blocking(attacker) => attacker.objects(game, ctx, locals).any(|attacker| game.combat.blocks(o.id, attacker)),
             Atom::Stat { stat, cmp, value } => {
@@ -1561,6 +1573,9 @@ impl Set {
                 sorts: set.domain.atomic_alternatives().expect("atomic domain").iter().map(|a| a.sort).collect(),
                 players: set.domain == ir::Domain::Player,
             },
+            // a source of damage is an object (609.7, 120.3): a permanent, a spell, or a card in
+            // another zone whose ability dealt it; an ability's source is that object (113.7)
+            ir::Domain::Source if set.zone.is_none() => Domain::Sorts { sorts: vec![Sort::Permanent, Sort::Spell, Sort::Card], players: false },
             other => return unsupported(format!("noun phrase: {}", name(other))),
         };
         let controller = set.controller.as_ref().map(|r|Relation::compile(r,bind)).transpose()?;
@@ -2264,7 +2279,7 @@ impl Number {
                 Filter::Atom(Atom::Stat { stat, value, .. }) => *stat != Stat::ManaValue || value.reads_pt(),
                 Filter::Atom(Atom::Most{stat,among,..})=> *stat!=Stat::ManaValue || set(among),
                 Filter::Atom(Atom::Targets(sets)) => sets.iter().any(set),
-                Filter::Atom(Atom::In(s)) => set(s),
+                Filter::Atom(Atom::In(s) | Atom::SourceIn(s)) => set(s),
                 Filter::Atom(Atom::Is(_)) => false,
                 Filter::Atom(Atom::HappenedTo(_)) => true,
                 Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)

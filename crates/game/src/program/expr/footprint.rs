@@ -42,6 +42,8 @@ impl Filter {
                 Atom::Is(of) => recipient(P::IDENTITY) | of.inputs(),
                 // the set's description, of the recipient
                 Atom::In(set) => set.inputs() | set.filter.inputs() | recipient(P::IDENTITY | P::ZONE | P::CONTROL | P::OWNER | P::COLLECTIONS),
+                // the description of another object, the recipient's source
+                Atom::SourceIn(_) => I::UNKNOWN,
                 Atom::Tapped(_) => recipient(P::TAPPED),
                 Atom::Token => recipient(P::IDENTITY | P::CATALOG),
                 Atom::Saddled => recipient(P::DESIGNATIONS | P::ZONE),
