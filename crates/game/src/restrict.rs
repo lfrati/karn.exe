@@ -283,6 +283,9 @@ enum Says {
     /// "attacks each combat if able" (508.1d), and "attacks Gideon Jura if able": a requirement
     /// obeyed by attacking any of these, or anything when there are none.
     MustAttack(Vec<Noun>),
+    /// "can attack as though it didn't have defender" (609.4): the rule of the creature's own
+    /// keyword that it can't attack (702.3b) doesn't stop it.
+    AttacksAsThoughNot(ir::Keyword),
     /// Additional attacking creatures one creature may block (509.1a); None is unlimited.
     ExtraBlocks(Option<u32>),
     /// "saddles Mounts and crews Vehicles as though its power were N greater" (Some(N)),
@@ -455,6 +458,7 @@ impl Rule {
             Action::Static(s) => match s.as_ref() {
                 StaticAct::CanBlockOnly(set) => Says::Cant(vec![Cant::Block { blocked: Some(Noun::In(expr::Set::compile(set, support, bind)?)), except: true }]),
                 StaticAct::NoMaximumHandSize => Says::NoMaximumHandSize,
+                StaticAct::Can { .. } => Says::AttacksAsThoughNot(attacks_as_though_not(s).ok_or_else(|| crate::Unsupported("as though: only attacking as though it didn't have defender".into()))?),
                 // Pure static "you" grants are routed here by registration. Their holder
                 // is this rule's controller (702.11c, 702.18a), so reuse the exact existing
                 // keyword prohibition; ordinary object grants retain their layer path.
@@ -773,7 +777,16 @@ pub(crate) fn spells_cant_be_cast(statement: &Statement<'_>) -> Option<(ir::Subj
 
 /// Is this act a restriction or a requirement? "Doesn't untap during its controller's untap
 /// step" is one: an effect that keeps a permanent from untapping (502.3).
+/// "can attack as though it didn't have defender": the keyword whose rule that it can't
+/// attack is set aside (609.4, 702.3b).
+fn attacks_as_though_not(s: &StaticAct) -> Option<ir::Keyword> {
+    let StaticAct::Can { events, when: None | Some(Within::ThisTurn), as_though: ir::statics::Premise::DidntHave(k) } = s else { return None };
+    let ([EventAction::Attacks { alone: false, defender, with: None }], ir::token::KeywordParam::None) = (events.as_slice(), &k.param) else { return None };
+    (defender.is_empty() && k.keyword.name() == "Defender").then_some(k.keyword)
+}
+
 pub(crate) fn rule(a: &Action) -> bool {
+    matches!(a, Action::Static(s) if attacks_as_though_not(s).is_some()) ||
     matches!(a, Action::Cant(_) | Action::DoesntUntap { .. } | Action::KeepMana { mana: ir::mana::Pooled::Unspent(Some(_)), phases: true }) || matches!(a, Action::Static(s) if matches!(**s, StaticAct::CastOnly { .. } | StaticAct::CastAsThoughFlash { .. } | StaticAct::NoMaximumHandSize | StaticAct::IfAble { .. } | StaticAct::CanBlockAdditional { .. } | StaticAct::CanBlockOnly(_) | StaticAct::SaddlesAndCrews(_) | StaticAct::CrewsAsThoughGreater(_)))
 }
 
@@ -787,7 +800,7 @@ fn lasts_this_turn(mods: &[Modifier], a: &Action) -> bool {
         ([Modifier::Duration(Duration::ThisTurn)], _) => true,
         ([Modifier::Duration(Duration::Until(t))], _) => *t == end_of_turn,
         // a requirement names its window inside itself: "attacks this turn if able"
-        ([], Action::Static(s)) => matches!(**s, StaticAct::CastAsThoughFlash { this_turn: true, .. } | StaticAct::IfAble { when: Some(Within::ThisTurn), .. } | StaticAct::CanBlockAdditional { when: Some(Within::ThisTurn), .. }),
+        ([], Action::Static(s)) => matches!(**s, StaticAct::CastAsThoughFlash { this_turn: true, .. } | StaticAct::IfAble { when: Some(Within::ThisTurn), .. } | StaticAct::CanBlockAdditional { when: Some(Within::ThisTurn), .. } | StaticAct::Can { when: Some(Within::ThisTurn), .. }),
         _ => false,
     }
 }
@@ -1204,8 +1217,11 @@ impl Game {
 
     /// Does an effect say this creature can't attack that (508.1c)?
     pub fn cant_attack(&self, creature: ObjId, attacked: Target) -> bool {
-        self.in_force().iter().any(|r| {
-            self.affects(r, creature)
+        let rules = self.in_force();
+        let set_aside = |keyword: ir::Keyword| rules.iter().any(|r| r.rule.0 == Says::AttacksAsThoughNot(keyword) && self.affects(r, creature));
+        rules.iter().any(|r| {
+            r.keyword.is_none_or(|k| !set_aside(k))
+                && self.affects(r, creature)
                 && r.rule.cants().iter().any(|item| match item {
                     Cant::Attack(defender) => defender.is_empty() || defender.iter().any(|d| d.is(self, &r.ctx, &r.locals, attacked)),
                     _ => false,
