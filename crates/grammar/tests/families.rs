@@ -1850,3 +1850,12 @@ fn r608_2d_one_card_put_in_either_of_two_places() {
     let (_, printed) = read(text);
     assert_eq!(printed, "Exile the top card of your library. Put that card onto the battlefield or put it into your hand.");
 }
+
+/// CR 408.1, 903.9: "from the command zone and from your graveyard" (Campfire): either zone,
+/// the owner said of the second; the command zone is shared.
+#[test]
+fn r408_1_cards_from_the_command_zone_and_a_graveyard() {
+    let text = "{2}, {T}, Exile ~: Put all commanders you own from the command zone and from your graveyard into your hand. Then shuffle your graveyard into your library.";
+    let (_, printed) = read(text);
+    assert_eq!(printed, text);
+}

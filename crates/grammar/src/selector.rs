@@ -2466,17 +2466,20 @@ fn zone_spec(prep: ZonePrep, player_sg: &P<Selector>) -> P<ZoneSpec> {
         move |zs| if zs.owner.as_deref() == Some(&all_players) && zs.slice.is_none() { Some(zs.zones.clone()) } else { None },
     );
     let shared = |text: &str, zone: Zone| lit(text).to(ZoneSpec::of(zone, None));
-    // "in exile and in your graveyard": in either, the owner said of the second
-    let exile_and = lit(&format!("{p} exile and {p}"))
+    // "in exile and in your graveyard", "from the command zone and from your graveyard"
+    // (Campfire): in either, the owner said of the second; the first is a zone all share
+    let shared_and = |first: Zone, said: &str| lit(&format!("{p} {said} and {p}"))
         .then_keep(&owner)
         .then(&zone_noun(Number::Sg))
         .map(
-            |(o, z)| (z != Zone::Exile).then(|| ZoneSpec { zones: ir::Coord { items: vec![Zone::Exile, z], conj: ir::Conj::And }, owner: Some(Box::new(o)), slice: None }),
-            |zs: &ZoneSpec| match (zs.zones.items.as_slice(), &zs.owner, &zs.slice) {
-                ([Zone::Exile, z], Some(o), None) if zs.zones.conj == ir::Conj::And && *z != Zone::Exile => Some(((**o).clone(), *z)),
+            move |(o, z)| (z != first).then(|| ZoneSpec { zones: ir::Coord { items: vec![first, z], conj: ir::Conj::And }, owner: Some(Box::new(o)), slice: None }),
+            move |zs: &ZoneSpec| match (zs.zones.items.as_slice(), &zs.owner, &zs.slice) {
+                ([f, z], Some(o), None) if *f == first && zs.zones.conj == ir::Conj::And && *z != first => Some(((**o).clone(), *z)),
                 _ => None,
             },
         );
+    let exile_and = shared_and(Zone::Exile, "exile");
+    let command_and = shared_and(Zone::Command, "the command zone");
     // "in each graveyard" names the same cards as "in all graveyards"
     let each = lit(&format!("{p} each")).then_keep(&zone_noun(Number::Sg)).map(
         |z| Some(ZoneSpec::of(z, Some(Selector::new(Quant::Each, ObjectSet::of(Domain::Player))))),
@@ -2497,6 +2500,7 @@ fn zone_spec(prep: ZonePrep, player_sg: &P<Selector>) -> P<ZoneSpec> {
     let mut v = vec![
         or_exile,
         exile_and,
+        command_and,
         owned,
         again,
         all,
