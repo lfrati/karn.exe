@@ -331,6 +331,11 @@ fn pid(p: usize) -> Value {
     if labels() { json!(Label::Player(p).to_string()) } else { json!(p) }
 }
 
+/// What a created token is required to attack this turn if able (702.141a, 508.1d).
+fn must_attack((players, planeswalkers): &(Vec<usize>, bool)) -> Value {
+    json!({ "players": players.iter().map(|p| pid(*p)).collect::<Vec<_>>(), "planeswalkers": planeswalkers })
+}
+
 fn target(t: &Target) -> Value {
     match t {
         Target::Player(p) if labels() => pid(*p),
@@ -732,11 +737,11 @@ fn render_asked(g: &Game, question: Option<(usize, Asked)>) -> Value {
             if let Some(tokens)=tokens {
                 shown["count"]=Value::Null;
                 shown["by"]=json!(tokens.by);
-                shown["instructions"]=tokens.instructions.as_ref().map_or(Value::Null,|i|json!({"tapped":i.tapped,"choose_defender":i.choose_defender,"attacking":i.attacking.as_ref().map(target),"attached_to":i.attached.as_ref().map(target)}));
+                shown["instructions"]=tokens.instructions.as_ref().map_or(Value::Null,|i|json!({"tapped":i.tapped,"choose_defender":i.choose_defender,"must_attack":i.must_attack.as_ref().map(must_attack),"attacking":i.attacking.as_ref().map(target),"attached_to":i.attached.as_ref().map(target)}));
                 shown["tokens"]=json!(tokens.inventory.iter().map(|token|json!({
                     "specification":token.specification,"name":token.chars.name,"count":token.count,"types":token.chars.types,
                     "colors":token.chars.colors.iter().map(|c|c.word()).collect::<Vec<_>>(),"power":token.chars.pt.map(|pt|pt.0),"toughness":token.chars.pt.map(|pt|pt.1),
-                    "tapped":token.tapped,"choose_defender":token.choose_defender,"attacking":token.attacking.as_ref().map(target),"attached_to":token.attached.as_ref().map(target),
+                    "tapped":token.tapped,"choose_defender":token.choose_defender,"must_attack":token.must_attack.as_ref().map(must_attack),"attacking":token.attacking.as_ref().map(target),"attached_to":token.attached.as_ref().map(target),
                 })).collect::<Vec<_>>());
             }
             if let Some(counters)=counters {
@@ -6878,12 +6883,33 @@ fn r701_7_creation_replacement_question_displays_exact_original_token_inventory(
     assert_eq!(q["count"],Value::Null);assert_eq!(q["by"],0);
     // CR 111.3, 701.7b: Maker defines a white 1/1 Soldier, with no abilities,
     // mana cost or back face. The wire retains those copiable values before entry.
-    assert_eq!(q["tokens"][0],json!({"name":"Soldier Token","count":1,"types":["Creature"],"colors":["white"],"power":1,"toughness":1,"tapped":false,"choose_defender":false,"attacking":null,"attached_to":null,
+    assert_eq!(q["tokens"][0],json!({"name":"Soldier Token","count":1,"types":["Creature"],"colors":["white"],"power":1,"toughness":1,"tapped":false,"choose_defender":false,"must_attack":null,"attacking":null,"attached_to":null,
         "specification":{"front":{"name":"Soldier Token","types":["Creature"],"supertypes":[],"subtypes":["Soldier"],"colors":["White"],"power_toughness":[1,1],"mana_value":0,"mana_cost":null,"keywords":[],"predefined":null,"rows":[]},"back":null,"transformed":false}}));
     assert_eq!(q["tokens"][1]["name"],"Treasure Token");assert_eq!(q["tokens"][1]["count"],1);
     assert_eq!(q["tokens"][1]["types"],json!(["Artifact"]));
     assert_eq!(q["among"].as_array().unwrap().len(),2);
     assert_eq!(g.battlefield.len(),2);
+}
+
+#[cfg(test)]
+#[test]
+fn r702_141a_a_proposed_encore_token_shows_the_opponent_it_must_attack() {
+    // the encore token is made for one opponent and must attack them this turn if able; a
+    // replacement of its creation is asked with that instruction in view (616.1, 508.1d)
+    let defs=vec![
+        CardDef::new("Double","{0}","Enchantment","If one or more tokens would be created under your control, twice that many of those tokens are created instead.",None).unwrap(),
+        CardDef::new("Triple Creature","{0}","Enchantment","If one or more creature tokens would be created under your control, three times that many of those tokens are created instead.",None).unwrap(),
+        CardDef::new("Pilferer","{R}","Creature — Goblin","Encore {0}",Some((1,1))).unwrap(),
+    ];
+    let mut g=Game::new(defs,2,20);g.put(0,0,Zone::Battlefield);g.put(0,1,Zone::Battlefield);
+    let card=g.put(0,2,Zone::Graveyard);
+    let ability=g.abilities(card).iter().position(|a|matches!(&**a,ir::Ability::Activated{..})).unwrap();
+    g.act(0,Move::Activate{source:card,ability,targets:vec![],paying:vec![]}).unwrap();
+    for _ in 0..2 {g.act(g.priority,Move::Pass).unwrap();}
+    let q=asked(&mut g);
+    assert_eq!(q["event"],"create");
+    assert_eq!(q["tokens"][0]["must_attack"],json!({"players":[1],"planeswalkers":false}));
+    assert_eq!(q["instructions"]["must_attack"],json!({"players":[1],"planeswalkers":false}));
 }
 
 #[cfg(test)]

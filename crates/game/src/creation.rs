@@ -8,9 +8,11 @@ use crate::operation::{EventOrigin, Replaced, ReplacementId};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proposal { pub by: PlayerId, pub inventory: Vec<ProposedToken>, pub instructions: Option<ProposedInstructions> }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProposedInstructions { pub tapped:bool, pub attacking:Option<Target>, pub choose_defender:bool, pub attached:Option<Target> }
+/// `must_attack`: the players (and, with `true`, their planeswalkers) a token is required to
+/// attack this turn if able, as it enters (702.141a, 508.1d).
+pub struct ProposedInstructions { pub tapped:bool, pub attacking:Option<Target>, pub choose_defender:bool, pub must_attack:Option<(Vec<PlayerId>,bool)>, pub attached:Option<Target> }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProposedToken { pub specification:serde_json::Value, pub count:u32, pub chars:crate::state::Chars, pub tapped:bool, pub attacking:Option<Target>, pub choose_defender:bool, pub attached:Option<Target> }
+pub struct ProposedToken { pub specification:serde_json::Value, pub count:u32, pub chars:crate::state::Chars, pub tapped:bool, pub attacking:Option<Target>, pub choose_defender:bool, pub must_attack:Option<(Vec<PlayerId>,bool)>, pub attached:Option<Target> }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Request {
@@ -32,6 +34,7 @@ pub(crate) struct Request {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Defending { pub players: Vec<PlayerId>, pub planeswalkers: bool }
 impl Defending {
+    fn proposed(&self) -> (Vec<PlayerId>, bool) { (self.players.clone(), self.planeswalkers) }
     pub(crate) fn allows(&self, game: &Game, defender: Target) -> bool {
         match defender {
             Target::Player(p) => self.players.contains(&p),
@@ -86,7 +89,7 @@ impl Replaced for Event {
     fn affected(&self)->Target { Target::Player(self.player) }
     fn controller(&self,_:&Game)->PlayerId { self.player }
     fn question(&self)->(String,u32) { ("create".into(),0) }
-    fn tokens(&self,game:&Game)->Option<Proposal> { Some(Proposal { by:self.player,instructions:self.instructions.as_ref().map(|i|ProposedInstructions {tapped:i.tapped,attacking:i.attacking,choose_defender:i.choose_defender,attached:i.attached}), inventory:self.inventory.iter().map(|r|ProposedToken {specification:game.audit_creation_specification(&r.values),count:r.count,chars:r.values.current().chars.clone(),tapped:r.tapped,attacking:r.attacking,choose_defender:r.choose_defender,attached:r.attached}).collect() }) }
+    fn tokens(&self,game:&Game)->Option<Proposal> { Some(Proposal { by:self.player,instructions:self.instructions.as_ref().map(|i|ProposedInstructions {tapped:i.tapped,attacking:i.attacking,choose_defender:i.choose_defender,must_attack:i.must_attack.as_ref().map(Defending::proposed),attached:i.attached}), inventory:self.inventory.iter().map(|r|ProposedToken {specification:game.audit_creation_specification(&r.values),count:r.count,chars:r.values.current().chars.clone(),tapped:r.tapped,attacking:r.attacking,choose_defender:r.choose_defender,must_attack:r.must_attack.as_ref().map(Defending::proposed),attached:r.attached}).collect() }) }
     fn applicable(&mut self,game:&mut Game,applied:&[ReplacementId])->crate::Res<Vec<(ReplacementId,Self::Change)>> {
         Ok(game.token_replacements(self.player,&self.inventory,
             self.origin==EventOrigin::Effect || self.modified,applied))

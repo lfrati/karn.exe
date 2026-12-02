@@ -290,7 +290,9 @@ a printed value, which is rare; nothing in a library carries one.
 
 Outside both tiers, and therefore tested only through later deltas and illegal
 attempts: the sources and durations of continuous effects, restrictions such as
-"can't block", delayed triggered abilities (603.7a), summoning sickness (302.6),
+"can't block", requirements such as "attacks this turn if able" (508.1d), including
+one the effect creating a token puts on it (encore, 702.141a), delayed triggered
+abilities (603.7a), summoning sickness (302.6),
 and "this turn" memory such as spells cast or lands played.
 
 A record declaring tier 1 must not state tier-2 facts. A record declaring tier 2

@@ -450,6 +450,28 @@ class ResolutionKindTests(unittest.TestCase):
             reply = self.act(2, "A", {"kind": "choose_value", "value": value})
             self.assertEqual(reply["state"]["zones"]["A.graveyard"], ["barrier"])
 
+    def test_an_encore_token_must_attack_the_opponent_it_was_made_for_in_the_replay(self):
+        # Impulsive Pilferer: "Encore {3}{R}" (702.141a): "For each opponent, create a token that's a
+        # copy of this card that attacks that opponent this turn if able." The requirement is not a
+        # recorded fact (spec 3.2: outside both tiers), so the replay must meet it as the native game
+        # does, by refusing a declaration that disobeys it (508.1d).
+        cards = {"pil": ("Impulsive Pilferer", "A"), "la": ("Forest", "A"), "lb": ("Island", "B")}
+        cards.update({f"m{i}": ("Mountain", "A") for i in range(4)})
+        self.start(cards, {"A.graveyard": ["pil"], "battlefield": [f"m{i}" for i in range(4)], "A.library": ["la"], "B.library": ["lb"]})
+        self.act(1, "A", {"kind": "activate", "source": "pil", "ability": {"face": 0, "paragraph": 2}, "pay": _mana(*[f"m{i}" for i in range(4)], mana="R")})
+        reply = self.default()
+        self.assertEqual(reply["state"]["zones"]["A.graveyard"], [])
+        self.assertEqual(reply["state"]["objects"]["T1"]["token"]["name"], "Impulsive Pilferer")
+        reply = self.default({"turn": 3, "step": "declare_attackers", "active": "A", "seat": "A"})
+        self.assertEqual(reply["state"]["pending"], {"seat": "A", "kind": "declare_attackers"})
+        with self.assertRaises(Refusal) as refused:
+            self.act(2, "A", {"kind": "declare_attackers", "attacks": []})
+        self.assertEqual(refused.exception.code, "illegal_action")
+        self.assertIn("attacks if able (508.1d)", refused.exception.message)
+        self.assertEqual(self.adapter._reply_state()["state"], reply["state"])
+        reply = self.act(2, "A", {"kind": "declare_attackers", "attacks": [["T1", "B"]]})
+        self.assertEqual(reply["state"]["objects"]["T1"]["attacking"], "B")
+
     def test_creature_type_choice_uses_rules_spelling_on_both_sides_of_native_io(self):
         # Cavern's entry choice (614.1c); C’tan is a creature type in CR 205.3m.
         cards = {"cavern": ("Cavern of Souls", "A"), "la": ("Forest", "A"), "lb": ("Island", "B")}
