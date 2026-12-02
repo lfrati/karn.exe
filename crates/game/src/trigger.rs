@@ -816,6 +816,13 @@ fn join_batch(triggers: &mut [Triggered], matched: &Matched, fact: &Fact, joined
                 None => prior.bound.inputs.push((input, vec![*other])),
             }
         }
+        // and who controlled each of them as it happened (608.2c)
+        for (input, players) in joined.inputs.iter().filter(|(input, _)| matches!(input, crate::program::input::Input::ControllerThen(_))) {
+            match prior.bound.inputs.iter_mut().find(|(i, _)| i == input) {
+                Some((_, those)) => those.extend(players.iter().filter(|p| !those.contains(p)).copied().collect::<Vec<_>>()),
+                None => prior.bound.inputs.push((*input, players.clone())),
+            }
+        }
         prior.bound.event_amount = prior.bound.event_amount.zip(fact.amount).map(|(a, b)| a.saturating_add(b));
         // and where each of them went is followed too (400.7e)
         for pair in &joined.became {
@@ -1379,6 +1386,7 @@ fn bound_of(game: &Game, matched: Matched, f: &Fact) -> Bound {
     }
     if let Some((at, those)) = group { bound.inputs.push((Input::Argument(at), those)); }
     for (at, those) in targeted { bound.inputs.push((Input::Targeted(at), those)); }
+    bind_controllers(game, &mut bound);
     // what the event moved is named as it last was (603.10a), and the ability can find the
     // new object it became where it went (400.7e)
     if let Some(was) = f.was
@@ -1387,6 +1395,17 @@ fn bound_of(game: &Game, matched: Matched, f: &Fact) -> Bound {
         bound.became.push((was, now));
     }
     bound
+}
+
+/// Who controls each object the event names as it happened, which "that player" of an
+/// opponent's source reads as the ability resolves (608.2c): fixed as the ability triggers,
+/// whatever control of the object becomes before it resolves.
+fn bind_controllers(game: &Game, bound: &mut Bound) {
+    let controllers: Vec<_> = bound.inputs.iter().filter_map(|(input, those)| match (input.controller_then(), those.as_slice()) {
+        (Some(then), [Target::Object(o)]) => Some((then, vec![Target::Player(game.controller(*o))])),
+        _ => None,
+    }).collect();
+    bound.inputs.extend(controllers);
 }
 
 /// Quantitative facts guaranteed by every alternative of a trigger schema (603.2).
@@ -1817,6 +1836,7 @@ impl Game {
                 if !waiting && template.take(self, &ctx, &mut uses) {
                     let mut bound = Bound::default();
                     if let Some(of) = of { bound.inputs.push((crate::program::input::Input::Subject, vec![of])); }
+                    bind_controllers(self, &mut bound);
                     found.extend(std::iter::repeat_n(Triggered { source: Some(source), controller, origin, index, bound, delayed: None, captured: Some(crate::program::capture(self, ctx.clone())) }, self.trigger_count(&ctx, template, membership_changed)));
                 }
             }

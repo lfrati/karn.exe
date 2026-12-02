@@ -967,6 +967,8 @@ impl Game {
         let mut inputs=Vec::new();
         for (input,subjects) in &bound.inputs {
             let kind=match input {
+                // derived from the subject or argument as the event happened
+                Input::ControllerThen(_)=>continue,
                 Input::Subject=>"subject",
                 Input::Argument(index) if Some(*index)==entry_argument=>"entry_controller",
                 _=>return Err("pending occurrence has unsupported event role".into()),

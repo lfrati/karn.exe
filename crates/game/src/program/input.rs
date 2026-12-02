@@ -30,6 +30,19 @@ pub enum Input {
     /// "those creatures" of "whenever you cast a spell that targets one or more creatures"
     /// (115.9b).
     Targeted(usize),
+    /// The player who controlled the subject (None) or the object at that argument as the
+    /// event happened: "that player" of "whenever a source an opponent controls deals damage
+    /// to you, that player sacrifices a permanent" (608.2c). The ability is bound to the
+    /// event, so control of it changing before the ability resolves doesn't change who.
+    ControllerThen(Option<usize>),
+}
+
+impl Input {
+    /// What names who controlled this participant as the event happened; None where it is
+    /// not one an event supplies.
+    pub(crate) fn controller_then(self) -> Option<Input> {
+        match self { Input::Subject => Some(Input::ControllerThen(None)), Input::Argument(at) => Some(Input::ControllerThen(Some(at))), _ => None }
+    }
 }
 
 /// How the text names a participant, which decides what a later "that creature" or "that

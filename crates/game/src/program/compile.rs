@@ -140,6 +140,12 @@ enum Referent {
     ControllerOf(input::Input),
 }
 
+/// "That player", the controller of what took part in the event: who controlled it as the
+/// event happened, which the occurrence keeps (608.2c); else who controls it now.
+fn controller_then(input: input::Input) -> expr::Subject {
+    input.controller_then().map_or_else(|| expr::Subject::ControllerOf(Box::new(expr::Subject::Input(input))), expr::Subject::Input)
+}
+
 /// Only the last completed clause can establish the new source-relative proof.
 /// A divergent lexical join keeps its unresolved choice until a later clause replaces it.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -337,7 +343,7 @@ impl expr::Binding for Scoped<'_, '_> {
                 _ => unsupported("reference: several named things where one is read"),
             },
             Referent::Input(input) => Ok(expr::Subject::Input(input)),
-            Referent::ControllerOf(input) => Ok(expr::Subject::ControllerOf(Box::new(expr::Subject::Input(input)))),
+            Referent::ControllerOf(input) => Ok(controller_then(input)),
             Referent::Source => Ok(expr::Subject::Source),
             Referent::Chosen(scalar) => Ok(expr::Subject::Chosen(scalar)),
         }
@@ -371,7 +377,7 @@ impl expr::Binding for Scoped<'_, '_> {
                 _ => unsupported("reference: several named things where one is read"),
             },
             Referent::Input(input) => Ok(expr::Subject::Input(input)),
-            Referent::ControllerOf(input) => Ok(expr::Subject::ControllerOf(Box::new(expr::Subject::Input(input)))),
+            Referent::ControllerOf(input) => Ok(controller_then(input)),
             Referent::Source => Ok(expr::Subject::Source),
             Referent::Chosen(scalar) => Ok(expr::Subject::Chosen(scalar)),
         }
@@ -2687,7 +2693,7 @@ impl Emit {
             // an object pronoun for the source this effect moved: what it became (400.7j)
             Referent::Source => Ok(binder.source_entered.map_or(Operand::Source, Operand::Reference)),
             Referent::Chosen(scalar) => Ok(self.keep(Operand::Subject(expr::Subject::Chosen(scalar)), ObjectSet::of(Domain::Player), 1, binder)),
-            Referent::ControllerOf(input) => Ok(self.keep(Operand::Subject(expr::Subject::ControllerOf(Box::new(expr::Subject::Input(input)))), ObjectSet::of(Domain::Player), 1, binder)),
+            Referent::ControllerOf(input) => Ok(self.keep(Operand::Subject(controller_then(input)), ObjectSet::of(Domain::Player), 1, binder)),
             Referent::Input(input) => {
                 let out = self.slot();
                 self.instrs.push(Instr::Input { input, out });
