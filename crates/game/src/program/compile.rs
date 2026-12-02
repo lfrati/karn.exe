@@ -1106,6 +1106,46 @@ fn choose_protection_color(e: &mut Emit, binder: &mut Binder, action: &Action) -
     }).collect()))
 }
 
+/// "Prevent all damage that sources of the color of your choice would deal this turn.": its
+/// controller chooses the value as it resolves, just before the effect begins (608.2d), and
+/// the description reads the chosen value. The prevention as it reads it, if it chooses one.
+fn choose_of_choice(e: &mut Emit, binder: &mut Binder, p: &ir::Prevention) -> Option<ir::Prevention> {
+    fn rewrite(filter: &mut ir::Filter, found: &mut Option<ir::selector::Chosen>) {
+        match filter {
+            ir::Filter::Atom(Atom::OfChoice(c)) if found.is_none_or(|f| f == *c) => {
+                let kind = match c {
+                    ir::selector::Chosen::Color => ir::reference::Kind::Color,
+                    ir::selector::Chosen::CreatureType => ir::reference::Kind::CreatureType,
+                    _ => return,
+                };
+                *found = Some(*c);
+                *filter = ir::Filter::Atom(Atom::Reference(ir::reference::UnresolvedRef::choice(kind)));
+            }
+            ir::Filter::Atom(_) => {}
+            ir::Filter::Not(inner) => rewrite(inner, found),
+            ir::Filter::All(parts) | ir::Filter::Any(parts) => parts.iter_mut().for_each(|f| rewrite(f, found)),
+        }
+    }
+    let mut p = p.clone();
+    let mut found = None;
+    for party in p.to.iter_mut().chain(p.by.iter_mut()) {
+        for who in &mut party.items {
+            match who {
+                ir::statics::Who::One(s) => rewrite(&mut s.set.filter, &mut found),
+                ir::statics::Who::Set(set) => rewrite(&mut set.filter, &mut found),
+            }
+        }
+    }
+    let kind: crate::binding::Domain = match found? {
+        ir::selector::Chosen::Color => Kind::Color.into(),
+        _ => Kind::CreatureType.into(),
+    };
+    let out = e.slot();
+    e.instrs.push(Instr::Choose { kind: kind.clone(), who: Who::Controller, out });
+    binder.scalars.push((out, kind.kind));
+    Some(p)
+}
+
 /// What "[do this] unless [a player does that]" asks of the player (118.12a): a cost of mana
 /// and life, paid as a whole, or one action of objects that player chooses, done or not.
 enum Unless {
@@ -5676,6 +5716,10 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 Some(action::Action::ExileUntil { objects })
             }
             Action::Prevent(p) => {
+                // "sources of the color of your choice": chosen as it resolves, just before
+                // the effect begins (608.2d)
+                let chosen = choose_of_choice(&mut e, &mut binder, p);
+                let p = chosen.as_ref().unwrap_or(p);
                 let mods = duration_mods(clause, act, &durations);
                 let turn = p.this_turn.is_some() || mods.iter().any(|m| matches!(m,
                     ir::effect::Modifier::Duration(ir::effect::Duration::ThisTurn)
