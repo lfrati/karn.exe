@@ -2769,7 +2769,7 @@ impl Emit {
         // chosen may still not be done, and "if you do" asks whether it was.)
         let consent = optional && objects.items.len() == 1 && !from_their_hand(&objects.items[0])
             && binder.actor.is_none() && controller_only(clause.subject.as_ref())
-            && matches!(verb, Verb::Move | Verb::Exile);
+            && matches!(verb, Verb::Move | Verb::Exile | Verb::Attach);
         if optional && !consent || binder.each.is_some() {
             return unsupported("selected object: one mandatory choice by the controller");
         }
@@ -4514,7 +4514,10 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             && matches!(&act.action, Action::Choose(ir::action::Choice::Objects(objects)) if matches!(objects.items.as_slice(),
                 [s] if s.chooser.is_none() && s.random.is_none() && mention(s).is_some_and(|m| matches!(m.taking, Taking::Exactly(_)))));
         let flash_permission = matches!(&act.action, Action::Static(s) if matches!(**s, ir::statics::StaticAct::CastAsThoughFlash { .. }));
-        let optional_branch = if optional && !flash_permission && !optional_top && !optional_choice && !matches!(act.action, Action::Scry(_) | Action::Surveil(_)) && !ordinary_attempt && !result_move && !named_exile && !matches!(act.action, Action::Discard(_) | Action::Sacrifice(_) | Action::PayMana(_) | Action::PayLife(_) | Action::Numbered(ir::NumberedAction::CollectEvidence, _) | Action::OnObjects(ir::action::ObjectAction::Behold, _)) {
+        // "you may attach an Equipment you control to it": whether and which are one choice
+        // (608.2d), made where the Equipment is chosen
+        let attach_choice = optional && matches!(&act.action, Action::Attach { what, .. } if what.items.iter().any(|s| matches!(s.quant, Quant::Indefinite(_))));
+        let optional_branch = if optional && !flash_permission && !optional_top && !optional_choice && !attach_choice && !matches!(act.action, Action::Scry(_) | Action::Surveil(_)) && !ordinary_attempt && !result_move && !named_exile && !matches!(act.action, Action::Discard(_) | Action::Sacrifice(_) | Action::PayMana(_) | Action::PayLife(_) | Action::Numbered(ir::NumberedAction::CollectEvidence, _) | Action::OnObjects(ir::action::ObjectAction::Behold, _)) {
             if !alone || !controller_only(clause.subject.as_ref()) {
                 return unsupported("program: optional compound clause or other chooser not lowered");
             }
@@ -5595,8 +5598,17 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     if moved_source && what.items.iter().any(|s| s.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::It))) {
                         return unsupported("attach: a pronoun for the card this effect moved (400.7j)");
                     }
-                    let objects = e.objects(what, support, &mut binder)?;
-                    Some(action::Action::Attach { objects, to: e.operand(to, support, &mut binder)? })
+                    // "you may attach an Equipment you control to it": the one the controller
+                    // chooses as it resolves, or none (608.2d). "It" is the creature named
+                    // before, read before the Equipment chosen is named.
+                    if what.items.iter().any(|s| matches!(s.quant, Quant::Indefinite(_))) {
+                        let to = e.operand(to, support, &mut binder)?;
+                        let objects = e.chosen_objects(what, clause, optional, Verb::Attach, ir::Role::What, false, support, &mut binder)?;
+                        Some(action::Action::Attach { objects, to })
+                    } else {
+                        let objects = e.objects(what, support, &mut binder)?;
+                        Some(action::Action::Attach { objects, to: e.operand(to, support, &mut binder)? })
+                    }
                 } else { return unsupported("attach: choosing between multiple destinations"); }
             }
             // "pair this creature with another unpaired creature you control" (702.95a): two
