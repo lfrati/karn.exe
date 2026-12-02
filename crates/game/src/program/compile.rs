@@ -1144,6 +1144,21 @@ fn reads_mana_value(filter: &ir::Filter) -> bool {
     }
 }
 
+/// "A card from their hand", "any number of black cards in your hand", "X cards from their
+/// hand": a number of the cards of one player's hand, chosen there. Whether that hand is
+/// "theirs", the hand of the player the clause is said of, rather than "yours".
+fn hand_choice(s: &Selector) -> Option<bool> {
+    let counted = matches!(&s.quant, Quant::Indefinite(Count::Exactly(Amount::Const(1..)) | Count::UpTo(Amount::Const(_)) | Count::AnyNumber))
+        || matches!(&s.quant, Quant::Indefinite(Count::Exactly(n)) if !matches!(n, Amount::Const(_)));
+    if !counted || s.set.domain != Domain::Card || s.chooser.is_some() || s.random.is_some() || s.set.other { return None; }
+    let zone = s.set.zone.as_ref().filter(|zone| zone.slice.is_none() && zone.zones.items.as_slice() == [ir::Zone::Hand])?;
+    match zone.owner.as_deref()?.quant {
+        Quant::Definite(Ref::Anaphor(ir::Anaphor::They)) => Some(true),
+        Quant::Definite(Ref::You) => Some(false),
+        _ => None,
+    }
+}
+
 fn controller_only(subject: Option<&Subject>) -> bool {
     match subject {
         None => true,
@@ -2393,17 +2408,26 @@ impl Emit {
                 }
                 Ok(Operand::Reference(out))
             }
-            Quant::Indefinite(Count::Exactly(Amount::Const(n)) | Count::UpTo(Amount::Const(n)))
+            Quant::Indefinite(count @ (Count::Exactly(_) | Count::UpTo(Amount::Const(_)) | Count::AnyNumber))
                 if s.set.domain == Domain::Card && s.set.zone.as_ref().is_some_and(|zone|
                     zone.owner_of(ir::Zone::Hand).is_some_and(crate::select::is_you)) => {
                 // Choosing a card from your hand is private. Reuse the retained selection
                 // instruction; only a later reveal or zone move makes it public (402.3).
+                let (pick, n) = match count {
+                    Count::Exactly(Amount::Const(n)) => (Pick::Exactly(*n as usize), *n),
+                    Count::UpTo(Amount::Const(n)) => (Pick::UpTo(*n as usize), *n),
+                    Count::AnyNumber => (Pick::AnyNumber, u32::MAX),
+                    // "reveal X black cards in your hand": so many, all of them when fewer
+                    Count::Exactly(n) => (Pick::Quantity(quantity(n, support, binder)?), u32::MAX),
+                    _ => unreachable!("matched above"),
+                };
+                let n = &n;
+                // the whole hand, and which of it fits only as it is chosen: that none fits
+                // is not told by asking nothing (402.3)
                 let set = expr::Set::compile(&s.set, support, &mut binder.scope(support))?;
                 let (from, selected, subjects) = (self.slot(), self.slot(), self.slot());
-                self.instrs.push(Instr::Gather { objects: Operand::All(set), out: from });
-                let pick = if matches!(s.quant, Quant::Indefinite(Count::UpTo(_))) { Pick::UpTo(*n as usize) } else { Pick::Exactly(*n as usize) };
-                self.instrs.push(Instr::Select { from,
-                    set: expr::Cards::compile(&ObjectSet::of(Domain::Card), support, &mut binder.scope(support))?.into(),
+                self.instrs.push(Instr::Gather { objects: Operand::All(set.unfiltered()), out: from });
+                self.instrs.push(Instr::Select { from, set: binder.selection(&ObjectSet { zone: None, ..s.set.clone() }, support)?.into(),
                     pick, chooser: Who::Controller, gate: None, still_in: Zone::Hand, out: selected });
                 self.instrs.push(Instr::Subjects { cards: selected, out: subjects, still_in: None });
                 binder.name(subjects, s.set.clone(), (0,*n), false);
@@ -2724,13 +2748,10 @@ impl Emit {
     /// is not lowered here.
     fn chosen_objects(&mut self, objects: &ir::Objects, clause: &Clause, optional: bool, verb: Verb, role: ir::Role, enters: bool,
         support: &Support<'_>, binder: &mut Binder) -> Res<Vec<action::Operand>> {
-        // "Target opponent exiles a card from their hand": a card of a hidden zone, chosen by
-        // the one player whose hand it is (608.2d), unseen by the others (402.3)
-        let from_their_hand = |s: &Selector| matches!(s.quant, Quant::Indefinite(Count::Exactly(Amount::Const(1..)) | Count::UpTo(Amount::Const(_))))
-            && s.set.domain == Domain::Card && s.chooser.is_none() && s.random.is_none() && !s.set.other
-            && s.set.zone.as_ref().is_some_and(|zone| zone.slice.is_none() && zone.zones.items.as_slice() == [ir::Zone::Hand]
-                && zone.owner.as_deref().is_some_and(|o| o.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::They))))
-            && !controller_only(clause.subject.as_ref());
+        // "Target opponent exiles a card from their hand", "target player reveals three cards
+        // from their hand": cards of a hidden zone, chosen by the one player whose hand it is
+        // (608.2d), unseen by the others (402.3)
+        let from_their_hand = |s: &Selector| hand_choice(s) == Some(true) && !controller_only(clause.subject.as_ref());
         let chosen = |s: &Selector| matches!(s.quant, Quant::Indefinite(_)) && chosen_on_resolution(&s.set).is_some() || from_their_hand(s);
         if !objects.items.iter().any(chosen) { return self.objects(objects, support, binder); }
         // "a creature they control and their graveyard": the one chosen, and the others named
@@ -2767,12 +2788,17 @@ impl Emit {
     /// still in that hand. The choice is private; only what is done with it after may make it
     /// public (402.3).
     fn chosen_from_hand(&mut self, s: &Selector, chooser: Who, support: &Support<'_>, binder: &mut Binder) -> Res<action::Operand> {
-        let (pick, max) = match s.quant {
-            Quant::Indefinite(Count::Exactly(Amount::Const(n))) => (Pick::Exactly(n as usize), n),
-            Quant::Indefinite(Count::UpTo(Amount::Const(n))) => (Pick::UpTo(n as usize), n),
-            _ => unreachable!("a fixed number of cards"),
+        let (pick, max) = match &s.quant {
+            Quant::Indefinite(Count::Exactly(Amount::Const(n))) => (Pick::Exactly(*n as usize), *n),
+            Quant::Indefinite(Count::UpTo(Amount::Const(n))) => (Pick::UpTo(*n as usize), *n),
+            Quant::Indefinite(Count::AnyNumber) => (Pick::AnyNumber, u32::MAX),
+            // "reveals X cards from their hand": so many, all of them when they have fewer
+            Quant::Indefinite(Count::Exactly(n)) => (Pick::Quantity(quantity(n, support, binder)?), u32::MAX),
+            _ => unreachable!("a number of cards"),
         };
-        let cards = expr::ZoneCards::compile(&s.set, support, &mut binder.scope(support))?;
+        // the whole hand, and which of it fits only as it is chosen (402.3)
+        let hand = ObjectSet { filter: ir::Filter::All(Vec::new()), other: false, ..s.set.clone() };
+        let cards = expr::ZoneCards::compile(&hand, support, &mut binder.scope(support))?;
         let (from, selected, subjects) = (self.slot(), self.slot(), self.slot());
         self.instrs.push(Instr::Gather { objects: action::Operand::Zone(cards), out: from });
         let description = ObjectSet { zone: None, ..s.set.clone() };
@@ -5169,7 +5195,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
         }
         if let Action::Reveal(objects) | Action::LookAt(objects) = &act.action
             && objects.items.iter().all(|s| top_of_library(s).is_none()) {
-            e.clause_subject(clause, support, &mut binder)?;
+            let subject = e.clause_subject(clause, support, &mut binder)?;
             let operands = if let [selector] = objects.items.as_slice()
                 && let Some(mention) = mention(selector)
             {
@@ -5193,9 +5219,15 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     binder.participles.push((Verb::Reveal, *revealed));
                 }
                 vec![operand]
+            } else if matches!(act.action, Action::Reveal(_)) && objects.items.iter().any(|s| hand_choice(s).is_some()) {
+                e.chosen_objects(objects, clause, optional, Verb::Reveal, ir::Role::What, false, support, &mut binder)?
             } else { e.objects(objects, support, &mut binder)? };
+            let from_hand = objects.items.len() == 1 && hand_choice(&objects.items[0]).is_some()
+                && matches!(operands.as_slice(), [action::Operand::Reference(_)]);
             let zone = match operands.as_slice() {
                 [action::Operand::Zone(zone)] => Some(zone.zone()),
+                // the cards revealed from a hand, which "one of them" chooses among there
+                [action::Operand::Reference(_)] if from_hand => Some(Zone::Hand),
                 // A search result is retained in its one source zone until a later
                 // movement. Revealing those exact subjects supplies a public group.
                 [action::Operand::Reference(slot)] if binder.searched == Some(*slot) && binder.found_waiting => binder.searched_zone,
@@ -5209,7 +5241,13 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 e.instrs.push(Instr::Gather { objects: action::Operand::Union(operands), out: from });
                 e.instrs.push(Instr::Show { from, by, to: Audience::Only(by), out });
             } else {
-                e.instrs.push(Instr::Observe { objects: action::Operand::Union(operands), by: binder.actor.map_or(Who::Controller, Who::Of), out });
+                // "target player reveals three cards from their hand": that player reveals them
+                let by = match (binder.actor, &subject) {
+                    (Some(actor), _) => Who::Of(actor),
+                    (None, action::Operand::Reference(player)) if from_hand => Who::Of(*player),
+                    _ => Who::Controller,
+                };
+                e.instrs.push(Instr::Observe { objects: action::Operand::Union(operands), by, out });
             }
             let by = if looking { Verb::LookAt } else { Verb::Reveal };
             if let Some(zone) = zone { binder.groups.push(Group { slot: out, paragraph: binder.paragraph(), by, zone, taken: Vec::new() }); }
