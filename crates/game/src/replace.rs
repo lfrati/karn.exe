@@ -20,7 +20,7 @@
 //! permanent its controller chooses the order (616.1); the ones here come to the same in any
 //! order (tapped, and counters that add up), so nothing is asked.
 
-mod damage;
+pub(crate) mod damage;
 
 use crate::card::CardDef;
 use crate::event::Target;
@@ -151,6 +151,10 @@ pub(crate) enum Replacement {
     Counters { on: Noun, by: Option<Noun>, effect_only: bool, kinds: CounterScope, change: CounterChange },
     /// Modify a proposed damage amount, keeping its source and recipient (614.1a).
     Damage { from: damage::Source, to: Vec<Noun>, kind: ir::event::DamageKind, change: CounterChange },
+    /// The damage this permanent would be dealt at once is prevented, by one application,
+    /// and counters are removed from it immediately afterward (615.1, 615.5) — removed even
+    /// when the damage can't be prevented (615.12).
+    Absorb { kind: ir::event::DamageKind, while_counter: Option<String>, counter: String, count: damage::Removed },
     /// How what it is said of enters the battlefield (614.1c–d), each part with when it holds.
     Arrives { subject: Said, acts: Vec<(When, Vec<Enters>)> },
     /// "As this creature is turned face up, put five +1/+1 counters on it.": counters put on
@@ -300,6 +304,7 @@ impl Replacement {
                 effect_only: r.effect_only, kinds: r.kinds, change: r.change,
             }))());
         }
+        if let Some(absorb) = damage::absorb(a) { return Some(Ok(absorb)); }
         if let Some(damage) = damage::compile(a, support) { return Some(damage); }
         let statement = statement(a)?;
         Some((|| {
@@ -402,6 +407,31 @@ impl Game {
     pub(crate) fn replacements(&self, source: ObjId) -> impl Iterator<Item = (AbilityKey, &Replacement)> {
         self.origins(source, crate::ability::View::Effective { membership_changed: self.membership_changed() }).into_iter().flat_map(move |(origin, def)|
             def.replacements.iter().filter_map(move |r| Some((AbilityKey { origin: origin.clone(), index: r.ability }, match r.result.as_ref().ok()? { Replacement::Solved(inner) if self.obj(source).solved => inner.as_ref(), Replacement::Solved(_) => return None, other => other }))))
+    }
+
+    /// This permanent's own preventions of the damage that would be dealt to it now (615.1):
+    /// "while it has a +1/+1 counter on it" is asked as the damage would be dealt.
+    pub(crate) fn absorbing(&self, on: ObjId, combat: bool) -> Vec<ReplacementId> {
+        use ir::event::DamageKind;
+        self.replacements(on).filter_map(|(key, r)| match r {
+            Replacement::Absorb { kind, while_counter, .. }
+                if !matches!((kind, combat), (DamageKind::Combat, false) | (DamageKind::Noncombat, true))
+                && while_counter.as_ref().is_none_or(|k| self.counters(on).get(k).copied().unwrap_or(0) > 0)
+                => Some(ReplacementId::from_ability(on, key, 0)),
+            _ => None,
+        }).collect()
+    }
+
+    /// The counters an applied prevention removes from its permanent immediately afterward,
+    /// of `prevented` damage (615.5): one, or that many. None when it is no longer there.
+    pub(crate) fn absorbed(&mut self, id: &ReplacementId, prevented: u32) {
+        let removal = self.replacements(id.source).find_map(|(key, r)| match r {
+            Replacement::Absorb { counter, count, .. } if Some(&key) == id.ability() => Some((counter.clone(), *count)),
+            _ => None,
+        });
+        let Some((counter, count)) = removal else { return };
+        let n = match count { damage::Removed::One => 1, damage::Removed::ThatMany => prevented };
+        self.remove_counters(id.source, &counter, n);
     }
 }
 

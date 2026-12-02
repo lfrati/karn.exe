@@ -81,7 +81,7 @@ impl Outcome {
     pub(crate) fn propose(game: &Game, damage: &[(ObjId, Target, u32)], combat: bool) -> (Self, Vec<Placement>) {
         let mut proposals = Proposals::new(game, damage, combat).unwrap();
         assert!(proposals.advance(game).unwrap().is_none(), "fixture has a damage question");
-        let (outcome, placements, _) = proposals.freeze(game).unwrap();
+        let (outcome, placements, _, _) = proposals.freeze(game).unwrap();
         (outcome, placements)
     }
     fn propose_hits(game: &Game, damage: &[(usize,ObjId,Target,u32)], combat: bool) -> crate::Res<(Self,Vec<Placement>)> {
@@ -822,6 +822,9 @@ pub enum DamageOption {
         source: ObjId,
     },
     Shield(crate::operation::ReplacementId),
+    /// A permanent's own prevention of all the damage dealt to it at once, with what it
+    /// does afterward (615.5): one application to every hit it is dealt.
+    Absorb { effect: crate::operation::ReplacementId, on: Target },
 }
 impl DamageOption {
     pub fn trace(&self, visit: &mut dyn FnMut(ObjId)) {
@@ -836,6 +839,7 @@ impl DamageOption {
                 visit(*source);
             }
             Self::Shield(id) => visit(id.source),
+            Self::Absorb { effect, .. } => visit(effect.source),
         }
     }
 }
@@ -853,6 +857,8 @@ enum Edit {
     Amount(crate::replace::CounterChange),
     All,
     Shield(crate::operation::ReplacementId),
+    /// Every hit to the recipient prevented, unless it can't be, and how much remembered.
+    Absorb,
 }
 /// Validate before consuming a pending allocation (615.7).
 pub fn valid_allocation(total: u32, hits: &[ProposedHit], allocation: &[(usize, u32)]) -> bool {
@@ -885,6 +891,9 @@ pub(crate) struct Proposals {
     at: usize,
     asked: Option<Question>,
     used: Vec<(ReplacementId, u32)>,
+    /// Each prevention with an effect afterward, applied once to its recipient's damage
+    /// event, and how much damage it prevented or would have (615.5, 615.12a).
+    absorbed: Vec<(ReplacementId, u32)>,
     pub(crate) choices: Vec<crate::state::PublicChoice>,
 }
 impl Proposals {
@@ -921,6 +930,7 @@ impl Proposals {
             at: 0,
             asked: None,
             used: Vec::new(),
+            absorbed: Vec::new(),
             choices: Vec::new(),
         })
     }
@@ -1003,6 +1013,14 @@ impl Proposals {
             .into_iter()
             .map(|(offer, change)| (DamageOption::Modifier(offer), Edit::Amount(change)))
             .collect();
+        // still applied to damage that can't be prevented, for what it does afterward (615.12)
+        if let Target::Object(object) = on && self.hits.iter().any(|h| h.to == on && h.amount > 0) {
+            for effect in game.absorbing(object, self.combat) {
+                if !self.absorbed.iter().any(|(id, _)| *id == effect) {
+                    options.push((DamageOption::Absorb { effect, on }, Edit::Absorb));
+                }
+            }
+        }
         if self.unpreventable || game.unpreventable() {
             return options;
         }
@@ -1063,6 +1081,7 @@ impl Proposals {
                 id == hit
             }
             DamageOption::Shield(id) => self.shield_hits(game, id).iter().any(|h| h.id == hit),
+            DamageOption::Absorb { on, .. } => self.hits.iter().any(|h| h.id == hit && h.to == on && h.amount > 0),
         }
     }
     fn allocate(&mut self, id: ReplacementId, hits: &[ProposedHit], allocation: &[(usize, u32)]) {
@@ -1107,6 +1126,19 @@ impl Proposals {
                 let h = self.hits.iter_mut().find(|h| h.id == hit).unwrap();
                 h.amount = 0;
                 h.prevented.push(offer);
+            }
+            Edit::Absorb => {
+                let DamageOption::Absorb { effect, on } = offer else { unreachable!() };
+                let unpreventable = self.unpreventable || game.unpreventable();
+                let mut prevented = 0u32;
+                for h in self.hits.iter_mut().filter(|h| h.to == on && h.amount > 0) {
+                    prevented = prevented.saturating_add(h.amount);
+                    if !unpreventable {
+                        h.amount = 0;
+                        h.prevented.push(DamageOption::Absorb { effect: effect.clone(), on });
+                    }
+                }
+                self.absorbed.push((effect, prevented));
             }
             Edit::Shield(id) => {
                 let hits = self.shield_hits(game, id.clone());
@@ -1172,7 +1204,8 @@ impl Proposals {
             let harmless_all = options.iter().find(|(o, e)| {
                 matches!(e, Edit::All)
                     && !options.iter().any(|(other, _)| {
-                        matches!(other, DamageOption::Shield(_))
+                        // a prevention that does something afterward is not harmless to skip
+                        matches!(other, DamageOption::Shield(_) | DamageOption::Absorb { .. })
                             && self.hits.iter().any(|h| {
                                 self.touches(game, o.clone(), h.id) && self.touches(game, other.clone(), h.id)
                             })
@@ -1307,14 +1340,14 @@ impl Proposals {
     pub(crate) fn freeze(
         self,
         game: &Game,
-    ) -> crate::Res<(Outcome, Vec<Placement>, Vec<(ReplacementId, u32)>)> {
+    ) -> crate::Res<(Outcome, Vec<Placement>, Vec<(ReplacementId, u32)>, Vec<(ReplacementId, u32)>)> {
         let damage = self
             .hits
             .into_iter()
             .map(|h| (h.id, h.source, h.to, h.amount))
             .collect::<Vec<_>>();
         let (outcome, placements) = Outcome::propose_hits(game, &damage, self.combat)?;
-        Ok((outcome, placements, self.used))
+        Ok((outcome, placements, self.used, self.absorbed))
     }
 }
 
@@ -1332,6 +1365,7 @@ pub(crate) struct Dealing {
     origin: crate::operation::EventOrigin,
     stage: Stage,
     used: Vec<(ReplacementId, u32)>,
+    absorbed: Vec<(ReplacementId, u32)>,
     choices: Vec<crate::state::PublicChoice>,
 }
 impl Dealing {
@@ -1340,6 +1374,7 @@ impl Dealing {
             origin,
             stage: Stage::Proposed(Proposals::new(game, damage, combat)?),
             used: Vec::new(),
+            absorbed: Vec::new(),
             choices: Vec::new(),
         })
     }
@@ -1372,8 +1407,9 @@ impl Dealing {
                 unreachable!()
             };
             self.choices.extend(p.choices.clone());
-            let (outcome, placements, used) = p.freeze(game)?;
+            let (outcome, placements, used, absorbed) = p.freeze(game)?;
             self.used = used;
+            self.absorbed = absorbed;
             let ordering = crate::operation::Ordering::new(game,
                 crate::operation::CounterEvent::batch(placements,self.origin)?);
             self.stage = Stage::Results { outcome, ordering };
@@ -1402,7 +1438,10 @@ impl Dealing {
         let prepared = ordering.prepare_counters(game);
         prepared.check(game)?;
         game.commit_prevention(&self.used);
-        outcome.commit(game, prepared)
+        let completed = outcome.commit(game, prepared)?;
+        // the rest of a prevention effect takes place immediately afterward (615.5)
+        for (effect, prevented) in &self.absorbed { game.absorbed(effect, *prevented); }
+        Ok(completed)
     }
 }
 

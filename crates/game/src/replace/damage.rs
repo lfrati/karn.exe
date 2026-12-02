@@ -57,6 +57,65 @@ fn same_recipient(s: &Selector, to: &[Selector]) -> bool {
     to.iter().any(|original| s.set == original.set)
 }
 
+/// How many counters a damage prevention removes from its permanent afterward (615.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Removed {
+    /// "remove a +1/+1 counter from it": one, however much is prevented
+    One,
+    /// "remove that many +1/+1 counters from it": as many as the damage prevented
+    ThatMany,
+}
+
+/// "If damage would be dealt to this creature[ while it has a +1/+1 counter on it], prevent
+/// that damage and remove a +1/+1 counter (or that many +1/+1 counters) from it", in one
+/// sentence or two. The permanent's own: of no other recipient, by any source.
+pub(super) fn absorb(a: &Ability) -> Option<Replacement> {
+    use ir::condition::{Condition, Predicate};
+    let Ability::Text(Effect(sentences)) = a else { return None };
+    let (statement, after) = match sentences.as_slice() {
+        [Sentence::Static(statement)] => (statement, None),
+        [Sentence::Static(statement), Sentence::Do(after)] => (statement, Some(after)),
+        _ => return None,
+    };
+    let Static::Replacement(r) = statement.as_ref() else { return None };
+    let event = r.single_event()?;
+    if r.next_time || r.this_turn || r.instead_first || event.counted() || event.during.is_some()
+        || event.condition.is_some() || event.cause.is_some() || event.nth_each_turn.is_some()
+        || event.except_nth_in_step.is_some() { return None; }
+    let [EventAction::IsDealtDamage { kind, excess: false, by }] = event.actions.as_slice() else { return None };
+    let this = |s: &Selector| unqualified(s) && s.quant == Quant::Definite(Ref::This);
+    let it = |s: &Selector| this(s) || same_source(s);
+    let [subject] = event.subjects.as_slice() else { return None };
+    if !by.is_empty() || !this(subject) { return None; }
+    // "while it has a +1/+1 counter on it"
+    let while_counter = match &r.while_ {
+        None => None,
+        Some(Condition::Is { what, pred: Predicate::Has(Filter::Atom(ir::Atom::Counters { kind: Some(kind), count: ir::Count::AtLeast(Amount::Const(1)) })), negated: false })
+            if it(what) => Some(kind.0.clone()),
+        Some(_) => return None,
+    };
+    let Substitute::Body(body) = &r.with else { return None };
+    let first = &body.first;
+    if !body.rest.is_empty() || first.subject.is_some() || first.may || first.also || first.first.may || !first.first.mods.is_empty() { return None; }
+    let Action::Prevent(prevention) = &first.first.action else { return None };
+    if *prevention != (ir::Prevention { amount: ir::Prevented::That, kind: ir::event::DamageKind::Any, to: None, by: None, to_or_by: false, this_turn: None }) { return None; }
+    let removal = match (first.rest.as_slice(), after) {
+        ([(ir::effect::Join::And, act)], None) => act,
+        ([], Some(after)) if after.rest.is_empty() && after.first.subject.is_none() && !after.first.may && !after.first.also
+            && after.first.rest.is_empty() => &after.first.first,
+        _ => return None,
+    };
+    if removal.may || !removal.mods.is_empty() { return None; }
+    let Action::RemoveCounters { count: ir::CounterCount::Exactly(count), kind: Some(counter), from: Some(from), among: false } = &removal.action else { return None };
+    if !it(from) { return None; }
+    let count = match count {
+        Amount::Const(1) => Removed::One,
+        Amount::That { many: true } => Removed::ThatMany,
+        _ => return None,
+    };
+    Some(Replacement::Absorb { kind: *kind, while_counter, counter: counter.0.clone(), count })
+}
+
 pub(super) fn compile(a: &Ability, support: &Support<'_>) -> Option<Res<Replacement>> {
     let Ability::Text(Effect(sentences)) = a else { return None };
     let [Sentence::Static(statement)] = sentences.as_slice() else { return None };

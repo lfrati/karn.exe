@@ -928,6 +928,7 @@ fn damage_option_display(g:&Game,offer:&game::operation::DamageOption)->Value {
         DamageOption::Protection{source,..}=>{v["name"]=json!("Protection");v["damage_source"]=json!(oid(*source));},
         DamageOption::Prevention{effect,source,..}=>{v["name"]=json!(g.obj(effect.source).chars.name);v["damage_source"]=json!(oid(*source));},
         DamageOption::Shield(id)=>{v["name"]=json!(g.obj(id.source).chars.name);v["remaining"]=json!(g.prevention_capacity(id.clone()));},
+        DamageOption::Absorb{effect,..}=>{v["name"]=json!(g.obj(effect.source).chars.name);},
     }
     v
 }
@@ -938,6 +939,7 @@ fn damage_option(offer:&game::operation::DamageOption)->Value {
         DamageOption::Protection{hit,..}=>json!({"kind":"protection","hit":hit}),
         DamageOption::Prevention{effect,hit,..}=>{let mut v=replacement(effect);v["kind"]=json!("prevent_all");v["hit"]=json!(hit);v},
         DamageOption::Shield(id)=>{let mut v=replacement(id);v["kind"]=json!("shield");v},
+        DamageOption::Absorb{effect,on}=>{let mut v=replacement(effect);v["kind"]=json!("prevent_and");v["on"]=target(on);v},
     }
 }
 fn read_damage_order(v:&Value,among:&[game::operation::DamageOption])->Result<Move,Error> {
