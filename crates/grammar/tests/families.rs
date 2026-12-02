@@ -1827,3 +1827,17 @@ fn r608_2c_three_moves_of_the_cards_looked_at() {
     let (_, printed) = read(text);
     assert_eq!(printed, text);
 }
+
+/// CR 701.13a: "exile one" after a look at cards names one of them, as "put one into your hand"
+/// does after its verb (Clone Shell; Vivien, Champion of the Wilds); "one" alone names nothing
+/// before a target.
+#[test]
+fn r701_13a_exile_one_of_the_cards_just_named() {
+    let text = "When ~ enters, look at the top four cards of your library, exile one face down, then put the rest on the bottom of your library in any order.";
+    let (_, printed) = read(text);
+    assert_eq!(printed, text);
+    let text = "Look at the top three cards of your library. Exile one face down and put the rest on the bottom of your library in any order.";
+    let (_, printed) = read(text);
+    assert_eq!(printed, text);
+    declines("Exile one target creature.");
+}

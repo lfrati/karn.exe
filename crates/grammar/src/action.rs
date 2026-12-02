@@ -616,7 +616,7 @@ fn build(form: Form, base: &P<Action>) -> P<Action> {
     // the slot of a role: several objects, or one noun phrase
     let what = |verb: Verb| slot(&object, verb, Role::What);
     let np = |verb: Verb, role: Role| slot_one(&s.selector, verb, role);
-    let moved = alt("moved", vec![slot(&from, Verb::Move, Role::What), lit("one").to(one_obj)]);
+    let moved = alt("moved", vec![slot(&from, Verb::Move, Role::What), lit("one").to(one_obj.clone())]);
     let zone_move = crate::zone_move::zone_move(form, &moved);
     let unattach = v("unattaches", "unattach").then_keep(&what(Verb::Unattach)).then(&lit("from").then_keep(&np(Verb::Unattach, Role::From)).opt()).map(
         |(what, from)| Some(Action::Unattach { what, from: from.map(Box::new) }),
@@ -627,7 +627,10 @@ fn build(form: Form, base: &P<Action>) -> P<Action> {
     );
     let sacrifice = verb_objects!("sacrifices", "sacrifice", object, Sacrifice);
     let discard = verb_objects!("discards", "discard", object, Discard);
-    let exile = verb_objects!("exiles", "exile", from, Exile);
+    // "look at the top four cards of your library, exile one face down" (Clone Shell): "one" of
+    // the cards just named, as after a move's verb
+    let exiled = alt("exiled", vec![from.clone(), lit("one").to(one_obj.clone())]);
+    let exile = verb_objects!("exiles", "exile", exiled, Exile);
     let tap = verb_objects!("taps", "tap", object, Tap);
     let untap = verb_objects!("untaps", "untap", object, Untap);
     let reveal = verb_objects!("reveals", "reveal", from, Reveal);
