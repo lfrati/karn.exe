@@ -90,6 +90,9 @@ pub trait Binding {
     /// "The chosen color" and its like: a slot of this execution or a linked cell (607.2d).
     fn scalar(&mut self, r: &UnresolvedRef) -> Res<Scalar>;
 
+    /// "Of the color of your choice": the value chosen as the act saying it resolves (608.2d).
+    fn of_choice(&mut self, _: ir::selector::Chosen) -> Res<Scalar> { unsupported("description: OfChoice") }
+
     /// "It", "that card", "that player": what an earlier instruction or the occurrence
     /// named. With no such context only the source and its controller can be said.
     fn subject(&mut self, s: &ir::Selector) -> Res<Subject> {
@@ -206,6 +209,7 @@ pub type Bind<'b> = &'b mut dyn Binding;
 pub(crate) struct ActorBinding<'a> { pub parent: &'a mut dyn Binding }
 impl Binding for ActorBinding<'_> {
     fn scalar(&mut self, r: &UnresolvedRef) -> Res<Scalar> { self.parent.scalar(r) }
+    fn of_choice(&mut self, chosen: ir::selector::Chosen) -> Res<Scalar> { self.parent.of_choice(chosen) }
     fn subject(&mut self, s: &ir::Selector) -> Res<Subject> {
         if s.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::That)) && s.set == ir::ObjectSet::of(ir::Domain::Player) && s.chooser.is_none() && s.random.is_none() {
             Ok(Subject::Actor)
@@ -218,6 +222,7 @@ impl Binding for ActorBinding<'_> {
 pub(crate) struct SourceBinding<'a> { pub parent: &'a mut dyn Binding, pub source: bool }
 impl Binding for SourceBinding<'_> {
     fn scalar(&mut self, r: &UnresolvedRef) -> Res<Scalar> { self.parent.scalar(r) }
+    fn of_choice(&mut self, chosen: ir::selector::Chosen) -> Res<Scalar> { self.parent.of_choice(chosen) }
     fn subject(&mut self, s: &ir::Selector) -> Res<Subject> {
         if self.source && s.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::It)) { Ok(Subject::Source) }
         else { self.parent.subject(s) }
@@ -764,6 +769,7 @@ impl Filter {
                     }
                     Atom::Chosen(scalar)
                 }
+                ir::Atom::OfChoice(chosen) => Atom::Chosen(bind.of_choice(*chosen)?),
                 ir::Atom::ThatName => {
                     let r = UnresolvedRef { expected: Kind::CardName, form: RefForm::Choice, qualifiers: Vec::new() };
                     let scalar = bind.scalar(&r)?;

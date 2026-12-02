@@ -254,6 +254,8 @@ struct Binder {
     found_waiting: bool,
     /// The players of the "for each player" the text is under.
     each: Option<Slot>,
+    /// What "of your choice" says, chosen as the act saying it resolves (608.2d).
+    of_choice: Vec<(ir::selector::Chosen, Scalar)>,
     /// Each of those players does the acts said under it, rather than the controller for them.
     each_does: bool,
     /// "For each opponent, you may create …": those of them the controller chose it is done for.
@@ -312,6 +314,10 @@ impl expr::Binding for Scoped<'_, '_> {
         self.binder.root_other(&root, self.support)
     }
     fn scalar(&mut self, r: &UnresolvedRef) -> Res<Scalar> { self.binder.scalar(r, self.support) }
+    fn of_choice(&mut self, chosen: ir::selector::Chosen) -> Res<Scalar> {
+        self.binder.of_choice.iter().rev().find(|(c, _)| *c == chosen).map(|(_, scalar)| scalar.clone())
+            .map_or_else(|| unsupported("description: OfChoice"), Ok)
+    }
     fn subject(&mut self, s: &Selector) -> Res<expr::Subject> {
         Ok(match self.amount_subject(s)? {
             expr::Subject::Local(slot) => expr::Subject::Local(self.binder.object(slot)),
@@ -1114,44 +1120,38 @@ fn choose_protection_color(e: &mut Emit, binder: &mut Binder, action: &Action) -
     }).collect()))
 }
 
-/// "Prevent all damage that sources of the color of your choice would deal this turn.": its
-/// controller chooses the value as it resolves, just before the effect begins (608.2d), and
-/// the description reads the chosen value. The prevention as it reads it, if it chooses one.
-fn choose_of_choice(e: &mut Emit, binder: &mut Binder, p: &ir::Prevention) -> Option<ir::Prevention> {
-    fn rewrite(filter: &mut ir::Filter, found: &mut Option<ir::selector::Chosen>) {
-        match filter {
-            ir::Filter::Atom(Atom::OfChoice(c)) if found.is_none_or(|f| f == *c) => {
-                let kind = match c {
-                    ir::selector::Chosen::Color => ir::reference::Kind::Color,
-                    ir::selector::Chosen::CreatureType => ir::reference::Kind::CreatureType,
-                    _ => return,
-                };
-                *found = Some(*c);
-                *filter = ir::Filter::Atom(Atom::Reference(ir::reference::UnresolvedRef::choice(kind)));
+/// "Destroy all creatures of the creature type of your choice", "Prevent all damage that
+/// sources of the color of your choice would deal this turn": the values "of your choice"
+/// the act says, of its clause's subject too where it is the clause's first act. Its
+/// controller chooses each as it resolves, just before the instruction is done (608.2d). A
+/// target's is chosen as it is announced (601.2c), which this is not.
+fn of_choice(clause: &Clause, act: &ir::effect::Act) -> Res<Vec<ir::selector::Chosen>> {
+    fn find(v: &serde_json::Value, target: bool, out: &mut Vec<ir::selector::Chosen>) -> Res<()> {
+        match v {
+            serde_json::Value::Object(m) => {
+                if let Some(serde_json::Value::String(c)) = m.get("OfChoice") {
+                    let chosen = match c.as_str() {
+                        "Color" => ir::selector::Chosen::Color,
+                        "CreatureType" => ir::selector::Chosen::CreatureType,
+                        _ => return unsupported("description: OfChoice"),
+                    };
+                    if target { return unsupported("description: OfChoice of a target, chosen as it is announced"); }
+                    if !out.contains(&chosen) { out.push(chosen); }
+                }
+                let target = target || m.get("quant").is_some_and(|q| q.get("Target").is_some());
+                m.values().try_for_each(|v| find(v, target, out))
             }
-            ir::Filter::Atom(_) => {}
-            ir::Filter::Not(inner) => rewrite(inner, found),
-            ir::Filter::All(parts) | ir::Filter::Any(parts) => parts.iter_mut().for_each(|f| rewrite(f, found)),
+            serde_json::Value::Array(items) => items.iter().try_for_each(|v| find(v, target, out)),
+            _ => Ok(()),
         }
     }
-    let mut p = p.clone();
-    let mut found = None;
-    for party in p.to.iter_mut().chain(p.by.iter_mut()) {
-        for who in &mut party.items {
-            match who {
-                ir::statics::Who::One(s) => rewrite(&mut s.set.filter, &mut found),
-                ir::statics::Who::Set(set) => rewrite(&mut set.filter, &mut found),
-            }
-        }
+    let mut out = Vec::new();
+    let json = |v: serde_json::Result<serde_json::Value>| v.map_err(|e| crate::Unsupported(format!("of your choice: {e}")));
+    if std::ptr::eq(act, &clause.first) && let Some(subject) = &clause.subject {
+        find(&json(serde_json::to_value(subject))?, false, &mut out)?;
     }
-    let kind: crate::binding::Domain = match found? {
-        ir::selector::Chosen::Color => Kind::Color.into(),
-        _ => Kind::CreatureType.into(),
-    };
-    let out = e.slot();
-    e.instrs.push(Instr::Choose { kind: kind.clone(), who: Who::Controller, out });
-    binder.scalars.push((out, kind.kind));
-    Some(p)
+    find(&json(serde_json::to_value(&act.action))?, false, &mut out)?;
+    Ok(out)
 }
 
 /// What "[do this] unless [a player does that]" asks of the player (118.12a): a cost of mana
@@ -4228,6 +4228,12 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             continue;
         }
         if !follows.is_empty() { return unsupported("delayed instruction: what follows it is not after a delayed return"); }
+        for chosen in of_choice(clause, act)? {
+            let kind = if chosen == ir::selector::Chosen::Color { Kind::Color } else { Kind::CreatureType };
+            let out = e.slot();
+            e.instrs.push(Instr::Choose { kind: kind.into(), who: Who::Controller, out });
+            binder.of_choice.push((chosen, Scalar::Local { slot: out, kind }));
+        }
         // "then you may tap or untap another target permanent": another than each target the
         // text named before it (Toils of Night and Day)
         e.relative_targets = match act.action {
@@ -5763,10 +5769,6 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 Some(action::Action::ExileUntil { objects })
             }
             Action::Prevent(p) => {
-                // "sources of the color of your choice": chosen as it resolves, just before
-                // the effect begins (608.2d)
-                let chosen = choose_of_choice(&mut e, &mut binder, p);
-                let p = chosen.as_ref().unwrap_or(p);
                 let mods = duration_mods(clause, act, &durations);
                 let turn = p.this_turn.is_some() || mods.iter().any(|m| matches!(m,
                     ir::effect::Modifier::Duration(ir::effect::Duration::ThisTurn)
