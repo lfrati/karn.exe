@@ -5590,7 +5590,41 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             }
             Action::Exile(objects) if until_source => {
                 moves = true;
-                Some(action::Action::ExileUntil { objects: e.objects(objects, support, &mut binder)? })
+                let objects = match objects.items.as_slice() {
+                    // "look at target opponent's hand. You may exile a nonland card from it until
+                    // …": one of the cards looked at, chosen by the one who looked, whether and
+                    // which one choice (608.2d)
+                    [s] if objects.conj == ir::Conj::And && mention(s).is_some() => {
+                        let mention = mention(s).expect("a mention");
+                        if mention.set.other || binder.each.is_some() || binder.actor.is_some() || !controller_only(clause.subject.as_ref()) {
+                            return unsupported("exile until: one of a group, chosen by the controller");
+                        }
+                        let set = binder.selection(&mention.set, support)?;
+                        e.unite(&mention.reference, &mut binder);
+                        let group = binder.resolve(&mention.reference)?;
+                        let (from, zone) = (group.slot, group.zone);
+                        let (pick, max) = match mention.taking {
+                            Taking::Exactly(count) if optional => {
+                                let (paid, possible) = (e.slot(), e.slot());
+                                binder.outcome = Some((action::Operand::Controller, paid, possible, e.instrs.len()));
+                                e.consented = true;
+                                (Pick::Optional { count, paid, possible }, count as u32)
+                            }
+                            Taking::Exactly(count) => (Pick::Exactly(count), count as u32),
+                            _ => return unsupported("exile until: a fixed number of a group"),
+                        };
+                        let out = e.slot();
+                        e.instrs.push(Instr::Select { from, set: set.into(), pick, chooser: Who::Controller, gate: None, still_in: zone.into(), out });
+                        binder.resolve(&mention.reference)?.taken.push(out);
+                        let subjects = e.slot();
+                        e.instrs.push(Instr::Subjects { cards: out, out: subjects, still_in: None });
+                        binder.result = Some((subjects, mention.set.clone(), max));
+                        binder.name(subjects, mention.set, (0, max), false);
+                        vec![action::Operand::Reference(subjects)]
+                    }
+                    _ => e.objects(objects, support, &mut binder)?,
+                };
+                Some(action::Action::ExileUntil { objects })
             }
             Action::Prevent(p) => {
                 let mods = duration_mods(clause, act, &durations);
