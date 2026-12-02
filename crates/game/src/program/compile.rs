@@ -1706,6 +1706,14 @@ fn text_steps<'a>(effect: &'a Effect, support: &Support<'_>) -> Res<Vec<TextStep
                 let (who, exiled) = crate::restrict::Rule::exiled_instead_of(rule).expect("read as one");
                 out.push(TextStep::ExiledInstead(who, exiled));
             }
+            // "Then discard a card unless you attacked this turn.": the instruction is done
+            // only if the condition doesn't hold as it is reached (608.2c)
+            Sentence::Static(rule) if matches!(rule.as_ref(), ir::statics::Static::Unless { .. }) => {
+                let ir::statics::Static::Unless { body, cond } = rule.as_ref() else { unreachable!("matched") };
+                out.extend([TextStep::If(cond, false), TextStep::EndIf, TextStep::Otherwise]);
+                walk_body(body, out)?;
+                out.push(TextStep::EndIf);
+            }
             Sentence::Static(rule) if matches!(rule.as_ref(), ir::statics::Static::KeywordCost { .. }) => {
                 let ir::statics::Static::KeywordCost { keyword, of } = rule.as_ref() else { unreachable!("matched") };
                 out.push(TextStep::KeywordCost(*keyword, of));

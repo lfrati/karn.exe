@@ -148,7 +148,7 @@ fn fixed_and_nonmana_echo_oracle_family_compiles_while_other_history_queries_sta
     // Uncited (implementation boundaries): only Echo's own-upkeep window is in this step.
     let other_window = CardDef::new("Other window", "{0}", "Creature", "At the beginning of your end step, if this permanent came under your control this turn, you gain 1 life.", Some((1, 1))).unwrap();
     crate::support::refused(game::play::check(&other_window).map_err(|why| why.0), "control acquisition:");
-    crate::support::refused(game::play::check(&oracle_read("Erg Raiders")).map_err(|why| why.0), "program: control flow not lowered");
+    crate::support::refused(game::play::check(&oracle_read("Erg Raiders")).map_err(|why| why.0), "control acquisition:");
 }
 
 #[test]
