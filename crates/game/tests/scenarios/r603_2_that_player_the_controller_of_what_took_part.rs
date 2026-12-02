@@ -51,3 +51,27 @@ fn r603_2_thunderbreak_regent_ignores_its_controllers_spells_and_other_targets()
         cite!(["603.2"]; case: spell; assert_eq!((t.g.players[0].life, t.g.players[1].life), (20, 20)));
     }
 }
+
+// Rules: 603.2, 119.3
+// Given: player 0's Ashenmoor Liege ("Whenever this creature becomes the target of a spell or
+// ability an opponent controls, that player loses 4 life.").
+// When: player 1 casts Lightning Bolt at it; player 0 casts Giant Growth at it.
+// Expect: player 1 loses 4 life, and the Liege (4/1) dies to the Bolt; Giant Growth triggers
+// nothing.
+#[test]
+fn r603_2_ashenmoor_liege_makes_the_opponent_whose_spell_targets_it_lose_4_life() {
+    // Uncited (admission): the engine runs the card of this test.
+    assert_eq!(game::play::check(&oracle("Ashenmoor Liege")).err().map(|u| u.0), None);
+    for (caster, spell, pool, life) in [(1, "Lightning Bolt", "R", 16), (0, "Giant Growth", "G", 20)] {
+        let mut t = Board::new(2).battlefield(0, &["Ashenmoor Liege"]).hand(caster, &[spell]).fill(10).build();
+        t.to_no_combat(0, Part::PrecombatMain);
+        let (card, liege) = (t.find_in(caster, Zone::Hand, spell), t.find_in_battlefield("Ashenmoor Liege"));
+        t.mana(caster, &format!("{{{pool}}}"));
+        if caster == 1 { t.g.act(0, Move::Pass).unwrap(); }
+        t.g.act(caster, paid(pool, Move::Cast { card, targets: vec![vec![Target::Object(liege)]] })).unwrap();
+        for _ in 0..4 { if t.g.stack.is_empty() { break; } t.pass_all(); }
+        cite!(["603.2", "119.3"]; case: spell; assert_eq!((t.g.players[0].life, t.g.players[1].life), (20, life)));
+        let zone = if caster == 1 { Zone::Graveyard } else { Zone::Battlefield };
+        t.expect().rules(["603.2"]).zone(0, zone, &["Ashenmoor Liege"]).check();
+    }
+}
