@@ -675,7 +675,7 @@ impl Filter {
                 ir::Atom::AbilityKind(ir::selector::AbilityKind::Triggered) => Atom::Ability { triggered: true },
                 ir::Atom::Reference(r) if r.form == RefForm::Choice && r.qualifiers.is_empty() => {
                     let scalar = bind.scalar(r)?;
-                    if !fits(r.expected, scalar.clone().kind()) || !matches!(scalar.clone().kind(), Kind::CardType | Kind::CreatureType | Kind::Color | Kind::CardName) {
+                    if !fits(r.expected, scalar.clone().kind()) || !matches!(scalar.clone().kind(), Kind::CardType | Kind::CreatureType | Kind::Color | Kind::CardName | Kind::Quality) {
                         return unsupported("choice reference: unsupported scalar constraint");
                     }
                     Atom::Chosen(scalar)
@@ -907,6 +907,8 @@ impl Filter {
                     Some(Value::CreatureType(t)) => card.subtypes().contains(t),
                     Some(Value::CardType(t)) => card.types().iter().any(|kind| kind.word() == t),
                     Some(Value::Color(c)) => card.colors().contains(c),
+                    Some(Value::Besides(crate::binding::Besides::Colorless)) => card.colors().is_empty(),
+                    Some(Value::Besides(crate::binding::Besides::Artifacts)) => card.is(ir::CardType::Artifact),
                     Some(Value::CardName(name)) => card.name().split(" // ").any(|part| part == name),
                     // an undefined choice describes nothing (607.5a)
                     _ => false,
@@ -1177,6 +1179,8 @@ impl Atom {
                     Some(Value::CreatureType(t)) => types().subtypes.contains(t),
                     Some(Value::CardType(t)) => types().types.iter().any(|kind| kind.word() == t),
                     Some(Value::Color(c)) => colors().colors.contains(c),
+                    Some(Value::Besides(crate::binding::Besides::Colorless)) => colors().colors.is_empty(),
+                    Some(Value::Besides(crate::binding::Besides::Artifacts)) => types().is(ir::CardType::Artifact),
                     Some(Value::CardName(name)) => ctx.name_of(game, o.id).split(" // ").any(|part| part == name),
                     // an undefined choice describes nothing (607.5a)
                     _ => false,

@@ -215,8 +215,8 @@ fn r702_16_what_protection_does_not_yet_say_stays_refused() {
     for (kind, text) in [
         ("Creature — Spirit", "Protection from the chosen color"),
         ("Creature — Spirit", "Protection from the chosen player"),
-        // "or" is a choice among the qualities made as an effect resolves
-        ("Instant", "Target creature gains protection from artifacts or from the color of your choice until end of turn."),
+        // "or" of two named qualities: nothing chooses between them
+        ("Instant", "Target creature gains protection from artifacts or from creatures until end of turn."),
         ("Creature — Spirit", "Protection from the card name of your choice"),
         ("Creature — Spirit", "Protection from the color of your choice"),
     ] {

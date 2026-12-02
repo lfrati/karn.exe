@@ -36,6 +36,24 @@ pub enum Value {
     BasicLandType(Subtype),
     /// A player chosen as a permanent entered (Black Vise, True-Name Nemesis).
     Player(PlayerId),
+    /// The quality other than a color a choice of [`Kind::Quality`] offers.
+    Besides(Besides),
+}
+
+/// What a protection grant offers besides the color of its controller's choice:
+/// "protection from colorless or from the color of your choice" (Giver of Runes), "… from
+/// artifacts or …" (Apostle's Blessing). Colorless is no color (105.2c); artifacts are of a
+/// card type, whatever their colors (702.16a).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Besides { Colorless, Artifacts }
+
+impl Besides {
+    pub fn word(self) -> &'static str {
+        match self { Besides::Colorless => "colorless", Besides::Artifacts => "artifacts" }
+    }
+    pub fn from_word(word: &str) -> Option<Besides> {
+        [Besides::Colorless, Besides::Artifacts].into_iter().find(|b| b.word() == word)
+    }
 }
 
 /// A completed destruction's original/LKI object and actual resulting incarnation (400.7).
@@ -51,17 +69,26 @@ pub struct Removal { pub from: crate::Target, pub kind: String, pub count: u32 }
 /// characteristics the card it names must have (201.4a): "choose a nonland card name"; of a
 /// player, whether it is one of the chooser's opponents ("choose an opponent").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Domain { pub kind: Kind, pub names: Names, pub opponent: bool }
+pub struct Domain { pub kind: Kind, pub names: Names, pub opponent: bool, pub besides: Option<Besides> }
 
 impl Domain {
+    /// A color, or this other quality ([`Kind::Quality`]).
+    pub fn quality(besides: Besides) -> Domain {
+        Domain { besides: Some(besides), ..Kind::Quality.into() }
+    }
+
     /// The decision that asks for a value of this domain.
     pub fn choice(self) -> crate::state::Choice {
-        if self.names == Names::ANY { crate::state::Choice::Value(self.kind) } else { crate::state::Choice::Name(self.names) }
+        match self.besides {
+            Some(besides) => crate::state::Choice::Quality(besides),
+            None if self.names == Names::ANY => crate::state::Choice::Value(self.kind),
+            None => crate::state::Choice::Name(self.names),
+        }
     }
 }
 
 impl From<Kind> for Domain {
-    fn from(kind: Kind) -> Self { Domain { kind, names: Names::ANY, opponent: false } }
+    fn from(kind: Kind) -> Self { Domain { kind, names: Names::ANY, opponent: false, besides: None } }
 }
 
 /// Which card names a choice of one may pick, by the card types and supertypes of the face
@@ -129,8 +156,9 @@ impl Names {
 /// Legal answers to a single value choice (105.1, 205.3m). Frame-only kinds have
 /// no finite choice domain and must not be used to ask this decision.
 pub fn options(domain: impl Into<Domain>) -> Vec<Value> {
-    let Domain { kind, names: within, .. } = domain.into();
+    let Domain { kind, names: within, besides, .. } = domain.into();
     match kind {
+        Kind::Quality => besides.map(Value::Besides).into_iter().chain(options(Kind::Color)).collect(),
         Kind::CardName => {
             let mut names: Vec<_> = oracle::names::all().iter().filter(|n| within.admits(n)).cloned().collect();
             names.sort();
@@ -145,8 +173,10 @@ pub fn options(domain: impl Into<Domain>) -> Vec<Value> {
     }
 }
 pub fn accepts(domain: impl Into<Domain>, value: &Value) -> bool {
-    let Domain { kind, names, .. } = domain.into();
+    let Domain { kind, names, besides, .. } = domain.into();
     match (kind, value) {
+        (Kind::Quality, Value::Color(_)) => true,
+        (Kind::Quality, Value::Besides(b)) => besides == Some(*b),
         (Kind::CardType, Value::CardType(t)) => ir::vocab::list("card types").contains(t),
         (Kind::CreatureType, Value::CreatureType(t)) => t.kind() == ir::vocab::SubtypeKind::Creature,
         (Kind::Color, Value::Color(_)) => true,
@@ -340,7 +370,7 @@ impl crate::retention::Trace for Value {
             Value::Destructions(results) => for result in results { visit(result.before); visit(result.after); },
             Value::Cards(cards) => cards.trace(visit),
             Value::Subjects(subjects) => subjects.trace(visit),
-            Value::Coin(_) | Value::Turn(_) | Value::CreatedTurns(_) | Value::Consent(_) | Value::Number(_) | Value::CardType(_) | Value::CreatureType(_) | Value::Color(_) | Value::CardName(_) | Value::BasicLandType(_) | Value::Player(_) => {},
+            Value::Coin(_) | Value::Turn(_) | Value::CreatedTurns(_) | Value::Consent(_) | Value::Number(_) | Value::CardType(_) | Value::CreatureType(_) | Value::Color(_) | Value::CardName(_) | Value::BasicLandType(_) | Value::Player(_) | Value::Besides(_) => {},
         }
     }
 }
@@ -353,7 +383,7 @@ impl crate::retention::Players for Value {
             Value::Subjects(subjects) => subjects.players(visit),
             Value::Player(player) => visit(*player),
             Value::Destructions(_) | Value::Cards(_) | Value::Turn(_) | Value::CreatedTurns(_) | Value::Consent(_) | Value::Number(_)
-            | Value::CardType(_) | Value::CreatureType(_) | Value::Color(_) | Value::CardName(_) | Value::BasicLandType(_) => {},
+            | Value::CardType(_) | Value::CreatureType(_) | Value::Color(_) | Value::CardName(_) | Value::BasicLandType(_) | Value::Besides(_) => {},
         }
     }
 }

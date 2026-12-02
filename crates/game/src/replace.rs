@@ -1077,7 +1077,7 @@ fn value_choice(rest: &Sentence) -> Option<crate::binding::Domain> {
         let player = ir::ObjectSet::of(ir::Domain::Player);
         let opponent = ir::ObjectSet { filter: ir::Filter::All(vec![ir::Filter::Atom(ir::Atom::Opponent)]), ..player.clone() };
         return (one.set == player || one.set == opponent)
-            .then(|| crate::binding::Domain { kind: Kind::Player, names: crate::binding::Names::ANY, opponent: one.set == opponent });
+            .then(|| crate::binding::Domain { kind: Kind::Player, names: crate::binding::Names::ANY, opponent: one.set == opponent, besides: None });
     }
     let ir::action::Choice::Value { kind, count: Amount::Const(1), random: false, .. } = choice else { return None };
     match kind {

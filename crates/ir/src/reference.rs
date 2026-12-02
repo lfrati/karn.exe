@@ -36,6 +36,9 @@ pub enum Kind {
     BasicLandType,
     /// A player chosen as a permanent enters: "choose a player", "choose an opponent".
     Player,
+    /// A quality chosen as an effect resolves: a color, or the one other quality the effect
+    /// names ("protection from colorless or from the color of your choice", 702.16a).
+    Quality,
 }
 
 /// How the text identifies an earlier value, independently of its eventual producer ID.

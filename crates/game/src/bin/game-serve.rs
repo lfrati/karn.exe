@@ -977,6 +977,7 @@ fn value_kind(kind: game::binding::Kind) -> &'static str {
         Kind::CardType => "card_type",
         Kind::BasicLandType => "basic_land_type",
         Kind::Player => "player",
+        Kind::Quality => "quality",
         Kind::Type => "type",
         Kind::Cards => "cards",
         Kind::Destructions => "destructions",
@@ -4153,6 +4154,7 @@ fn bound_value(value: &game::binding::Value) -> Value {
         Bound::Color(c) => json!({ "color": c.word() }),
         Bound::BasicLandType(t) => json!({ "basic_land_type": t.name() }),
         Bound::Player(p) => json!({ "player": p }),
+        Bound::Besides(b) => json!({ "quality": b.word() }),
         Bound::Consent(b) => json!({ "consent": b }),
         Bound::Number(n) => json!({ "number": n }),
         Bound::Cards(cards) => json!({ "cards": ids(cards) }),
@@ -4187,7 +4189,11 @@ fn read_bound_value(value: &Value) -> Result<game::binding::Value, String> {
         let answer = ir::Subtype::from_name(name).map(Bound::BasicLandType).ok_or_else(|| format!("{name} is no subtype"))?;
         return game::binding::accepts(game::binding::Kind::BasicLandType, &answer).then_some(answer).ok_or_else(|| format!("{name} is no basic land type (305.6)"));
     }
-    Err("choose a card_name, card_type, creature_type, color or basic_land_type value".into())
+    // "colorless" or "artifacts": what a protection choice offers besides a color
+    if let Some(name) = value.get("quality").and_then(Value::as_str) {
+        return game::binding::Besides::from_word(name).map(Bound::Besides).ok_or_else(|| format!("{name} is no quality offered besides a color (702.16a)"));
+    }
+    Err("choose a card_name, card_type, creature_type, color, basic_land_type or quality value".into())
 }
 
 #[cfg(test)]
@@ -4223,6 +4229,19 @@ mod value_choice_tests {
         ] {
             assert_eq!(read_bound_value(&invalid), Err(reason.into()));
         }
+    }
+
+    #[test]
+    fn r702_16a_a_quality_besides_a_color_round_trips() {
+        // "protection from colorless or from the color of your choice": six options
+        let options = game::binding::options(game::binding::Domain::quality(game::binding::Besides::Colorless));
+        assert_eq!(options.len(), 6);
+        for value in options {
+            assert_eq!(read_bound_value(&bound_value(&value)).unwrap(), value);
+        }
+        assert_eq!(bound_value(&game::binding::Value::Besides(game::binding::Besides::Artifacts)), json!({"quality":"artifacts"}));
+        assert_eq!(read_bound_value(&json!({"quality":"creatures"})), Err("creatures is no quality offered besides a color (702.16a)".into()));
+        assert_eq!(value_kind(game::binding::Kind::Quality), "quality");
     }
 
     #[test]

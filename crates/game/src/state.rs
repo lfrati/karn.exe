@@ -501,6 +501,9 @@ pub enum Choice {
     Value(crate::binding::Kind),
     /// A card name of a card with these characteristics (201.4a): "choose a nonland card name".
     Name(crate::binding::Names),
+    /// A color, or this other quality (608.2d): "protection from colorless or from the color
+    /// of your choice".
+    Quality(crate::binding::Besides),
     /// Inclusive voluntary numeric domain; never clamped by library size (121.3).
     Number { min: u32, max: u32 },
     /// Scry or surveil (701.22a, 701.25a): the player has looked at these cards, the top

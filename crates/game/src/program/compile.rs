@@ -1080,12 +1080,12 @@ fn player_grant(subject: Option<&Subject>, action: &Action) -> bool {
 /// color. The grant as it reads it, if it chooses one.
 fn choose_protection_color(e: &mut Emit, binder: &mut Binder, action: &Action) -> Option<Action> {
     let Action::Gains(granted) = action else { return None };
-    if !granted.iter().any(|g| matches!(g, ir::Granted::Keyword(k) if crate::protection::choice_of_color(k).is_some())) { return None; }
+    let kind = granted.iter().find_map(|g| match g { ir::Granted::Keyword(k) => crate::protection::choice_of_color(k).map(|(kind, _)| kind), _ => None })?;
     let out = e.slot();
-    e.instrs.push(Instr::Choose { kind: Kind::Color.into(), who: Who::Controller, out });
-    binder.scalars.push((out, Kind::Color));
+    e.instrs.push(Instr::Choose { kind, who: Who::Controller, out });
+    binder.scalars.push((out, kind.kind));
     Some(Action::Gains(granted.iter().map(|g| match g {
-        ir::Granted::Keyword(k) => ir::Granted::Keyword(Box::new(crate::protection::choice_of_color(k).unwrap_or_else(|| (**k).clone()))),
+        ir::Granted::Keyword(k) => ir::Granted::Keyword(Box::new(crate::protection::choice_of_color(k).map_or_else(|| (**k).clone(), |(_, k)| k))),
         other => other.clone(),
     }).collect()))
 }
@@ -1720,7 +1720,7 @@ pub(crate) fn scalar_choice(choice: &ir::action::Choice) -> Res<crate::binding::
         return unsupported("choice: unsupported cardinality, randomness or value domain");
     };
     if let ir::action::ValueKind::CardName(set) = kind {
-        return Ok(crate::binding::Domain { kind: Kind::CardName, names: crate::binding::Names::compile(set, except)?, opponent: false });
+        return Ok(crate::binding::Domain { kind: Kind::CardName, names: crate::binding::Names::compile(set, except)?, opponent: false, besides: None });
     }
     if !except.is_empty() { return unsupported("choice: restricted value domain"); }
     match kind {

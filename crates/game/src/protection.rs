@@ -54,17 +54,36 @@ pub(crate) fn known(item: &KeywordInstance) -> bool {
             }))
 }
 
-/// "Protection from the color of your choice" said by a resolving effect: the keyword with
-/// that quality as "the chosen color", for the color its controller chooses as it resolves,
-/// just before it applies. None if it says no such quality.
-pub(crate) fn choice_of_color(item: &KeywordInstance) -> Option<KeywordInstance> {
+/// "Protection from the color of your choice" said by a resolving effect: what its controller
+/// chooses as it resolves, just before it applies, and the keyword reading that choice; None
+/// if it says no such quality. "From colorless or from the color of your choice", "from
+/// artifacts or …" is one choice of either quality (608.2d; Jeweled Spirit ruling: "You choose
+/// the color (or artifacts) on resolution").
+pub(crate) fn choice_of_color(item: &KeywordInstance) -> Option<(crate::binding::Domain, KeywordInstance)> {
     let KeywordParam::Protection(qualities) = &item.param else { return None };
     if item.keyword.name() != "Protection" || !qualities.items.contains(&Quality::ColorOfChoice) { return None; }
     let mut chosen = qualities.clone();
-    for q in &mut chosen.items {
-        if *q == Quality::ColorOfChoice { *q = Quality::ChosenColor; }
-    }
-    Some(KeywordInstance { keyword: item.keyword, param: KeywordParam::Protection(chosen) })
+    let domain = match (qualities.conj, qualities.items.as_slice()) {
+        (ir::Conj::Or, [other, Quality::ColorOfChoice]) => {
+            let besides = match other {
+                Quality::Filter(Filter::Atom(Atom::Colorless)) => crate::binding::Besides::Colorless,
+                Quality::Set(set) if of_kind(set) && matches!(&set.filter, Filter::All(parts) if matches!(parts.as_slice(), [Filter::Atom(Atom::Type(ir::CardType::Artifact))]))
+                    => crate::binding::Besides::Artifacts,
+                _ => return None,
+            };
+            let quality = ir::reference::UnresolvedRef::choice(ir::reference::Kind::Quality);
+            chosen = ir::action::Coord { items: vec![Quality::Filter(Filter::Atom(Atom::Reference(quality)))], conj: ir::Conj::And };
+            crate::binding::Domain::quality(besides)
+        }
+        (ir::Conj::Or, _) => return None,
+        _ => {
+            for q in &mut chosen.items {
+                if *q == Quality::ColorOfChoice { *q = Quality::ChosenColor; }
+            }
+            crate::binding::Kind::Color.into()
+        }
+    };
+    Some((domain, KeywordInstance { keyword: item.keyword, param: KeywordParam::Protection(chosen) }))
 }
 
 /// One quality (702.16a), lowered.

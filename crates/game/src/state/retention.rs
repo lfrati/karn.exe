@@ -251,7 +251,7 @@ impl Trace for Choice {
             Choice::CostOrder { source, .. } => source.trace(visit),
             Choice::Alternative { among, .. } => { for option in among { match &option.body { super::ActionOptionBody::Objects { among, .. } => among.trace(visit), super::ActionOptionBody::Counters { on,.. } => on.trace(visit), _ => {} } } },
             Choice::LibraryDestination { cards, .. } => cards.trace(visit),
-            Choice::CoinCall | Choice::May { .. } | Choice::Mana { .. } | Choice::Value(_) | Choice::Name(_) | Choice::Number { .. } | Choice::Player { .. } | Choice::Skip { .. } => {},
+            Choice::CoinCall | Choice::May { .. } | Choice::Mana { .. } | Choice::Value(_) | Choice::Name(_) | Choice::Quality(_) | Choice::Number { .. } | Choice::Player { .. } | Choice::Skip { .. } => {},
         }
     }
 }
