@@ -1923,3 +1923,15 @@ fn r603_4_cast_both_of_two_spells_this_turn() {
     let (_, printed) = read("At the beginning of each end step, if you've cast both a creature spell and a noncreature spell this turn, create a Clue token, a Food token, and a Treasure token.");
     assert_eq!(printed, "At the beginning of each end step, if you've cast a creature spell this turn and you've cast a noncreature spell this turn, create a Clue token, a Food token, and a Treasure token.");
 }
+
+/// CR 400.1, 406.1: "from your graveyard or from exile" (Squee, the Immortal, Mister Immortal):
+/// either zone, the owner said of the first.
+#[test]
+fn r400_1_from_your_graveyard_or_from_exile() {
+    for text in [
+        "You may cast ~ from your graveyard or from exile.",
+        "{2}{G}: Return ~ from your graveyard or from exile to the battlefield tapped.",
+    ] {
+        assert_eq!(read(text).1, text);
+    }
+}

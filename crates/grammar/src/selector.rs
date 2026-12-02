@@ -2503,6 +2503,18 @@ fn zone_spec(prep: ZonePrep, player_sg: &P<Selector>) -> P<ZoneSpec> {
                 _ => None,
             },
         );
+    // "from your graveyard or from exile" (Squee, the Immortal): the owner's zone, or exile
+    let or_exile_owned = lit(p)
+        .then_keep(&owner)
+        .then(&zone_noun(Number::Sg))
+        .skip(&lit(&format!("or {p} exile")))
+        .map(
+            |(o, z)| (z != Zone::Exile).then(|| ZoneSpec { zones: ir::Coord { items: vec![z, Zone::Exile], conj: ir::Conj::Or }, owner: Some(Box::new(o)), slice: None }),
+            |zs: &ZoneSpec| match (zs.zones.items.as_slice(), &zs.owner, &zs.slice) {
+                ([z, Zone::Exile], Some(o), None) if zs.zones.conj == ir::Conj::Or && *z != Zone::Exile => Some(((**o).clone(), *z)),
+                _ => None,
+            },
+        );
     let exile_and = shared_and(Zone::Exile, "exile");
     let command_and = shared_and(Zone::Command, "the command zone");
     // "in each graveyard" names the same cards as "in all graveyards"
@@ -2524,6 +2536,7 @@ fn zone_spec(prep: ZonePrep, player_sg: &P<Selector>) -> P<ZoneSpec> {
     ]).to(or_exile_spec);
     let mut v = vec![
         or_exile,
+        or_exile_owned,
         exile_and,
         command_and,
         owned,
