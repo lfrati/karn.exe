@@ -26,6 +26,10 @@ pub enum Input {
     Gift,
     /// Successful tapping resources of this spell, independent of mana production.
     Convoked,
+    /// What the spell or ability at that argument targets that its description says it does:
+    /// "those creatures" of "whenever you cast a spell that targets one or more creatures"
+    /// (115.9b).
+    Targeted(usize),
 }
 
 /// How the text names a participant, which decides what a later "that creature" or "that
@@ -111,6 +115,15 @@ fn maximum<'a>(selectors: impl IntoIterator<Item = &'a Selector>) -> u32 {
 }
 
 fn players(s: &Selector) -> Option<bool> { ir::lexicon::denotes_players(s) }
+
+/// What a spell or ability is said to target: "a spell that targets a creature".
+fn targets_described(set: &ir::ObjectSet) -> Option<&[Selector]> {
+    if !matches!(set.domain, ir::Domain::Spell | ir::Domain::Ability) { return None; }
+    conjuncts(&set.filter).into_iter().find_map(|part| match part {
+        ir::Filter::Atom(ir::Atom::Targets { what, only: false }) => Some(what.items.as_slice()),
+        _ => None,
+    })
+}
 fn alternatives<'a>(ss: impl IntoIterator<Item = &'a Selector>) -> Option<bool> {
     let mut ss = ss.into_iter();
     let first = players(ss.next()?)?;
@@ -165,6 +178,13 @@ fn event(pattern: &ir::EventPattern) -> Vec<Producer> {
                 let max = if actions.iter().any(|a| a[at].2) { u32::MAX } else { maximum(said.iter().copied()) };
                 result.push(Producer { input: Input::Argument(at), paid_by: None, players, max, standing: standing(said.iter().copied()),
                     said: !said.is_empty(), described: said.iter().map(|s| s.set.clone()).collect() });
+                // "a spell that targets one or more creatures": the creatures it targets, however
+                // many, as each alternative describes them
+                let targeted: Option<Vec<&Selector>> = said.iter().map(|s| targets_described(&s.set)).collect::<Option<Vec<_>>>().map(|v| v.into_iter().flatten().collect());
+                if let Some(targeted) = targeted && actions.len() == 1 && !targeted.is_empty() && let Some(players) = alternatives(targeted.iter().copied()) {
+                    result.push(Producer { input: Input::Targeted(at), paid_by: None, players, max: u32::MAX, standing: Standing::Introduced,
+                        said: true, described: targeted.iter().map(|s| s.set.clone()).collect() });
+                }
             }
         }
     }
@@ -311,6 +331,8 @@ pub(super) fn find(support: &Support<'_>, selector: &Selector) -> Res<Option<Inp
     narrow(&mut candidates, &|p| p.said);
     let best = candidates.iter().map(|p| p.standing).max();
     narrow(&mut candidates, &|p| Some(p.standing) == best);
+    // "that spell" is the spell, "those creatures" what it targets: the noun's own kind
+    if candidates.len() > 1 { narrow(&mut candidates, &|p| p.described.iter().any(|d| d.domain == selector.set.domain)); }
     if candidates.len() > 1 { narrow(&mut candidates, &|p| p.named_by(&selector.set)); }
     match candidates.as_slice() {
         [one] => Ok(Some(one.input)),

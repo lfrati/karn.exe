@@ -661,13 +661,24 @@ impl Filter {
                 ir::Atom::Most{stat,least,among:Some(among),..} => Atom::Most{stat:Stat::compile(*stat,"extrema description")?,least:*least,among:Box::new(Set::compile(among,support,bind)?)},
                 ir::Atom::Most{among:None,..} => return unsupported("extrema description: an explicit comparison set is required"),
                 ir::Atom::TargetCount(Count::Exactly(ir::Amount::Const(n)) | Count::Precisely(ir::Amount::Const(n))) => Atom::TargetCount(*n),
+                // "a spell that targets this creature", "… that targets you or a creature you
+                // control", "… that targets one or more permanents you don't control": one of its
+                // targets is the one named, or one so described (115.9b)
                 ir::Atom::Targets { what, only } => {
+                    let one = |q: &Quant| matches!(q, Quant::Indefinite(Count::Exactly(ir::Amount::Const(1)) | Count::AtLeast(ir::Amount::Const(1))));
                     if *only || what.items.is_empty() || (what.items.len() > 1 && what.conj != ir::Conj::Or)
-                        || what.items.iter().any(|s| s.quant != Quant::Indefinite(Count::Exactly(ir::Amount::Const(1)))
+                        || what.items.iter().any(|s| !(one(&s.quant) || matches!(s.quant, Quant::Definite(_)))
                             || s.chooser.is_some() || s.random.is_some()) {
                         return unsupported("target description: singular existential alternatives required (115.9b)");
                     }
-                    Atom::Targets(what.items.iter().map(|s| Set::compile(&s.set, support, bind)).collect::<Res<_>>()?)
+                    Atom::Targets(what.items.iter().map(|s| {
+                        let mut set = Set::compile(&s.set, support, &mut *bind)?;
+                        if matches!(s.quant, Quant::Definite(_)) {
+                            let named = Filter::Atom(Atom::Is(Subject::comparison(s, &mut *bind)?));
+                            set.filter = Filter::All(vec![std::mem::replace(&mut set.filter, Filter::All(Vec::new())), named]);
+                        }
+                        Ok(set)
+                    }).collect::<Res<_>>()?)
                 }
                 ir::Atom::MostOf { measure, least, tied } if matches!(measure.as_ref(), ir::condition::Measure::Life) =>
                     Atom::MostLife { least: *least, tied: *tied, opponents: false },
@@ -1597,6 +1608,24 @@ impl Set {
             Domain::Union(parts) => parts.iter().any(Self::off_battlefield_cards),
             Domain::Sorts { .. } => false,
         }
+    }
+
+    /// "Those creatures" of "a spell that targets one or more creatures": what that spell
+    /// targets that the description says it targets, as each is now (115.9b). None where the
+    /// set does not say what it targets.
+    pub(crate) fn targeted(&self, game: &Game, ctx: &Ctx, t: Target) -> Option<Vec<Target>> {
+        let Target::Object(o) = t else { return None };
+        let sets = match &self.filter {
+            Filter::Atom(Atom::Targets(sets)) => sets,
+            Filter::All(parts) => parts.iter().find_map(|p| if let Filter::Atom(Atom::Targets(sets)) = p { Some(sets) } else { None })?,
+            _ => return None,
+        };
+        let current = Ctx { was: None, ..ctx.clone() };
+        let mut found = Vec::new();
+        for target in game.obj(o).targets.iter().flatten() {
+            if !found.contains(target) && sets.iter().any(|set| set.contains(game, &current, &NoLocals, *target)) { found.push(*target); }
+        }
+        Some(found)
     }
 
     /// Is this object or player one the set describes?

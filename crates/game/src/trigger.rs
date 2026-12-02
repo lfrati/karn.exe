@@ -671,6 +671,7 @@ impl Action {
             Some(attacking) => Some(attacking.declared(game, ctx, f)?),
         };
         let mut filled = Vec::with_capacity(self.arguments.len());
+        let mut targeted = Vec::new();
         for (role, alternatives) in &self.arguments {
             if alternatives.is_empty() { filled.push(None); continue; }
             if *role == Role::What && alternatives.iter().any(|noun| matches!(noun, Noun::Activation(_))) {
@@ -680,9 +681,8 @@ impl Action {
                 continue;
             }
             let t = f.role(*role).or(if *role == Role::By { f.doer } else { None })?;
-            if !alternatives.iter().any(|noun| noun.is(game, ctx, t)) {
-                return None;
-            }
+            let Some(noun) = alternatives.iter().find(|noun| noun.is(game, ctx, t)) else { return None };
+            if let Noun::Described(set) = noun && let Some(those) = set.targeted(game, ctx, t) { targeted.push((filled.len(), those)); }
             filled.push(Some(t));
         }
         // the subject: who did it, or what it happened to; none named in the passive
@@ -708,7 +708,7 @@ impl Action {
             if *together || *last { 1 } else { *count }
         } else { 1 };
         let said = filled.len();
-        Some(Matched { subject, participants: filled, times, group: group.flatten(), action: 0, said })
+        Some(Matched { subject, participants: filled, times, group: group.flatten(), targeted, action: 0, said })
     }
 }
 
@@ -974,7 +974,7 @@ impl Pattern {
                 None => f.role(Role::By).or(f.doer),
                 Some(r) => f.role(*r),
             }));
-            return Some(Matched { subject: matched.subject.filter(|_| subject_named), participants, times: matched.times, group: matched.group, action, said: matched.said });
+            return Some(Matched { subject: matched.subject.filter(|_| subject_named), participants, times: matched.times, group: matched.group, targeted: matched.targeted, action, said: matched.said });
         }
         None
     }
@@ -1077,7 +1077,7 @@ impl Watch {
                 let (Some((kind, count)), Some(before)) = (f.counters.as_ref(), f.had) else { return None };
                 if f.verb != Verb::PutCounters || kind != "lore" || f.role(Role::On) != ctx.source.map(Target::Object) { return None; }
                 let reached = chapters.iter().filter(|n| before < **n && before + count >= **n).count() as u32;
-                (reached > 0).then(|| Matched { subject: ctx.source.map(Target::Object), participants: Vec::new(), times: reached, group: None, action: 0, said: 0 })
+                (reached > 0).then(|| Matched { subject: ctx.source.map(Target::Object), participants: Vec::new(), times: reached, group: None, targeted: Vec::new(), action: 0, said: 0 })
             }
             Watch::Step { .. } | Watch::State { .. } => None,
         }
@@ -1331,6 +1331,9 @@ pub(crate) struct Matched {
     times: u32,
     /// The attackers counted ([`Attacking::With`]): the participant at that place, all of them.
     group: Option<(usize, Vec<Target>)>,
+    /// What the spell or ability at each argument targets that its description says it does
+    /// (115.9b).
+    targeted: Vec<(usize, Vec<Target>)>,
     /// Of a pattern's actions, which one it matched, and how many of the participants are
     /// what the phrase said; the rest are what it left unsaid.
     action: usize,
@@ -1356,7 +1359,7 @@ pub(crate) fn intervening_if(a: &Ability) -> Option<&Condition> {
 /// ([`crate::program::input`]): the subject, and each other participant by its place in the
 /// action that matched.
 fn bound_of(game: &Game, matched: Matched, f: &Fact) -> Bound {
-    let Matched { subject, participants, group, .. } = matched;
+    let Matched { subject, participants, group, targeted, .. } = matched;
     debug_assert_eq!(f.amount.is_some(), !f.excess && has_amount(f.verb), "the event must supply the quantity its schema promises");
     // what the check before a card is cast counted on is there
     debug_assert!(
@@ -1375,6 +1378,7 @@ fn bound_of(game: &Game, matched: Matched, f: &Fact) -> Bound {
         if let Some(participant) = participant { bound.inputs.push((Input::Argument(at), vec![participant])); }
     }
     if let Some((at, those)) = group { bound.inputs.push((Input::Argument(at), those)); }
+    for (at, those) in targeted { bound.inputs.push((Input::Targeted(at), those)); }
     // what the event moved is named as it last was (603.10a), and the ability can find the
     // new object it became where it went (400.7e)
     if let Some(was) = f.was
