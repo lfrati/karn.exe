@@ -2374,20 +2374,7 @@ impl Emit {
             // together say what it can be; other alternatives are not followed here.
             Quant::Definite(Ref::Either(items)) => {
                 let refused = || unsupported("either player: the player or the controller of one named target");
-                let that = |s: &Selector| matches!(s.quant, Quant::Definite(Ref::Anaphor(ir::Anaphor::That))) && s.chooser.is_none() && s.random.is_none();
-                let plain = |set: &ObjectSet| set.controller.is_none() && set.owner.is_none() && set.caster.is_none() && set.zone.is_none() && !set.other;
-                let object = match items.as_slice() {
-                    [a, b] | [b, a] if that(a) && a.set == ObjectSet::of(Domain::Player) && b.set == ObjectSet::of(Domain::Player)
-                        && b.chooser.is_none() && b.random.is_none() => match &b.quant {
-                        Quant::Definite(Ref::ControllerOf(of)) if that(of) && plain(&of.set) && kinds(&of.set) == (false, true) => Some(of.set.clone()),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                let Some(object) = object else { return refused() };
-                // the one antecedent both alternatives name: "that player or permanent"
-                let mixed = Selector::new(Quant::Definite(Ref::Anaphor(ir::Anaphor::That)),
-                    ObjectSet::of(Domain::Union(vec![ObjectSet::of(Domain::Player), object.clone()])));
+                let Some((object, mixed)) = expr::either_one(items) else { return refused() };
                 let Operand::Reference(one) = self.operand_scoped(&mixed, support, binder, dealer)? else { return refused() };
                 let Some(named) = binder.subjects.iter().find(|n| (n.slot == one || n.object == Some(one)) && n.bounds.1 <= 1) else { return refused() };
                 // every object the target can be is one "that permanent" names: not a

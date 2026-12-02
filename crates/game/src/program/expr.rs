@@ -284,7 +284,17 @@ impl Subject {
             return Ok(Subject::Commanders(Box::new(Self::compile_read(&owner.who,bind,amount)?)));
         }
         match &s.quant {
-            Quant::Definite(Ref::Either(items)) => Ok(Subject::Union(items.iter().map(|s|Self::compile_read(s,bind,amount)).collect::<Res<_>>()?)),
+            // "each creature that player or that planeswalker's controller controls": the
+            // player, or the controller of the object, that one target is (115.4)
+            Quant::Definite(Ref::Either(items)) => {
+                let each = items.iter().map(|s|Self::compile_read(s,bind,amount)).collect::<Res<_>>();
+                // where neither alternative is bound alone, the one target both name
+                if each.is_err() && let Some((_, mixed)) = either_one(items)
+                    && let Ok(one) = if amount { bind.amount_subject(&mixed) } else { bind.subject(&mixed) } {
+                    return Ok(Subject::ControllerOf(Box::new(one)));
+                }
+                Ok(Subject::Union(each?))
+            }
             Quant::Definite(Ref::This | Ref::You) => Subject::fixed(s),
             Quant::Definite(Ref::AttachedTo(_)) => Ok(Subject::Attached),
             Quant::Definite(Ref::DefendingPlayer) if s.set == ir::ObjectSet::of(ir::Domain::Player) && s.chooser.is_none() && s.random.is_none() => bind.defending_player(),
@@ -409,6 +419,27 @@ impl Locals for ObjectActor<'_> {
     fn actor(&self) -> Option<PlayerId> { self.parent.actor() }
     fn object_actor(&self) -> Option<ObjId> { Some(self.source) }
     fn targets(&self, group: usize) -> Option<&[Target]> { self.parent.targets(group) }
+}
+
+/// "that player or that planeswalker's controller", "that player or that permanent's
+/// controller": the two alternatives name one antecedent, a player or an object of the
+/// described kind. That kind, and the one antecedent, "that player or permanent".
+pub(crate) fn either_one(items: &[ir::Selector]) -> Option<(ir::ObjectSet, ir::Selector)> {
+    use ir::{Domain, ObjectSet};
+    let that = |s: &ir::Selector| matches!(s.quant, Quant::Definite(Ref::Anaphor(ir::Anaphor::That))) && s.chooser.is_none() && s.random.is_none();
+    let plain = |set: &ObjectSet| set.controller.is_none() && set.owner.is_none() && set.caster.is_none() && set.zone.is_none() && !set.other;
+    let objects_only = |set: &ObjectSet| { let p = set.possibilities(); !p.is_empty() && p.iter().all(|p| p.domain.sort != ir::Sort::Player) };
+    let object = match items {
+        [a, b] | [b, a] if that(a) && a.set == ObjectSet::of(Domain::Player) && b.set == ObjectSet::of(Domain::Player)
+            && b.chooser.is_none() && b.random.is_none() => match &b.quant {
+            Quant::Definite(Ref::ControllerOf(of)) if that(of) && plain(&of.set) && objects_only(&of.set) => of.set.clone(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let mixed = ir::Selector::new(Quant::Definite(Ref::Anaphor(ir::Anaphor::That)),
+        ObjectSet::of(Domain::Union(vec![ObjectSet::of(Domain::Player), object.clone()])));
+    Some((object, mixed))
 }
 
 /// Binding through the definition's links alone, for text with no local producer in scope.
