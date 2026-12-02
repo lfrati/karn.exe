@@ -6432,7 +6432,11 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 || binder.condition_amount.is_some()
                 && matches!(spec, ir::mana::ManaSpec::AmountOf { amount: Amount::That { many: false }, .. }) {
                 mana::Production::compile_bound(spec, support, &mut binder.scope(support))?
-            } else { mana::Production::compile(spec, support)? };
+            } else {
+                // "add an amount of {C} equal to that spell's mana value": what an earlier
+                // instruction of this text names, where nothing with no context says it
+                mana::Production::compile(spec, support).or_else(|e| mana::Production::compile_bound(spec, support, &mut binder.scope(support)).map_err(|_| e))?
+            };
             if let Some(n) = each { production = production.each(quantity(n, support, &binder)?)?; }
             if let Some(rider) = crate::mana::spend_only(effect) { production = production.spend_only(rider, support)?; }
             if non_generic { production = production.non_generic()?; }
