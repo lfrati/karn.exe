@@ -82,7 +82,13 @@ fn main() -> ExitCode {
             .par_iter()
             .map(|f| {
                 let whole = matches!(f.layout.as_str(), "split" | "adventure" | "prepare");
-                match if whole { CardDef::from_faces(&catalog[f.name.as_str()]) } else { CardDef::from_face(f) } {
+                // a transforming card's back face is checked as the back of its card, which
+                // gives it what it has from the front: its mana value (712.8e), and so a
+                // planeswalker back face's loyalty from the counters it keeps (712.18); read
+                // alone when its card is not read, as is reported of its front
+                let back = (f.layout == "transform" && f.face == 1).then(|| CardDef::from_faces(&catalog[f.name.as_str()]).ok()
+                    .and_then(|card| card.back().cloned())).flatten();
+                match if whole { CardDef::from_faces(&catalog[f.name.as_str()]) } else if let Some(back) = back { Ok(back) } else { CardDef::from_face(f) } {
                     Err(e) => {
                         let read: &[&corpus::Face] = if whole { &catalog[f.name.as_str()] } else { std::slice::from_ref(&f) };
                         let unread = read.iter().flat_map(|g| CardDef::unread_face(g).into_iter().map(|b| (whole.then_some(g.face), b))).collect();

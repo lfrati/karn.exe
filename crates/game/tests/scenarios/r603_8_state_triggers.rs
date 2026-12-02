@@ -13,14 +13,15 @@ const OGRE: usize = 5;
 const SENTRY: usize = 6;
 const CURSE: usize = 7;
 
-const RELENTLESS: &str = "When Garruk has two or fewer loyalty counters on him, transform him.\n0: Garruk deals 3 damage to target creature. That creature deals damage equal to its power to him.\n0: Create a 2/2 green Wolf creature token.";
-const VEIL_CURSED: &str = "+1: Create a 1/1 black Wolf creature token with deathtouch.\n−1: Sacrifice a creature. If you do, search your library for a creature card, reveal it, put it into your hand, then shuffle.\n−3: Creatures you control gain trample and get +X/+X until end of turn, where X is the number of creature cards in your graveyard.";
-
+/// Garruk Relentless ({3}{G}, loyalty 3): "When Garruk has two or fewer loyalty counters on
+/// him, transform him." and two 0 abilities; Garruk, the Veil-Cursed: "+1: Create a 1/1 black
+/// Wolf creature token with deathtouch." and a −1 and a −3.
 fn game() -> Game {
-    let front = CardDef::planeswalker("Garruk Relentless", "{3}{G}", "Legendary Planeswalker — Garruk", RELENTLESS, 3).unwrap();
-    let back = CardDef::new("Garruk, the Veil-Cursed", "", "Legendary Planeswalker — Garruk", VEIL_CURSED, None).unwrap();
+    // the printed card, whose back face has no printed loyalty (306.5b): it only ever
+    // arrives by transforming, with the counters it had (712.18)
+    let garruk = crate::support::oracle("Garruk Relentless // Garruk, the Veil-Cursed");
     let defs = vec![
-        CardDef::transforming(front, back).unwrap(),
+        garruk,
         CardDef::new("Bear", "{1}{G}", "Creature — Bear", "", Some((2, 2))).unwrap(),
         CardDef::new("Serpent", "{U}", "Creature — Serpent", "When you control no Islands, sacrifice this creature.", Some((5, 5))).unwrap(),
         CardDef::new("Island", "", "Basic Land — Island", "", None).unwrap(),
