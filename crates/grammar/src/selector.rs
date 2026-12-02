@@ -1862,12 +1862,13 @@ fn shares(n: Number, sel: &P<Selector>) -> P<Filter> {
                 _ => None,
             },
         );
-    // "Choose target permanent an opponent controls. Search that player's library for a card
-    // with the same name" (Mimeofacture): the comparand left unsaid is the permanent the text
-    // spoke of, "with the same name as that permanent", as it prints
-    let that_permanent = Selector::new(Quant::Definite(Ref::Anaphor(Anaphor::That)), ObjectSet::of(Domain::Permanent));
+    // "Search that player's library for a card with the same name" (Mimeofacture), "counter it
+    // if a card with the same name is in a graveyard" (Bazaar of Wonders): the comparand left
+    // unsaid is what the sentence is about, the target permanent or the spell: "with the same
+    // name as it", as it prints
+    let it = Selector::new(Quant::Definite(Ref::Anaphor(Anaphor::It)), ObjectSet::of(Domain::Object));
     let elided = lit("with the same name").map(
-        move |()| sg.then(|| Filter::Atom(Atom::Shares { what: Characteristic::Name, with: Box::new(that_permanent.clone()) })),
+        move |()| sg.then(|| Filter::Atom(Atom::Shares { what: Characteristic::Name, with: Box::new(it.clone()) })),
         |_: &Filter| None,
     ).alias();
     alt("shares", vec![positive, negative, different, elided])

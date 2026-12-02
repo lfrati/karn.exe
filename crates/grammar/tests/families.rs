@@ -1870,10 +1870,26 @@ fn r118_12a_a_payment_of_mana_and_life() {
     assert_eq!(printed, "Whenever ~ or another Elf you control dies, you may pay {1} and pay 1 life. If you do, draw a card.");
 }
 
-/// CR 201.4, 701.23a: "a card with the same name" (Mimeofacture), its comparand unsaid, is
-/// compared with the permanent the text spoke of, as "with the same name as that permanent".
+/// CR 201.4, 701.23a: "a card with the same name", its comparand unsaid, is compared with what
+/// the sentence is about, "with the same name as it": the target permanent (Mimeofacture,
+/// Winnow), the spell (Bazaar of Wonders), never a permanent the spell isn't.
 #[test]
-fn r201_4_with_the_same_name_as_the_permanent_spoken_of() {
-    let (_, printed) = read("Choose target permanent an opponent controls. Search that player's library for a card with the same name and put it onto the battlefield under your control. Then that player shuffles.");
-    assert_eq!(printed, "Choose target permanent an opponent controls. Search that player's library for a card with the same name as that permanent and put it onto the battlefield under your control. Then that player shuffles.");
+fn r201_4_with_the_same_name_as_what_the_sentence_is_about() {
+    for (text, printed) in [
+        (
+            "Choose target permanent an opponent controls. Search that player's library for a card with the same name and put it onto the battlefield under your control. Then that player shuffles.",
+            "Choose target permanent an opponent controls. Search that player's library for a card with the same name as it and put it onto the battlefield under your control. Then that player shuffles.",
+        ),
+        (
+            "Destroy target nonland permanent if another permanent with the same name is on the battlefield.",
+            "Destroy target nonland permanent if another permanent with the same name as it is on the battlefield.",
+        ),
+        (
+            "Whenever a player casts a spell, counter it if a card with the same name is in a graveyard or a nontoken permanent with the same name is on the battlefield.",
+            "Whenever a player casts a spell, counter it if a card with the same name as it is in a graveyard or a nontoken permanent with the same name as it is on the battlefield.",
+        ),
+    ] {
+        assert_eq!(read(text).1, printed, "{text}");
+        assert!(!format!("{:?}", read(text).0).contains("with: Selector { quant: Definite(Anaphor(That))"), "{text}");
+    }
 }
