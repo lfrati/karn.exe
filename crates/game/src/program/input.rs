@@ -329,7 +329,11 @@ pub(super) fn find(support: &Support<'_>, selector: &Selector) -> Res<Option<Inp
     } else {
         possibilities.iter().any(|s| (s.domain.sort == ir::Sort::Player) == p.players)
     };
-    let candidates: Vec<_> = schema(support).into_iter().filter(fits).collect();
+    // "that player" is never said of "you": the text says "you" again of its controller
+    // ("whenever a source an opponent controls deals damage to you, that player …" is the
+    // opponent, not the player dealt damage)
+    let players_noun = !personal && possibilities.iter().all(|s| s.domain.sort == ir::Sort::Player);
+    let candidates: Vec<_> = schema(support).into_iter().filter(fits).filter(|p| !(players_noun && p.players && p.standing == Standing::Own)).collect();
     // "it" denotes the trigger's grammatical subject; other nouns can name a role.
     if form == Anaphor::It && let Some(subject) = candidates.iter().find(|p| p.input == Input::Subject) { return Ok(Some(subject.input)); }
     // Each step keeps what the text more plainly means while anything is left: what the
