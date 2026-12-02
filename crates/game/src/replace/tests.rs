@@ -41,7 +41,9 @@ fn r614_1_a_definition_keeps_each_replacement_lowered_or_its_refusal() {
     assert!(creature("Warden", "Whenever another creature enters, you gain 1 life.").replacements.is_empty());
 
     // each kind lowers to its own form, with what it says counted or described already
-    assert!(matches!(replacement(&doubler), Replacement::LifeGain { who: Noun::You, factor: 2 }));
+    assert!(matches!(replacement(&doubler), Replacement::LifeGain { who: Noun::You, change: CounterChange::Times(2) }));
+    assert!(matches!(replacement(&creature("Vital", "If you would gain life, you gain that much life plus 1 instead.")),
+        Replacement::LifeGain { who: Noun::You, change: CounterChange::Plus(1) }));
     assert!(matches!(
         replacement(&creature("Scales", SCALES)),
         Replacement::Counters { on: Noun::Described(_), kinds: super::CounterScope::Named(kind), change: CounterChange::Plus(1), .. } if kind == "+1/+1"

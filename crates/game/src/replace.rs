@@ -136,8 +136,9 @@ pub(crate) enum Replacement {
     /// The choice its permanent's controller makes as it enters (614.12a).
     AsEnters(Asked),
     CopyEntry(crate::copy::Entry),
-    /// An unconditional scaling of the life these players gain (119.10).
-    LifeGain { who: Noun, factor: u32 },
+    /// An unconditional change of the life these players gain (119.10): "twice that much
+    /// life", "that much life plus 1".
+    LifeGain { who: Noun, change: CounterChange },
     /// Token creation, before continuous effects and entry replacements (701.7b).
     Tokens { scope: TokenScope, change: TokenChange, effect_only: bool },
     /// Solved static replacement functions only with the noncopiable designation (702.169b).
@@ -277,8 +278,8 @@ impl Replacement {
         if let Some((who, count)) = draw_replacement(a) {
             return Some(Noun::compile(who, support).map(|who| Replacement::Draw { who, count }));
         }
-        if let Some((who, factor)) = life_gain_multiplier(a) {
-            return Some(Noun::compile(who, support).map(|who| Replacement::LifeGain { who, factor }));
+        if let Some((who, change)) = life_gain_change(a) {
+            return Some(Noun::compile(who, support).map(|who| Replacement::LifeGain { who, change }));
         }
         if let Some(replacement) = token_creation(a) { return Some(replacement); }
         if let Some(r) = counter_replacement(a) {
@@ -573,7 +574,7 @@ fn draw_replacement(a: &Ability) -> Option<(&Selector, u32)> {
 /// they commute, so applying each once needs no replacement-order choice (614.5, 616.1).
 /// Thresholds, optional effects, redirection, addition and temporary effects need the
 /// general replacement-event/choice model and remain unsupported.
-fn life_gain_multiplier(a: &Ability) -> Option<(&Selector, u32)> {
+fn life_gain_change(a: &Ability) -> Option<(&Selector, CounterChange)> {
     use ir::statics::{Static, Substitute};
     use ir::{Domain, EventAction, Filter};
     let Ability::Text(Effect(sentences)) = a else { return None };
@@ -605,7 +606,13 @@ fn life_gain_multiplier(a: &Ability) -> Option<(&Selector, u32)> {
             _ => None,
         }
     }
-    Some((who, factor(amount)?))
+    let change = match amount {
+        Amount::Plus(that, n) if **that == (Amount::That { many: false }) => match n.as_ref() {
+            Amount::Const(n) => CounterChange::Plus(*n), _ => return None,
+        },
+        other => CounterChange::Times(factor(other)?),
+    };
+    Some((who, change))
 }
 
 /// A named subset or all kinds present in the proposed holder inventory.
@@ -627,6 +634,19 @@ pub enum CounterChange {
     Plus(u32),
     /// "twice that many"
     Times(u32),
+}
+
+/// Whether every order of these changes gives the same amount: all additions, or all
+/// multiplications. Then which the affected player applies first changes nothing (616.1).
+pub(crate) fn commute(mut changes: impl Iterator<Item = CounterChange>) -> bool {
+    let Some(first) = changes.next() else { return true };
+    changes.all(|c| std::mem::discriminant(&c) == std::mem::discriminant(&first))
+}
+
+/// A life gain this change makes of `amount`; one the engine cannot represent is refused
+/// (107.1b).
+pub(crate) fn gained(change: CounterChange, amount: u32) -> Res<u32> {
+    change.apply(amount).map_err(|_| crate::Unsupported("life gain amount exceeds the engine numerical range".into()))
 }
 
 impl CounterChange {
@@ -702,20 +722,36 @@ fn counter_replacement(a: &Ability) -> Option<CounterReplacement<'_>> {
 }
 
 impl Game {
-    /// Apply each functioning life-gain multiplier once, before the modified gain occurs.
-    /// The caller first excludes zero events and prohibited gains (119.7, 119.10).
-    pub(crate) fn replace_life_gain(&self, player: PlayerId, mut amount: u32) -> Res<u32> {
+    /// The life-gain replacements that would apply to this player's gain, each functioning
+    /// ability of each permanent once, other than those already applied (614.5, 119.10).
+    pub(crate) fn life_gain_replacements(&self, player: PlayerId, applied: &[ReplacementId]) -> Vec<(ReplacementId, CounterChange)> {
+        let mut found = Vec::new();
         for source in &self.battlefield {
             let ctx = Ctx::new(self.controller(*source), *source);
             for (key, replacement) in self.replacements(*source) {
-                if let Replacement::LifeGain { who, factor } = replacement
+                let id = ReplacementId::from_ability(*source, key.clone(), 0);
+                if let Replacement::LifeGain { who, change } = replacement
+                    && !applied.contains(&id)
                     && who.is(self, &ctx.clone().with_key(key), Target::Player(player))
                 {
-                    amount = amount.checked_mul(*factor)
-                        .ok_or_else(|| crate::Unsupported("life gain amount exceeds the engine numerical range".into()))?;
+                    found.push((id, *change));
                 }
             }
         }
+        found
+    }
+
+    /// Apply each functioning life-gain replacement once, before the modified gain occurs,
+    /// where the gain is part of an event that cannot stop for a choice (lifelink damage, a
+    /// gain an instead adds). The caller first excludes zero events and prohibited gains
+    /// (119.7, 119.10). The order is the gaining player's choice (616.1): an addition and a
+    /// multiplication give different amounts in each order, which is refused here.
+    pub(crate) fn replace_life_gain(&self, player: PlayerId, mut amount: u32) -> Res<u32> {
+        let changes = self.life_gain_replacements(player, &[]);
+        if !commute(changes.iter().map(|(_, change)| *change)) {
+            return Err(crate::Unsupported("life gain: an addition and a multiplication, ordered by the player gaining (616.1), in a gain that cannot ask".into()));
+        }
+        for (_, change) in changes { amount = gained(change, amount)?; }
         Ok(amount)
     }
 

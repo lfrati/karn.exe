@@ -162,9 +162,9 @@ fn r119_10_player_and_opponent_replacement_patterns_keep_the_affected_recipient(
 }
 
 #[test]
-fn r616_1_ordering_sensitive_and_optional_life_gain_replacements_remain_refused() {
+fn r616_1_optional_and_other_recipient_life_gain_replacements_remain_refused() {
+    // "that much life plus 1" is ordered by the player gaining: r119_10_gain_that_much_life_plus_one
     for text in [
-        "If you would gain life, you gain that much life plus 1 instead.",
         "If you would gain life, you gain half that much life, rounded up, instead.",
         "If you would gain life, you may gain twice that much life instead.",
         "If a player would gain life, you gain twice that much life instead.",
@@ -172,7 +172,7 @@ fn r616_1_ordering_sensitive_and_optional_life_gain_replacements_remain_refused(
         "The next time you would gain life this turn, you gain twice that much life instead.",
     ] {
         // Uncited (admission): half-life wording is outside the grammar; the other
-        // shapes parse but are outside the unconditional, same-recipient multiplier.
+        // shapes parse but are outside the unconditional, same-recipient change.
         if text.contains("half") {
             crate::support::refused(CardDef::new("Unmodeled Blessing", "{0}", "Enchantment", text, None), "text the grammar does not read");
         } else {

@@ -320,6 +320,29 @@ impl Replaced for CounterEvent {
     }
 }
 
+/// One player's gain of life from an effect, as the replacements that apply make it
+/// (119.10, 616.1).
+#[derive(Debug, Clone)]
+pub(crate) struct LifeGaining { player: PlayerId, amount: u32 }
+impl Replaced for LifeGaining {
+    type Change = CounterChange;
+    fn affected(&self) -> Target { Target::Player(self.player) }
+    fn controller(&self, _game: &Game) -> PlayerId { self.player }
+    fn question(&self) -> (String, u32) { ("gain life".into(), self.amount) }
+    fn applicable(&mut self, game: &mut Game, applied: &[ReplacementId]) -> crate::Res<Vec<(ReplacementId, Self::Change)>> {
+        // a gain of 0 life is no event, and nothing replaces it (119.10)
+        if self.amount == 0 { return Ok(Vec::new()); }
+        let mut found = game.life_gain_replacements(self.player, applied);
+        // when every order gives the same amount, the order chosen changes nothing
+        if crate::replace::commute(found.iter().map(|(_, change)| *change)) { found.truncate(1); }
+        Ok(found)
+    }
+    fn apply(&mut self, change: Self::Change) -> crate::Res<()> {
+        self.amount = crate::replace::gained(change, self.amount)?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum Operation {
     Create { ordering:Ordering<crate::creation::Event>,entered:bool,result:Option<Completed> },
@@ -334,6 +357,8 @@ pub(crate) enum Operation {
     /// Where each discarded card goes, with the affected player's choice among the
     /// replacements of its discard (616.1); then they go there, as one entry operation.
     Discard { ordering: Ordering<crate::discard::Discarding>, entered: bool, result: Option<Completed> },
+    /// Life gained by players at once, each as the replacements its player orders make it.
+    GainLife { ordering: Ordering<LifeGaining> },
 }
 impl Operation {
     pub(crate) fn child_complete(&mut self, result: Completed) {
@@ -364,6 +389,7 @@ impl Operation {
         Self::PutCounters { ordering, .. } => ordering.asked.is_some(),
         Self::Enter { ordering, preparation, departures, .. } => preparation.as_ref().is_some_and(|p| p.waiting()) || ordering.as_ref().is_some_and(|o| o.asked.is_some()) || departures.waiting(),
         Self::Discard { ordering, .. } => ordering.asked.is_some(),
+        Self::GainLife { ordering } => ordering.asked.is_some(),
     } }
     pub(crate) fn public_choices(&self) -> impl Iterator<Item = &PublicChoice> {
         let primary: &[PublicChoice] = match self {
@@ -376,6 +402,7 @@ impl Operation {
             Some(p) => &p.choices, None => &ordering.as_ref().expect("prepared entry ordering").choices,
         },
         Self::Discard { ordering, .. } => &ordering.choices,
+        Self::GainLife { ordering } => &ordering.choices,
         };
         let departures: &[PublicChoice] = match self { Self::Enter { departures, .. } => departures.choices(), _ => &[] };
         primary.iter().chain(departures.iter()).chain(match self { Self::Damage(d)=>Some(d.choices()),_=>None }.into_iter().flatten())
@@ -492,6 +519,7 @@ impl Game {
             Operation::Draw(drawing) => drawing.advance(self)?,
             Operation::Damage(damage) => damage.advance(self)?,
             Operation::PutCounters { ordering, .. } => ordering.advance(self)?,
+            Operation::GainLife { ordering } => ordering.advance(self)?,
             Operation::Enter { ordering, preparation, payments, departures, .. } => {
                 if let Some(p) = preparation {
                     if let Some(decision) = p.advance(self)? { self.push_operation(operation); return Ok(Err(decision)); }
@@ -529,6 +557,10 @@ impl Game {
             Operation::Damage(damage) => Ok(Completed { damage: damage.commit(self)?, ..Completed::default() }),
             Operation::PutCounters { ordering, .. } => {
                 ordering.prepare_counters(self).commit(self)?;
+                Ok(Completed::default())
+            }
+            Operation::GainLife { ordering } => {
+                for event in ordering.events { self.gain_life_result(event.player, event.amount)?; }
                 Ok(Completed::default())
             }
             Operation::Enter { ordering, payments, departures, .. } => {
@@ -589,6 +621,16 @@ impl Game {
         self.run_operation(operation)
     }
 
+    /// Players gain life at once from an effect, each gain as the replacements that apply
+    /// make it, in the order its player chooses where that matters (119.10, 616.1). A
+    /// player who can't gain life gains none (119.7).
+    pub(crate) fn gain_life_batch(&mut self, players: Vec<(PlayerId, u32)>) -> crate::Res<Result<Completed, Decision>> {
+        let events = players.into_iter().map(|(player, amount)| {
+            LifeGaining { player, amount: if self.may_gain_life(player) { amount } else { 0 } }
+        }).collect();
+        self.run_operation(Operation::GainLife { ordering: Ordering::new(self, events) })
+    }
+
     /// Advance a retained operation without replay; its next child may itself suspend.
     pub(crate) fn complete_operation(&mut self) -> crate::Res<Result<Completed, Decision>> {
         let operation = self.take_operation();
@@ -626,6 +668,7 @@ impl Game {
                 else { departures.answer(answer); departures.prepare() }
             },
             Operation::Discard { ordering, .. } => ordering.answer(self, player, answer)?,
+            Operation::GainLife { ordering } => ordering.answer(self, player, answer)?,
         };
         if self.decision.is_none() {
             if let Operation::Enter { ordering, preparation: Some(p), payments, departures } = &mut operation {

@@ -2200,8 +2200,13 @@ impl Game {
     }
 
     pub(crate) fn life_gain_amount(&self, player: PlayerId, amount: u32) -> crate::Res<u32> {
-        if amount == 0 || self.forbidden(&Fact::new(Verb::GainLife, Some(Target::Player(player)), Vec::new())) { return Ok(0); }
+        if amount == 0 || !self.may_gain_life(player) { return Ok(0); }
         self.replace_life_gain(player, amount)
+    }
+
+    /// Whether an effect lets this player gain life (119.7).
+    pub(crate) fn may_gain_life(&self, player: PlayerId) -> bool {
+        !self.forbidden(&Fact::new(Verb::GainLife, Some(Target::Player(player)), Vec::new()))
     }
 
     /// The player's life total changed by `by`. A life total has no bound in the rules

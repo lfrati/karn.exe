@@ -245,6 +245,8 @@ pub(crate) fn run(game: &mut Game, action: Action) -> crate::Res<Result<Complete
             return game.run_operation(crate::operation::Operation::Counter { departures, countered });
         },
         Action::Players { kind: PlayerAction::Draw, players } => return game.draw_batch(players),
+        // the players gain life at once, each as its replacements make it (119.10, 616.1)
+        Action::Players { kind: PlayerAction::GainLife, players } => return game.gain_life_batch(players),
         // their top cards are milled at once, as one event (701.17a)
         Action::Players { kind: PlayerAction::Mill, players } => return game.departure_batch(players.into_iter()
             .flat_map(|(p, count)| game.top_cards(p, count as usize).into_iter().map(move |card| (card, crate::departure::Kind::Mill(p))))
@@ -252,8 +254,7 @@ pub(crate) fn run(game: &mut Game, action: Action) -> crate::Res<Result<Complete
         Action::Players { kind, players } => {
             for (p, count) in players {
                 match kind {
-                    PlayerAction::Draw | PlayerAction::Mill => unreachable!("draws retain their own sequential progress; mills are one batch"),
-                    PlayerAction::GainLife => game.gain_life(p, count)?,
+                    PlayerAction::Draw | PlayerAction::Mill | PlayerAction::GainLife => unreachable!("draws retain their own sequential progress; mills and gains are one batch"),
                     PlayerAction::LoseLife => {
                         let before = game.players[p].life;
                         game.lose_life(p, count)?;
