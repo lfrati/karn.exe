@@ -1674,9 +1674,22 @@ fn clause(e: &Events) -> P<Condition> {
             _ => None,
         },
     );
+    // "if no other creature has greater power" (Getaway Glamer): it is a creature with the
+    // greatest power among creatures on the battlefield, a tie included (208.1)
+    let no_other_greater = lit("no other creature has greater").then_keep(&stat()).map(
+        |stat| {
+            let creature = || Filter::Atom(Atom::Type(ir::CardType::Creature));
+            let set = |filter: Vec<Filter>, zone| ir::ObjectSet { filter: Filter::All(filter), zone, ..ir::ObjectSet::of(ir::Domain::Permanent) };
+            let among = set(vec![creature()], Some(ir::ZoneSpec::of(ir::Zone::Battlefield, None)));
+            let most = Filter::Atom(Atom::Most { stat, least: false, among: Some(Box::new(among)), tied: true });
+            Some(Condition::Is { what: Box::new(it()), pred: Predicate::A(set(vec![creature(), most], None)), negated: false })
+        },
+        |_: &Condition| None,
+    ).alias();
     alt(
         "condition",
         vec![
+            no_other_greater,
             controls,
             controlled,
             most_life(),

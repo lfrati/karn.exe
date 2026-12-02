@@ -1955,3 +1955,11 @@ fn r105_2_a_spell_thats_both_of_two_colors() {
     let text = "Whenever you cast a spell that's both red and white, ~ gains first strike until end of turn.";
     assert_eq!(read(text).1, "Whenever you cast a red white spell, ~ gains first strike until end of turn.");
 }
+
+/// CR 208.1: "if no other creature has greater power" (Getaway Glamer): it has the greatest
+/// power among creatures on the battlefield, a tie included.
+#[test]
+fn r208_1_no_other_creature_has_greater_power() {
+    let text = "Destroy target creature if no other creature has greater power.";
+    assert_eq!(read(text).1, "Destroy target creature if it's a creature with the greatest power among creatures on the battlefield or tied for the greatest power.");
+}
