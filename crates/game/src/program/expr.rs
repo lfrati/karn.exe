@@ -2237,6 +2237,13 @@ pub(crate) enum Number {
     /// Described cards in the hand, library or graveyard of the player the text names.
     CountZone(Box<ZoneCards>),
     Count(Box<Set>),
+    /// "The greatest number of creatures a player controls", "of artifacts an opponent
+    /// controls": the largest of each such player's count of the members they control.
+    GreatestControlled { players: Box<Set>, of: Box<Set> },
+    /// "The greatest number of cards a player discarded this way": the largest of each
+    /// player's count of the completed discards' cards, each as it was in its owner's hand
+    /// (400.3).
+    GreatestDiscarded(super::Slot),
     /// Distinct card types, counting each type once even on multitype cards (205.2).
     CardTypes(Box<Set>),
     /// Union of the five colors among current effective members (105.2–3).
@@ -2318,7 +2325,8 @@ impl Number {
             Number::Aggregate(_,stat,among) | Number::DistinctStat(stat,among) => *stat != Stat::ManaValue || set(among),
             Number::Colors(among) | Number::CardTypes(among) | Number::LandTypes(among) | Number::PermanentTypes(among) | Number::Count(among) | Number::CountersAmong(among,_) => set(among),
             Number::CountZone(zone) => filter(&zone.cards.filter),
-            Number::Const(_) | Number::X | Number::SpellX | Number::CastX | Number::EventAmount | Number::ManaColorsSpent | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::RemovedCount { .. }
+            Number::GreatestControlled { players, of } => set(players) || set(of),
+            Number::Const(_) | Number::X | Number::SpellX | Number::CastX | Number::EventAmount | Number::ManaColorsSpent | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::GreatestDiscarded(_) | Number::RemovedCount { .. }
                 | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Devotion(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) | Number::EarlierCasts(_) => false,
         }
     }
@@ -2335,10 +2343,36 @@ impl Number {
             Number::Aggregate(_,_,among) | Number::DistinctStat(_,among) | Number::Colors(among) | Number::CardTypes(among) | Number::LandTypes(among) | Number::PermanentTypes(among)
                 | Number::Count(among) | Number::CountersAmong(among,_) => among.reads(),
             Number::CountZone(zone) => zone.cards.reads(),
+            Number::GreatestControlled { players, of } => players.reads() | of.reads(),
             Number::X => Reads::X,
-            Number::Const(_) | Number::SpellX | Number::CastX | Number::EventAmount | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::RemovedCount { .. } | Number::Stat(_,_)
+            Number::Const(_) | Number::SpellX | Number::CastX | Number::EventAmount | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::GreatestDiscarded(_) | Number::RemovedCount { .. } | Number::Stat(_,_)
                 | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Devotion(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) => Reads::NONE,
         }
+    }
+
+    /// "The greatest number of creatures a player controls", "of cards a player discarded
+    /// this way": the count the phrase leaves open for one player, at its largest over them.
+    fn greatest(of: &ir::Amount, support: &Support<'_>, bind: Bind<'_>) -> Res<Self> {
+        let ir::Amount::Count(set) = of else { return unsupported("greatest number: not a count") };
+        let a_player = |who: &ir::Selector| matches!(who.quant, Quant::Indefinite(Count::Exactly(ir::Amount::Const(1))))
+            && who.set.domain == ir::Domain::Player && who.chooser.is_none() && who.random.is_none();
+        let plain = set.owner.is_none() && set.caster.is_none() && set.zone.is_none() && !set.other;
+        // "cards a player discarded this way"
+        if let ir::Filter::All(parts) = &set.filter
+            && let [ir::Filter::Atom(ir::Atom::Did { action, when: ir::amount::When::ThisWay, negated: false })] = parts.as_slice()
+            && let ir::EventAction::Deed(ir::Deed { verb: ir::Verb::Discard, passive: true, args }) = &**action
+            && let [(ir::Role::By, ir::Arg::Noun(who))] = args.as_slice()
+            && a_player(who) && who.set == ir::ObjectSet::of(ir::Domain::Player)
+            && set.domain == ir::Domain::Card && set.controller.is_none() && plain {
+            return Ok(Number::GreatestDiscarded(bind.result_cards(ir::Verb::Discard, true)?));
+        }
+        // "creatures a player controls", "artifacts an opponent controls"
+        if let Some(rel) = &set.controller && !rel.negated && !rel.past && a_player(&rel.who) && plain && set.domain == ir::Domain::Permanent {
+            let players = Set::compile(&rel.who.set, support, &mut *bind)?;
+            let of = Set::compile(&ir::ObjectSet { controller: None, ..(**set).clone() }, support, bind)?;
+            return Ok(Number::GreatestControlled { players: Box::new(players), of: Box::new(of) });
+        }
+        unsupported("greatest number: of other than permanents a player controls or cards discarded this way")
     }
 
     pub(crate) fn death_count(set: &ir::ObjectSet, support: &Support<'_>, bind: Bind<'_>) -> Res<Self> {
@@ -2481,6 +2515,7 @@ impl Number {
                 Number::DistinctStat(Stat::compile(stat, "amount")?, Box::new(Set::compile(among, support, bind)?))
             }
             ir::Amount::Count(set) => Number::Count(Box::new(Set::compile(set, support, bind)?)),
+            ir::Amount::GreatestCount(of) => Self::greatest(of, support, bind)?,
             ir::Amount::Stat { of, stat } => {
                 let subject = Subject::compile_amount(of, bind)?;
                 bind.singular_read(&subject)?;
@@ -2609,6 +2644,16 @@ impl Number {
                 values.len() as i64
             }
             Number::Count(set) => set.counted(game, ctx, locals) as i64,
+            Number::GreatestControlled { players, of } => {
+                let members = of.members(game, ctx, locals);
+                players.members(game, ctx, locals).into_iter().filter_map(|p| if let Target::Player(p) = p { Some(p) } else { None })
+                    .map(|p| members.iter().filter(|t| matches!(t, Target::Object(o) if ctx.controlled_by(game, *o) == p)).count() as i64)
+                    .max().unwrap_or(0)
+            }
+            Number::GreatestDiscarded(slot) => match locals.local(*slot) {
+                Some(Value::Cards(cards)) => (0..game.players.len()).map(|p| cards.iter().filter(|o| game.obj(**o).owner == p).count() as i64).max().unwrap_or(0),
+                _ => unreachable!("verified completed card result"),
+            },
             Number::Happened(pattern) => game.happened(ctx, pattern, crate::history::Turn::This, false) as i64,
             // of each object named, which is one where the text says "its"; of nothing, zero
             Number::Stat(of, stat) => of.objects(game, ctx, locals).map(|o| stat.value(game, ctx, o)).sum(),
@@ -2660,7 +2705,8 @@ impl Number {
             Number::FilteredResultCount { slot, filter } => { out.push(Scalar::Local { slot: *slot, kind: Kind::Cards }); filter.scalars(out); },
             Number::DeathCount { slot, filter } | Number::DeathCountByActor { slot, filter } => { out.push(Scalar::Local { slot: *slot, kind: Kind::Destructions }); filter.scalars(out); },
             Number::Members { groups, filter, .. } => { out.extend(groups.iter().map(|(slot, shape)| Scalar::Local { slot: *slot, kind: shape.kind() })); filter.scalars(out); },
-            Number::ResultCount(slot) => out.push(Scalar::Local { slot: *slot, kind: Kind::Cards }),
+            Number::ResultCount(slot) | Number::GreatestDiscarded(slot) => out.push(Scalar::Local { slot: *slot, kind: Kind::Cards }),
+            Number::GreatestControlled { players, of } => { players.collect(out); of.collect(out); }
             Number::RemovedCount { slot, .. } => out.push(Scalar::Local { slot: *slot, kind: Kind::Removals }),
             Number::Damage { slot, to, .. } => { out.push(Scalar::Local { slot: *slot, kind: Kind::Damage }); if let Some(to) = to { to.scalars(out); } },
             Number::LifeLost(slot) => out.push(Scalar::Local { slot: *slot, kind: Kind::Number }),
