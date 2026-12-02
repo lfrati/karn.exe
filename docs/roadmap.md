@@ -170,6 +170,12 @@ night, and nothing else transforms them (702.145b-f). game-serve and MGN report 
 (`day_night`). Not yet read: "it becomes day/night" said by other effects (731.1) and triggers
 on day becoming night.
 
+A card the effect names ("You may cast that card", "You may cast the copy") is cast as the
+effect is applied for its ordinary costs as well as for none (608.2g, 707.12): Chandra, Torch of
+Defiance, Kaervek, Nashi, Oskar and Vaan. Still not lowered: "play" of such a card, which may be
+a land played during resolution (305.2a-b, 305.3): the hideaway lands' and enchantments' "play
+the exiled card", Djinn of Wishes and Horde of Notions.
+
 #### Lane 2: deck closers (worktree `closers`)
 
 Mechanisms in the program and binding owner (`crates/game/src/program.rs` and `program/`),

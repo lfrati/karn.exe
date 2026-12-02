@@ -4488,6 +4488,9 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             use crate::permission::Costs;
             let costs = match (free, act.mods.as_slice()) {
                 (true, []) => Some(Costs::Free),
+                // "You may cast that card", "You may cast the copy": as the effect is applied,
+                // paying its costs (608.2g, 601.2f-h)
+                (false, []) => Some(Costs::Ordinary),
                 (false, [ir::effect::Modifier::By(said)]) if said.kind == ir::statics::CastCostKind::Alternative => {
                     // Only the price linked to this very keyword-generated casting trigger.
                     let row = support.linked_cost_offer(&crate::keyword::said_cost(said))
