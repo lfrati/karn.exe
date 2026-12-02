@@ -35,15 +35,3 @@ fn r119_1_the_highest_life_total_among_players_is_refused() {
     let why = refusal("Equalize", "{1}{W}", "Sorcery", "You gain life equal to the highest life total among your opponents.", None);
     assert!(why.contains("LifeAggregate"), "{why}");
 }
-
-#[test]
-fn r614_1a_a_life_floor_against_damage_is_refused() {
-    let why = refusal(
-        "Ali from Cairo",
-        "{2}{R}{R}",
-        "Creature — Human",
-        "Damage that would reduce your life total to less than 1 reduces it to 1 instead.",
-        Some((0, 1)),
-    );
-    assert!(why.contains("DamageLifeFloor"), "{why}");
-}

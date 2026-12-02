@@ -290,6 +290,10 @@ enum Says {
     /// "can attack as though it didn't have defender" (609.4): the rule of the creature's own
     /// keyword that it can't attack (702.3b) doesn't stop it.
     AttacksAsThoughNot(ir::Keyword),
+    /// "Damage that would reduce your life total to less than 1 reduces it to 1 instead."
+    /// (614.1a): damage dealt to the player still is dealt, but the life it makes them lose
+    /// (120.3a) stops at this floor.
+    DamageLifeFloor(i64),
     /// Additional attacking creatures one creature may block (509.1a); None is unlimited.
     ExtraBlocks(Option<u32>),
     /// "saddles Mounts and crews Vehicles as though its power were N greater" (Some(N)),
@@ -466,6 +470,8 @@ impl Rule {
             Action::Static(s) => match s.as_ref() {
                 StaticAct::CanBlockOnly(set) => Says::Cant(vec![Cant::Block { blocked: Some(Noun::In(expr::Set::compile(set, support, bind)?)), except: true }]),
                 StaticAct::NoMaximumHandSize => Says::NoMaximumHandSize,
+                StaticAct::DamageLifeFloor { floor: Amount::Const(n) } => Says::DamageLifeFloor(i64::from(*n)),
+                StaticAct::DamageLifeFloor { .. } => return unsupported("life floor: a number that is not a constant"),
                 StaticAct::Can { .. } => Says::AttacksAsThoughNot(attacks_as_though_not(s).ok_or_else(|| crate::Unsupported("as though: only attacking as though it didn't have defender".into()))?),
                 // Pure static "you" grants are routed here by registration. Their holder
                 // is this rule's controller (702.11c, 702.18a), so reuse the exact existing
@@ -794,6 +800,7 @@ fn attacks_as_though_not(s: &StaticAct) -> Option<ir::Keyword> {
 /// Is this act a restriction or a requirement? "Doesn't untap during its controller's untap
 /// step" is one: an effect that keeps a permanent from untapping (502.3).
 pub(crate) fn rule(a: &Action) -> bool {
+    matches!(a, Action::Static(s) if matches!(**s, StaticAct::DamageLifeFloor { .. })) ||
     matches!(a, Action::Static(s) if attacks_as_though_not(s).is_some()) ||
     matches!(a, Action::Cant(_) | Action::DoesntUntap { .. } | Action::KeepMana { mana: ir::mana::Pooled::Unspent(Some(_)), phases: true }) || matches!(a, Action::Static(s) if matches!(**s, StaticAct::CastOnly { .. } | StaticAct::CastAsThoughFlash { .. } | StaticAct::NoMaximumHandSize | StaticAct::IfAble { .. } | StaticAct::CanBlockAdditional { .. } | StaticAct::CanBlockOnly(_) | StaticAct::SaddlesAndCrews(_) | StaticAct::CrewsAsThoughGreater(_)))
 }
@@ -1094,6 +1101,17 @@ impl Game {
 
     fn affects(&self, r: &InForce, o: ObjId) -> bool {
         r.affects(self, Target::Object(o))
+    }
+
+    /// How much life damage makes a player lose (120.3a), after any rule that says it can't
+    /// reduce their life total below a floor (614.1a): the damage itself is unchanged.
+    pub(crate) fn life_lost_to_damage(&self, player: PlayerId, amount: u32) -> u32 {
+        let floor = self.in_force().iter()
+            .filter_map(|r| match r.rule.0 { Says::DamageLifeFloor(floor) if r.affects(self, Target::Player(player)) => Some(floor), _ => None })
+            .max();
+        let Some(floor) = floor else { return amount };
+        let above = (i64::from(self.players[player].life) - floor).max(0);
+        u32::try_from(above).map_or(amount, |above| amount.min(above))
     }
 
     /// The effective hand-size rule is queried before cleanup discards (402.2, 514.1).

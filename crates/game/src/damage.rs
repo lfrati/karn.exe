@@ -159,7 +159,7 @@ impl Outcome {
             match hit.to {
                 // A life total out of range refuses the whole action, which is restored
                 // (Game::act); no result is applied in part (107.1b).
-                Target::Player(player) => { if hit.lose_life { game.lose_life(player, hit.amount)?; } },
+                Target::Player(player) => { if hit.lose_life { let lost = game.life_lost_to_damage(player, hit.amount); game.lose_life(player, lost)?; } },
                 Target::Object(object) => {
                     if hit.planeswalker { game.remove_counters(object, "loyalty", hit.amount); }
                     let obj = game.obj_mut(object);
