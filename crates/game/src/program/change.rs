@@ -39,6 +39,12 @@ impl Delta {
 pub enum Change {
     /// The resolving occurrence gains control (613.1b); captured when the effect begins.
     Controller,
+    /// "Target opponent gains control of …": the player captured in this slot, as the effect
+    /// begins (613.1b, 608.2h). No player there, and nothing gains control.
+    ControlledBy(super::Slot),
+    /// "Each player gains control of all creatures they own": each comes under its owner's
+    /// control (613.1b).
+    ControlledByOwner,
     /// What the text says outright: types, colors, abilities, base power and toughness.
     Fixed(layers::Change),
     /// A color characteristic definition, applied before other layer-five effects (613.2).
@@ -70,6 +76,7 @@ impl Change {
         match self {
             Self::Fixed(change) => Some(change.clone()),
             Self::Controller => Some(layers::Change::Control(controller)),
+            Self::ControlledBy(_) | Self::ControlledByOwner => None,
             Self::Pt { power, toughness } => {
                 let signed = |delta: &Delta| {
                     let n = i32::try_from(delta.amount.as_constant()?).ok()?;
@@ -86,6 +93,8 @@ impl Change {
             Self::Fixed(layers::Change::Inherits(set)) => set.inputs() | I::at(D::Objects, P::MEMBERSHIP),
             Self::Fixed(_) | Self::DefineColors(_) | Self::DefineTypes(_) | Self::Gains(_) | Self::ChosenType { .. } | Self::ChosenColor { .. } => I::NONE,
             Self::Controller => I::at(D::Context,P::CONTROL),
+            Self::ControlledBy(_) => I::NONE,
+            Self::ControlledByOwner => I::at(D::Objects, P::OWNER),
             Self::DefinePt { power, toughness } => power.iter().chain(toughness).fold(I::NONE, |all,n|all | n.inputs()),
             Self::SetPt { power, toughness } => power.inputs() | toughness.inputs(),
             Self::Pt { power, toughness } => power.amount.inputs() | toughness.amount.inputs(),
@@ -94,7 +103,7 @@ impl Change {
     pub(crate) fn writes(&self) -> super::footprint::Properties {
         use super::footprint::Properties as P;
         match self {
-            Self::Fixed(c) => c.writes(), Self::Controller => P::CONTROL,
+            Self::Fixed(c) => c.writes(), Self::Controller | Self::ControlledBy(_) | Self::ControlledByOwner => P::CONTROL,
             Self::Gains(_) => P::KEYWORDS,
             Self::DefineTypes(t) => P::TYPES | if t.sets_basic_land_type() { P::ABILITIES } else { P::NONE },
             Self::DefineColors(_) | Self::ChosenColor { .. } => P::COLORS,
@@ -168,7 +177,7 @@ impl Change {
         match self {
             Change::DefineColors(_) => layers::Layer::Colors,
             Change::DefineTypes(_) => layers::Layer::Types,
-            Change::Controller => layers::Layer::Control,
+            Change::Controller | Change::ControlledBy(_) | Change::ControlledByOwner => layers::Layer::Control,
             Change::Fixed(change) => change.layer(),
             Change::Gains(_) => layers::Layer::Abilities,
             Change::ChosenType { .. } => layers::Layer::Types,
@@ -185,6 +194,9 @@ impl Change {
             Change::DefineTypes(types) => layers::Change::Types(types.clone()),
             Change::DefineColors(colors) => layers::Change::Colors { colors: colors.clone(), added: false },
             Change::Controller => layers::Change::Control(ctx.controller),
+            // the player is found, and owners are read per object, as the effect begins
+            // ([`Change::controlled_by`]); this is never asked of them otherwise
+            Change::ControlledBy(_) | Change::ControlledByOwner => layers::Change::Control(ctx.controller),
             Change::Fixed(change) => change.clone(),
             Change::Gains(held) => layers::Change::Gains(held.iter().map(|h| h.capture(game, ctx, locals)).collect()),
             Change::DefinePt { power, toughness } => layers::Change::DefinedPt(power.as_ref().map(|n| n.evaluate(game,ctx,locals) as i32), toughness.as_ref().map(|n| n.evaluate(game,ctx,locals) as i32)),
@@ -211,17 +223,44 @@ impl Change {
     pub(crate) fn reads(&self) -> expr::Reads {
         match self {
             Change::Fixed(layers::Change::Inherits(set)) => set.reads() | expr::Reads::ABILITIES,
-            Change::Fixed(_) | Change::Controller | Change::DefineColors(_) | Change::DefineTypes(_) | Change::Gains(_) | Change::ChosenType { .. } | Change::ChosenColor { .. } => expr::Reads::NONE,
+            Change::Fixed(_) | Change::Controller | Change::ControlledBy(_) | Change::ControlledByOwner | Change::DefineColors(_) | Change::DefineTypes(_) | Change::Gains(_) | Change::ChosenType { .. } | Change::ChosenColor { .. } => expr::Reads::NONE,
             Change::DefinePt { power, toughness } => power.iter().chain(toughness).fold(expr::Reads::NONE, |all, n| all | n.reads()),
             Change::SetPt { power, toughness } => power.reads() | toughness.reads(),
             Change::Pt { power, toughness } => power.amount.reads() | toughness.amount.reads(),
         }
     }
 
+    /// Of a change of control to another player: whom each affected object comes under the
+    /// control of, as the effect begins. None for every other change; an empty list when the
+    /// player is gone or was never found (608.2b).
+    pub(crate) fn controlled_by(&self, game: &Game, locals: &dyn Locals, affected: &[crate::state::ObjId]) -> Option<Vec<(crate::PlayerId, Vec<crate::state::ObjId>)>> {
+        match self {
+            Change::ControlledBy(slot) => {
+                let player = match locals.local(*slot) {
+                    Some(crate::binding::Value::Subjects(found)) => found.iter().find_map(|t| match t { crate::event::Target::Player(p) => Some(*p), _ => None }),
+                    _ => None,
+                };
+                Some(player.filter(|p| !game.players[*p].lost).map(|p| vec![(p, affected.to_vec())]).unwrap_or_default())
+            }
+            Change::ControlledByOwner => {
+                let mut by: Vec<(crate::PlayerId, Vec<crate::state::ObjId>)> = Vec::new();
+                for o in affected {
+                    let owner = game.obj(*o).owner;
+                    match by.iter_mut().find(|(p, _)| *p == owner) {
+                        Some((_, objects)) => objects.push(*o),
+                        None => by.push((owner, vec![*o])),
+                    }
+                }
+                Some(by)
+            }
+            _ => None,
+        }
+    }
+
     /// The chosen values the change's amounts read, for checking they are produced before it.
     pub fn scalars(&self) -> Vec<Scalar> {
         match self {
-            Change::Fixed(_) | Change::Controller | Change::DefineColors(_) | Change::DefineTypes(_) => Vec::new(),
+            Change::Fixed(_) | Change::Controller | Change::ControlledBy(_) | Change::ControlledByOwner | Change::DefineColors(_) | Change::DefineTypes(_) => Vec::new(),
             Change::Gains(held) => held.iter().flat_map(crate::keyword::Held::scalars).collect(),
             Change::ChosenType { scalar, .. } | Change::ChosenColor { scalar } => vec![scalar.clone()],
             Change::DefinePt { power, toughness } => power.iter().chain(toughness).flat_map(expr::Amount::scalars).collect(),

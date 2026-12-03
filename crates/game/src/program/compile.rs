@@ -5513,13 +5513,38 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 || s.set.zone.as_ref().is_some_and(|z| z.zones.items != [ir::Zone::Battlefield])) {
                 return unsupported("gain control: only permanents, not spell occurrences");
             }
-            if !controller_only(clause.subject.as_ref()) || each.is_some() {
-                return unsupported("gain control: a different player or a repeated quantity");
-            }
-            let objects = e.objects(of, support, &mut binder)?;
+            if each.is_some() { return unsupported("gain control: a repeated quantity"); }
+            // "Each player gains control of all creatures they own": each comes under its
+            // owner's control; the same creatures, said without the owner
+            let they_own = |s: &Selector| s.quant == Quant::All && s.chooser.is_none() && s.random.is_none()
+                && s.set.owner.as_ref().is_some_and(|r| !r.negated && !r.past && r.who.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::They))
+                    && r.who.set == ObjectSet::of(Domain::Player));
+            let (change, of) = match clause.subject.as_ref() {
+                _ if controller_only(clause.subject.as_ref()) => (change::Change::Controller, of.clone()),
+                Some(Subject::Selector(s)) if s.quant == Quant::Each && s.set == ObjectSet::of(Domain::Player) && s.chooser.is_none() && s.random.is_none()
+                    && !of.items.is_empty() && of.items.iter().all(they_own) => {
+                    let unowned = of.items.iter().map(|s| { let mut s = s.clone(); s.set.owner = None; s }).collect();
+                    (change::Change::ControlledByOwner, ir::Coord { items: unowned, conj: of.conj })
+                }
+                // "Target opponent gains control of target permanent you control", "that
+                // creature's controller gains control of this land": one player, found as
+                // it resolves (608.2h). "the player with the most life" is not read as a
+                // reference yet: it would name the trigger's player
+                Some(Subject::Selector(s)) if s.set.domain == Domain::Player && s.chooser.is_none() && s.random.is_none() && matches!(&s.quant,
+                    Quant::Target(Count::Exactly(Amount::Const(1)))
+                    | Quant::Definite(Ref::ControllerOf(_) | Ref::OwnerOf(_) | Ref::DefendingPlayer | Ref::ActivePlayer | Ref::AttackingPlayer | Ref::Monarch
+                        | Ref::Anaphor(ir::Anaphor::That | ir::Anaphor::It))) => {
+                    let player = e.clause_subject(clause, support, &mut binder)?;
+                    let out = e.slot();
+                    e.instrs.push(Instr::Capture { operand: player, out });
+                    (change::Change::ControlledBy(out), of.clone())
+                }
+                _ => return unsupported("gain control: a different player or a repeated quantity"),
+            };
+            let objects = e.objects(&of, support, &mut binder)?;
             let mods = duration_mods(clause, act, &durations);
             let duration = change::Duration::compile(&mods)?;
-            e.instrs.push(Instr::Continuous { objects, changes: vec![change::Change::Controller], each: None, duration });
+            e.instrs.push(Instr::Continuous { objects, changes: vec![change], each: None, duration });
             e.end_act(false, optional_branch);
             continue;
         }

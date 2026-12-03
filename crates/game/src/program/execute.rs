@@ -335,6 +335,15 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
         }
         Instr::Continuous { objects, changes, each, duration } => {
             let times = each.as_ref().map_or(Ok(1), |n| n.checked(game, &f.ctx, f))?;
+            // "target opponent gains control of …", "each player gains control of all
+            // creatures they own": one effect for each player something comes under the control of
+            if let [change] = changes.as_slice() && let Some(by) = change.controlled_by(game, f, &action::objects(game, f, objects)) {
+                let lifetime = duration.evaluate(&f.ctx);
+                for (player, affected) in by {
+                    game.begin_effect_from(vec![crate::layers::Change::Control(player)], affected, lifetime.clone(), None);
+                }
+                return Ok(());
+            }
             let changes = changes.iter().map(|c| c.evaluate(game, &f.ctx, f).checked_times(times)).collect::<Res<Vec<_>>>()?;
             let affected = action::objects(game, f, objects);
             // Freeze proven plain printed provenance now, never from a later face/copy.
