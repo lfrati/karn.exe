@@ -56,7 +56,9 @@ pub struct Ctx<'a> {
 impl<'a> Ctx<'a> {
     fn spell<'g>(&self, game: &'g Game, o: ObjId) -> Option<&'g crate::card::CardDef> {
         let (card, choice) = self.casting?;
-        (card == o).then(|| game.def(o)?.spell(choice).ok()).flatten()
+        // a card exiled face down is cast turned face up (406.3a)
+        let def = |o| if game.obj(o).hidden.is_some() { game.underlying(o) } else { game.def(o) };
+        (card == o).then(|| def(o)?.spell(choice).ok()).flatten()
     }
 
     /// The object's name: of a spell being cast, the name of the half or face cast (709.3a,

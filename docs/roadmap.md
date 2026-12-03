@@ -177,9 +177,12 @@ card" plays a land as the effect is applied, only in its player's turn and while
 a land (305.2a-b, 305.3), and turns a card exiled face down face up first (406.3a); a trailing
 condition of the game gates the offer: Djinn of Wishes, Horde of Notions, Fight Rigging,
 Cemetery Tampering, Widespread Thieving, Windbrisk Heights, Mosswort Bridge and Clive's
-Hideaway. Still refused: a trailing condition of what the card is ("if it's an instant or
-sorcery spell": Galvanoth), "any number" (Izzet Chemister) and "during your next turn, you
-may play that card" (Galvanic Relay).
+Hideaway. A trailing condition of what the card is ("if it's an instant spell with mana value 2
+or less") describes the spell it may be cast as (601.3e), a card exiled face down asked as it
+would be face up: Discover the Impossible; one of the players gates the offer: Howltooth
+Hollow. Still refused: "any number" (Izzet Chemister, Chandra
+Ablaze), a cast after an optional look (Galvanoth) and "during your next turn, you may play
+that card" (Galvanic Relay).
 
 #### Lane 2: deck closers (worktree `closers`)
 

@@ -1645,6 +1645,21 @@ pub(crate) fn replaces_previous(ability: &ir::Ability) -> Option<Sentence> {
     Some(Sentence::Led { lead: Lead::Modifier(ir::effect::Modifier::If(condition.clone())), rest: Box::new(Sentence::Do(said)) })
 }
 
+/// "You may cast it without paying its mana cost if it's an instant or sorcery spell": the
+/// trailing condition of a cast that is said of the card cast, which describes the spell it may
+/// be cast as (601.3e), not a condition of the game tested before it.
+fn cast_card_condition(act: &ir::Act) -> Option<&ir::Condition> {
+    let Action::Cast { what, .. } = &act.action else { return None };
+    let [cast] = what.items.as_slice() else { return None };
+    act.mods.iter().find_map(|m| match m {
+        ir::effect::Modifier::If(c @ (ir::Condition::Is { .. } | ir::Condition::Was(_))) => {
+            let what = match c { ir::Condition::Is { what, .. } => Some(what.as_ref()), _ => None };
+            (what.is_none_or(|what| what == cast || matches!(what.quant, Quant::Definite(Ref::Anaphor(_))))).then_some(c)
+        }
+        _ => None,
+    })
+}
+
 fn text_steps<'a>(effect: &'a Effect, support: &Support<'_>) -> Res<Vec<TextStep<'a>>> {
     fn walk_body<'a>(body: &'a ir::Body, out: &mut Vec<TextStep<'a>>) -> Res<()> {
         if body.rest.iter().any(|(join, _)| *join == Join::Or) { return unsupported("program: alternative clauses not lowered"); }
@@ -1673,7 +1688,8 @@ fn text_steps<'a>(effect: &'a Effect, support: &Support<'_>) -> Res<Vec<TextStep
                 out.push(TextStep::May(clause));
             }
             for act in std::iter::once(&clause.first).chain(clause.rest.iter().map(|(_, a)| a)) {
-                let guards: Vec<_> = act.mods.iter().filter_map(|m| match m { ir::effect::Modifier::If(c) => Some(c), _ => None }).collect();
+                let described = cast_card_condition(act);
+                let guards: Vec<_> = act.mods.iter().filter_map(|m| match m { ir::effect::Modifier::If(c) if described != Some(c) => Some(c), _ => None }).collect();
                 if !alone && !guards.is_empty() { return unsupported("program: trailing condition on a compound clause not lowered"); }
                 for condition in &guards { out.push(TextStep::If(condition, true)); }
                 out.push(TextStep::Act(clause, act, alone));
@@ -4511,9 +4527,22 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             use crate::permission::Costs;
             // "… if you attacked with three or more creatures this turn": a trailing condition
             // of the game, tested before the act (its `TextStep::If`). One of what the card is
-            // ("if it's an instant or sorcery spell") describes the spell instead (601.3e).
-            let mods: Vec<ir::effect::Modifier> = act.mods.iter().filter(|m| !matches!(m, ir::effect::Modifier::If(c)
-                if !matches!(c, ir::Condition::Is { .. } | ir::Condition::Has { .. } | ir::Condition::Was(_)))).cloned().collect();
+            // ("if it's an instant or sorcery spell") describes the spell it may be cast as
+            // (601.3e): a card no way of casting fits is not offered.
+            let described = cast_card_condition(act);
+            let description = match described {
+                None => None,
+                Some(ir::Condition::Is { pred: ir::Predicate::A(set), negated: false, .. })
+                    if set.domain == Domain::Spell && set.controller.is_none() && set.owner.is_none() && set.caster.is_none() => {
+                    if !*free && reads_mana_value(&set.filter) {
+                        return unsupported("program: a described cast for ordinary costs by its mana value");
+                    }
+                    let card = ObjectSet { domain: Domain::Card, zone: None, ..set.clone() };
+                    Some(expr::Cards::compile(&card, support, &mut binder.scope(support))?)
+                }
+                Some(_) => return unsupported("cast: a condition of the card cast other than the spell it is"),
+            };
+            let mods: Vec<ir::effect::Modifier> = act.mods.iter().filter(|m| !matches!(m, ir::effect::Modifier::If(_))).cloned().collect();
             let costs = match (free, mods.as_slice()) {
                 (true, []) => Some(Costs::Free),
                 // "You may cast that card", "You may cast the copy": as the effect is applied,
@@ -4616,7 +4645,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 let one = matches!(from, CastOrigin::Targeted(_)) && matches!(cards.as_slice(), [action::Operand::Reference(slot)]
                     if e.instrs.iter().any(|i| matches!(i, Instr::Capture { operand: action::Operand::Targets(group), out }
                         if out == slot && e.targets.get(*group).is_some_and(|t| t.bounds.1 == 1))));
-                e.instrs.push(Instr::Cast { player, cards, offered, costs, cast, possible, from, rider: None, haste: support.suspend_offer(), one, ceiling, fits: None, play: *play });
+                e.instrs.push(Instr::Cast { player, cards, offered, costs, cast, possible, from, rider: None, haste: support.suspend_offer(), one, ceiling, fits: description, play: *play });
                 e.end_act(false, None);
                 continue;
             }
