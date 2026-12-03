@@ -1595,6 +1595,7 @@ impl Game {
         }
         let o = self.obj_mut(permanent);
         o.tapped |= entry.tapped;
+        o.entered_tapped = o.tapped;
         if entry.enters_prepared { self.prepare(permanent); }
         // it is on the battlefield as it would exist: whether counters can be put on it is
         // asked of it as it is (614.12)

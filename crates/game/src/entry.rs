@@ -126,6 +126,7 @@ impl<'a> Viewing<'a> {
         o.attached_to = entry.attached_to;
         o.choices = entry.values.clone();
         o.tapped = entry.tapped;
+        o.entered_tapped = entry.tapped;
         o.prepared = prepared;
         o.counters.clear();
         for (kind, count) in &entry.counters { *o.counters.entry(kind.clone()).or_default() += count; }

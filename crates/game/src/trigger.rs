@@ -475,6 +475,17 @@ fn into_exile(a: &EventAction) -> bool {
         && matches!(d.args.as_slice(), [(Role::To, Arg::Zone(z))] if !z.other_than && z.zone.zone() == Some(ir::Zone::Exile) && z.zone.owner.is_none() && z.zone.slice.is_none()))
 }
 
+/// "enters tapped", "enters untapped": the status it entered with (110.5).
+fn entered_tapped(a: &EventAction) -> Option<bool> {
+    let EventAction::Deed(d) = a else { return None };
+    if d.verb != Verb::Enter || d.passive { return None; }
+    d.args.iter().find_map(|(r, a)| match (r, a) {
+        (Role::As, Arg::Status(ir::Status::Tapped)) => Some(true),
+        (Role::As, Arg::Status(ir::Status::Untapped)) => Some(false),
+        _ => None,
+    })
+}
+
 fn plain(a: &EventAction) -> bool {
     use EventAction as E;
     match a {
@@ -496,7 +507,9 @@ fn plain(a: &EventAction) -> bool {
         E::GainsLife { amount } | E::LosesLife { amount } | E::DealsDamage { amount, .. } => amount.is_none(),
         // Departures retain the controller immediately before leaving, including revolt; an
         // entry, the controller it entered under (603.6a, 603.10a).
-        E::Deed(d) => d.args.iter().all(|(r, a)| (*r != Role::Under || matches!(d.verb, Verb::LeaveBattlefield | Verb::Enter | Verb::Die)) && matches!(a, Arg::Noun(_))),
+        E::Deed(d) => d.args.iter().all(|(r, a)| (*r != Role::Under || matches!(d.verb, Verb::LeaveBattlefield | Verb::Enter | Verb::Die)) && matches!(a, Arg::Noun(_)))
+            || entered_tapped(a).is_some() && d.args.iter().filter(|(_, a)| !matches!(a, Arg::Noun(_))).count() == 1
+                && d.args.iter().all(|(r, a)| matches!(a, Arg::Noun(_) | Arg::Status(_)) && (*r != Role::Under || matches!(a, Arg::Noun(_)))),
         E::PutsCounters { .. } => true,
         // "the fourth plan counter is put on ~" (122.7): not watched
         E::CountersPut { nth, .. } => nth.is_none(),
@@ -527,6 +540,8 @@ struct Action {
     attacking: Option<Attacking>,
     /// "becomes level 2": the level it must become (716.2a).
     level: Option<u32>,
+    /// "enters tapped", "enters untapped": as it entered (110.5).
+    tapped: Option<bool>,
 }
 
 /// What a declaration of attackers must have been (508.1), counted from the creatures declared
@@ -645,13 +660,17 @@ impl Action {
             _ => None,
         };
         let level = match a { EventAction::BecomesLevel(n) => Some(*n), _ => None };
-        Ok(Action { verb, subject, yours, kind, excess, arguments: filled, unsaid, zone_change, counters, attacking, level })
+        let tapped = entered_tapped(a);
+        Ok(Action { verb, subject, yours, kind, excess, arguments: filled, unsaid, zone_change, counters, attacking, level, tapped })
     }
 
     /// Is the event this action as the phrase says it, whoever its subject is? `ctx`: as the
     /// fact gives it ([`Fact::context`]).
     fn matches(&self, game: &Game, ctx: &Ctx, f: &Fact) -> Option<Matched> {
         if self.verb != f.verb || self.excess != f.excess { return None; }
+        // "enters tapped": it entered so, though it untaps since (110.5)
+        if let Some(tapped) = self.tapped
+            && f.role(Role::What).is_none_or(|t| !matches!(t, Target::Object(o) if game.obj(o).entered_tapped == tapped)) { return None; }
         if self.verb == Verb::Shuffle {
             let owner = if self.yours { Some(Target::Player(ctx.controller)) } else { f.doer };
             if f.role(Role::Of) != owner { return None; }

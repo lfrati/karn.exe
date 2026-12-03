@@ -239,6 +239,11 @@ die or a creature card not on the battlefield would be put into an opponent's gr
 that card instead" replaces a move to a graveyard that either arm describes, a card's zone
 ("not on the battlefield") read as a description: Anafenza, the Foremost.
 
+A trigger on the status a permanent entered with (110.5b, 603.2): "Whenever a permanent you
+control enters tapped", "When this land enters untapped", read from what it was as it entered,
+though it untaps since: Amulet of Vigor, Dwarven Mine, Gingerbread Cabin, Idyllic Grange.
+"enters attacking" as a trigger stays refused.
+
 #### Lane 2: deck closers (worktree `closers`)
 
 Mechanisms in the program and binding owner (`crates/game/src/program.rs` and `program/`),

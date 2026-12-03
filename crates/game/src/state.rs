@@ -161,6 +161,9 @@ pub struct Object {
     /// The turn in which it came to be in its zone, as the object it is (400.7); 0 for what a
     /// game was set up with. A permanent "entered this turn" if that turn is this one.
     pub(crate) entered: u32,
+    /// Of a permanent: whether it entered the battlefield tapped, as the object it is (110.5,
+    /// 614.12): "whenever a permanent you control enters tapped", "enters untapped".
+    pub(crate) entered_tapped: bool,
     /// Once-only activation uses of this incarnation (602.5b); not copiable or reset each turn.
     pub(crate) activation_uses: Vec<crate::binding::AbilityKey>,
     /// Of an ability on the stack: what its cost or trigger condition named (608.2k).
@@ -1383,6 +1386,7 @@ impl Game {
             since,
             control_acquisitions,
             entered: since,
+            entered_tapped: false,
             activation_uses: Vec::new(),
             bound: Bound::default(),
             last: None,
@@ -2473,6 +2477,7 @@ impl Game {
         let entry = self.try_entry_as(None,controller,&crate::replace::Choices::default())?;
         let token = self.new_object(None, chars, controller, controller, Zone::Battlefield);
         self.obj_mut(token).tapped = tapped;
+        self.obj_mut(token).entered_tapped = tapped;
         let counters = match self.try_arrive(token,entry) {Ok(counters)=>counters,Err(reason)=>{self.adopt(before);return Err(reason);}};
         let created = Event::Created { token };
         self.note(&created);
