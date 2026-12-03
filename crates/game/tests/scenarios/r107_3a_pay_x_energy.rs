@@ -58,8 +58,8 @@ fn r107_3a_x_energy_returns_a_creature_card_of_mana_value_x() {
 #[test]
 fn r107_14_x_is_no_more_than_the_energy_and_chooses_the_target() {
     let (mut t, nightmare, bears, _, giant) = nightmare();
-    cite!(["601.2c"]; refused("target"): t.g.act(0, activate(3, nightmare, giant, bears)));
-    cite!(["107.14"]; refused("energy"): t.g.act(0, activate(4, nightmare, giant, bears)));
+    cite!(["601.2c"]; refused("an illegal target, Hill Giant: its mana value is 4, and the target says mana value 3"): t.g.act(0, activate(3, nightmare, giant, bears)));
+    cite!(["107.14", "118.3"]; refused("player 0 can't have 4 energy counters removed to pay this cost"): t.g.act(0, activate(4, nightmare, giant, bears)));
     cite!(["107.14"]; assert_eq!(energy(&t, 0), 3));
 }
 
@@ -78,7 +78,7 @@ fn r107_3a_helios_one_destroys_a_permanent_of_mana_value_x() {
     let (bears, giant) = (t.find_in(1, Zone::Battlefield, "Grizzly Bears"), t.find_in(1, Zone::Battlefield, "Hill Giant"));
     let at = |target| Move::WithX(2, Box::new(Move::Activate { source: helios, ability: 2, targets: vec![vec![Target::Object(target)]], paying: vec![] }));
     t.mana(0, "{3}");
-    cite!(["601.2c"]; refused("target"): t.g.act(0, paid("CCC", at(giant))));
+    cite!(["601.2c"]; refused("an illegal target, Hill Giant: its mana value is 4, and the target says mana value 2"): t.g.act(0, paid("CCC", at(giant))));
     t.g.act(0, paid("CCC", at(bears))).unwrap();
     if let Some(Decision::Choose { player: 0, choice: Choice::CostOrder { orders, .. } }) = t.g.decision.clone() {
         t.answer(0, Answer::CostOrder(orders[0].clone())).unwrap();
