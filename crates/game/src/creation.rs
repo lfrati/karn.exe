@@ -114,6 +114,13 @@ impl Replaced for Event {
                 let request=self.instructed(1,values,"additional token")?;
                 self.inventory.push(request);self.modified=true;return Ok(());
             }
+            TokenChange::AppendThatMany(values)=>{
+                // that many more: as many as were to be created of those it matches (Chatterfang)
+                let total=self.inventory.iter().filter(|r|scope.matches(&r.values)).try_fold(0u32,|total,r|total.checked_add(r.count)).ok_or_else(overflow)?;
+                self.inventory.iter().try_fold(total,|sum,r|sum.checked_add(r.count)).ok_or_else(overflow)?;
+                if total>0 { let request=self.instructed(total,values,"that many more tokens")?; self.inventory.push(request); }
+                self.modified=true;return Ok(());
+            }
             TokenChange::Each(each)=>{
                 // that many of each, in place of those it matches (Academy Manufactor rulings)
                 let total=self.inventory.iter().filter(|r|scope.matches(&r.values)).try_fold(0u32,|total,r|total.checked_add(r.count)).ok_or_else(overflow)?;

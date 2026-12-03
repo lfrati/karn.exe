@@ -372,6 +372,9 @@ pub(crate) enum TokenScope { All, Creature, Artifact, /** "a Clue, Food, or Trea
 pub(crate) enum TokenChange {
     Multiply(u32),
     Append(crate::copy::Token),
+    /// "those tokens plus that many 1/1 green Squirrel creature tokens": as many of these as
+    /// were to be created of those the scope matches, besides them.
+    AppendThatMany(crate::copy::Token),
     /// "instead create one of each": as many of each of these as were to be created of
     /// those the scope matches, in their place.
     Each(Vec<crate::copy::Token>),
@@ -439,6 +442,10 @@ fn token_creation(a:&Ability)->Option<Res<Replacement>> {
         Substitute::TokensPlus {token,active} if r.instead_first==*active
             && token.count==Amount::Const(1) && !token.tapped && token.combat.is_none() && token.attached_to.is_none() =>
             (crate::token::token_values(&token.kind).map(TokenChange::Append),false,*active),
+        // "those tokens plus that many 1/1 green Squirrel creature tokens are created instead"
+        Substitute::TokensPlus {token,active} if r.instead_first==*active
+            && token.count==Amount::That {many:true} && !token.tapped && token.combat.is_none() && token.attached_to.is_none() =>
+            (crate::token::token_values(&token.kind).map(TokenChange::AppendThatMany),false,*active),
         _=>return None,
     };
     let [EventAction::Deed(deed)]=event.actions.as_slice() else{return None};
@@ -463,7 +470,9 @@ fn token_creation(a:&Ability)->Option<Res<Replacement>> {
     let mut parts=Vec::new();if !atoms(&tokens.set.filter,&mut parts) {return None;}
     if !parts.contains(&Atom::Status(Status::Token)) {return None;}
     parts.retain(|a|*a!=Atom::Status(Status::Token));
-    let scope=match parts.as_slice(){[]=>TokenScope::All,[Atom::Type(ir::CardType::Creature)]=>TokenScope::Creature,[Atom::Type(ir::CardType::Artifact)]=>TokenScope::Artifact,_=>return None};
+    let scope=match parts.as_slice(){[]=>TokenScope::All,[Atom::Type(ir::CardType::Creature)]=>TokenScope::Creature,[Atom::Type(ir::CardType::Artifact)]=>TokenScope::Artifact,
+        // "Treasure tokens"
+        [Atom::Subtype(subtype)]=>TokenScope::Subtypes(vec![subtype.clone()]),_=>return None};
     Some(change.map(|change|Replacement::Tokens {scope,change,effect_only}))
 }
 
