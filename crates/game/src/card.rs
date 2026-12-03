@@ -614,9 +614,16 @@ impl CardDef {
         for change in changes {
             match change {
                 ir::CopyChange::Is(ir::action::Becoming::Is(c)) => {
+                    // "a Zombie" is a Zombie instead of its other subtypes, "black" black instead
+                    // of its other colors, unless it says "in addition to its other …"
+                    // (707.9b; God-Pharaoh's Gift and Ratadrabik of Urborg rulings)
+                    if !c.subtypes.is_empty() && !keeps_types(&c.keeps) { printed.subtypes.clear(); }
+                    if c.colors.is_some() && !keeps_colors(&c.keeps) { printed.colors.clear(); }
                     for t in &c.types { if !printed.types.contains(t) { printed.types.push(*t); } }
                     for t in &c.subtypes { if !printed.subtypes.contains(t) { printed.subtypes.push(*t); } }
                     for t in &c.supertypes { if !printed.supertypes.contains(t) { printed.supertypes.push(*t); } }
+                    for k in c.colors.iter().flatten() { if !printed.colors.contains(k) { printed.colors.push(*k); } }
+                    if let Some((ir::token::Pt::Const(power), ir::token::Pt::Const(toughness))) = c.pt { printed.pt = Some((power as i32, toughness as i32)); }
                 },
                 ir::CopyChange::NotLegendary => printed.supertypes.retain(|s| *s != ir::Supertype::Legendary),
                 ir::CopyChange::NoManaCost => printed.cost = None,
@@ -637,11 +644,28 @@ impl CardDef {
                 _ => unreachable!("validated copy exception"),
             }
         }
+        // a copy given a power and toughness, a color or a subtype does not copy the abilities
+        // that define them (707.9d)
+        fn is(c: &ir::CopyChange) -> Option<&ir::action::Characteristics> { match c { ir::CopyChange::Is(ir::action::Becoming::Is(c)) => Some(c), _ => None } }
+        let pt = changes.iter().any(|c| matches!(c, ir::CopyChange::Is(ir::action::Becoming::Pt(..))) || is(c).is_some_and(|c| c.pt.is_some()));
+        let colors = changes.iter().any(|c| matches!(c, ir::CopyChange::Is(ir::action::Becoming::Colors { added: false, .. }))
+            || is(c).is_some_and(|c| c.colors.is_some() && !keeps_colors(&c.keeps)));
+        let subtypes = changes.iter().any(|c| is(c).is_some_and(|c| !c.subtypes.is_empty() && !keeps_types(&c.keeps)));
+        // the keyword abilities that define them: devoid its color (702.114a), changeling its
+        // creature types (702.73a)
+        if colors || subtypes {
+            let defining = |k: &ir::token::KeywordInstance| colors && crate::keyword::devoid(k) || subtypes && crate::keyword::changeling(k);
+            let mut kept = (Vec::new(), Vec::new());
+            for (a, m) in printed.abilities.into_iter().zip(printed.modes) {
+                let a = match a {
+                    Ability::Keywords(items) => { let items: Vec<_> = items.into_iter().filter(|k| !defining(k)).collect(); if items.is_empty() { continue } Ability::Keywords(items) },
+                    other => other,
+                };
+                kept.0.push(a); kept.1.push(m);
+            }
+            (printed.abilities, printed.modes) = kept;
+        }
         let mut copied = Self::compile(printed.clone());
-        // a copy given a power and toughness, or a color, does not copy the abilities that
-        // define them (707.9d)
-        let pt = changes.iter().any(|c| matches!(c, ir::CopyChange::Is(ir::action::Becoming::Pt(..))));
-        let colors = changes.iter().any(|c| matches!(c, ir::CopyChange::Is(ir::action::Becoming::Colors { added: false, .. })));
         if pt || colors {
             let defining: Vec<usize> = copied.characteristics.iter()
                 .filter(|r| r.result.as_ref().is_ok_and(|c| pt && c.changes_in(crate::layers::Layer::DefinePt)
@@ -976,4 +1000,16 @@ fn type_line_parts(line: &str) -> Result<(Vec<Supertype>, Vec<CardType>, Vec<Sub
         .map(|w| Subtype::from_name(w).ok_or_else(|| format!("subtype {w}")))
         .collect::<Result<Vec<_>, _>>()?;
     Ok((supertypes, types, subtypes))
+}
+
+/// Does a characteristic an exception gives keep the object's other subtypes ("in addition to
+/// its other types")?
+fn keeps_types(keeps: &ir::action::Keeps) -> bool {
+    matches!(keeps, ir::action::Keeps::OtherTypes | ir::action::Keeps::OtherCreatureTypes | ir::action::Keeps::OtherColorsAndTypes)
+}
+
+/// Does a color an exception gives keep the object's other colors ("in addition to its other
+/// colors")?
+fn keeps_colors(keeps: &ir::action::Keeps) -> bool {
+    matches!(keeps, ir::action::Keeps::OtherColors | ir::action::Keeps::OtherColorsAndTypes)
 }

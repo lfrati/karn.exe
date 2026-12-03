@@ -151,8 +151,23 @@ pub(crate) fn changes(exceptions: &[ir::Exception], token: bool) -> Res<Vec<ir::
             // "except it's white": its color (707.9b), and what defines it is not copied
             // (707.9d)
             ir::CopyChange::Is(ir::action::Becoming::Colors { colors, .. }) if !colors.is_empty() => {},
-            ir::CopyChange::Is(ir::action::Becoming::Is(c)) if c.keeps == ir::action::Keeps::OtherTypes
-                && c.pt.is_none() && c.colors.is_none() && c.name.is_none() && c.abilities.is_empty() && c.base_pt.is_none() => {},
+            // "except it's a 4/4 black Zombie", "except it's legendary", "… a 2/2 black Zombie in
+            // addition to its other colors and types": each characteristic it names is one of
+            // the copiable values (707.9b), and what would define it is not copied (707.9d)
+            ir::CopyChange::Is(ir::action::Becoming::Is(c)) => {
+                use ir::action::Keeps;
+                if c.name.is_some() || !c.abilities.is_empty() || c.base_pt.is_some() {
+                    return unsupported("copy exception: characteristic replacement (707.9d)");
+                }
+                if c.pt.as_ref().is_some_and(|(p, t)| !matches!((p, t), (ir::token::Pt::Const(_), ir::token::Pt::Const(_)))) {
+                    return unsupported("copy exception: a power and toughness that is not a number");
+                }
+                match c.keeps {
+                    Keeps::OtherTypes | Keeps::OtherCreatureTypes | Keeps::OtherColorsAndTypes => {},
+                    Keeps::Nothing | Keeps::OtherColors if c.types.is_empty() => {},
+                    _ => return unsupported("copy exception: characteristic replacement (707.9d)"),
+                }
+            },
             // "except it's 1/1": a power and toughness of its copiable values (707.9b), and
             // what defines them is not copied (707.9d)
             ir::CopyChange::Is(ir::action::Becoming::Pt(ir::token::Pt::Const(_), ir::token::Pt::Const(_))) => {},
