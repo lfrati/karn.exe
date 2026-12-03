@@ -298,6 +298,9 @@ struct Binder {
     x: Option<std::cell::Cell<bool>>,
     /// An earlier payment of this resolution had its controller choose X (107.3f): X is that.
     chosen_x: bool,
+    /// "You may pay any amount of life": the payment's outcome slot, what "that many" after it
+    /// is the amount of (107.1c).
+    paid_amount: Option<(Slot, ir::AnyAmountOf)>,
 }
 
 /// `to_players`: inside a damage action whose recipients may be players, where a per-source
@@ -474,6 +477,7 @@ impl expr::Binding for Scoped<'_, '_> {
         self.binder.produced.last().map(|p| (p.slot, p.shape)).ok_or_else(|| crate::Unsupported("that many: no preceding group of objects".into()))
     }
     fn condition_amount(&mut self) -> Option<expr::Amount> { self.binder.condition_amount.clone() }
+    fn paid_amount(&mut self) -> Option<(Slot, ir::AnyAmountOf)> { self.binder.paid_amount.clone() }
     fn damage(&mut self) -> Res<Slot> {
         match self.binder.damage.as_slice() {
             [slot] => Ok(*slot),
@@ -5017,7 +5021,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
         // "you may attach an Equipment you control to it": whether and which are one choice
         // (608.2d), made where the Equipment is chosen
         let attach_choice = optional && matches!(&act.action, Action::Attach { what, .. } if what.items.iter().any(|s| matches!(s.quant, Quant::Indefinite(_))));
-        let optional_branch = if optional && !matches!(act.action, Action::TapOrUntap(_)) && !flash_permission && !optional_top && !optional_choice && !attach_choice && !matches!(act.action, Action::Scry(_) | Action::Surveil(_)) && !ordinary_attempt && !result_move && !named_exile && !matches!(act.action, Action::Discard(_) | Action::Sacrifice(_) | Action::PayMana(_) | Action::PayLife(_) | Action::Numbered(ir::NumberedAction::CollectEvidence, _) | Action::OnObjects(ir::action::ObjectAction::Behold, _)) {
+        let optional_branch = if optional && !matches!(act.action, Action::TapOrUntap(_)) && !flash_permission && !optional_top && !optional_choice && !attach_choice && !matches!(act.action, Action::Scry(_) | Action::Surveil(_)) && !ordinary_attempt && !result_move && !named_exile && !matches!(act.action, Action::Discard(_) | Action::Sacrifice(_) | Action::PayMana(_) | Action::PayLife(_) | Action::PayAnyAmount { .. } | Action::Numbered(ir::NumberedAction::CollectEvidence, _) | Action::OnObjects(ir::action::ObjectAction::Behold, _)) {
             if !alone || !controller_only(clause.subject.as_ref()) {
                 return unsupported("program: optional compound clause or other chooser not lowered");
             }
@@ -5431,6 +5435,31 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             let verb = if matches!(act.action, Action::Scry(_)) { Verb::Scry } else { Verb::Surveil };
             e.instrs.push(Instr::Arrange { players, verb, amount: quantity(n, support, &binder)?, optional });
             e.end_act(verb == Verb::Surveil, optional_branch);
+            continue;
+        }
+        // "You may pay any amount of life", "of {E}": X life or X {E}, X chosen by the payer
+        // as they pay it, zero too (107.1c, 119.4b); "that much" is what was paid
+        let any_amount = match &act.action {
+            Action::PayAnyAmount { what: ir::AnyAmountOf::Life, at_least_one: false } => Some((Action::PayLife(Amount::X), ir::AnyAmountOf::Life)),
+            Action::PayAnyAmount { what: ir::AnyAmountOf::Energy, at_least_one: false } => Some((Action::PayEnergy(Amount::X), ir::AnyAmountOf::Energy)),
+            Action::PayAnyAmount { .. } => return unsupported("program: paying any amount of mana, or one or more {E}"),
+            _ => None,
+        };
+        // A payment of any amount an effect requires is offered the same way: declining it is
+        // paying zero, which can always be paid (119.4b).
+        if let Some((part, of)) = any_amount {
+            if each.is_some() { return unsupported("program: a payment of any amount repeated for each"); }
+            if !controller_only(clause.subject.as_ref()) || support.x_available() || binder.chosen_x {
+                return unsupported("program: a payment of any amount by another player, or with an X already");
+            }
+            let payer = e.clause_subject(clause, support, &mut binder)?;
+            let cost = crate::cost::Plan::compile(&ir::Cost(vec![ir::CostPart::Action(part)]), support)?;
+            let paid = e.slot();
+            binder.outcome = Some((payer.clone(), paid, paid, e.instrs.len()));
+            e.instrs.push(Instr::Pay { payer, cost, each: None, paid, choose_x: true });
+            binder.chosen_x = true;
+            binder.paid_amount = Some((paid, of));
+            e.end_act(false, optional_branch);
             continue;
         }
         // "You may pay {B}. If you do, …" (118.12): the payment procedure, as a child

@@ -186,6 +186,14 @@ Izzet Chemister (the cards exiled with it, 607.2a), The Great Synthesis (spells 
 refused: a cast after an optional look (Galvanoth) and "during your next turn, you may play
 that card" (Galvanic Relay).
 
+"Pay any amount of {E}", "of life" (107.1c): X {E} or X life, X chosen as it is paid, no more
+than the {E} held or the life total (107.14, 119.4); "that much" and "paid this way" are what
+was paid, nothing when it was declined, and a payment the text requires may be declined as
+paying zero (119.4b): Galvanic Discharge, Harnessed Lightning, Die Young, Aether Spike and
+Vizkopa Confessor. Still refused: any amount of mana, "one or more {E}", a payment with an X
+already (Wrath of the Skies), several players paying (Plague of Vermin), "up to that many
+creatures tapped this way" (Suppression Ray) and Necrodominance's skipped draw step.
+
 #### Lane 2: deck closers (worktree `closers`)
 
 Mechanisms in the program and binding owner (`crates/game/src/program.rs` and `program/`),

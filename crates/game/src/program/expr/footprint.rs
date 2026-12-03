@@ -110,7 +110,7 @@ impl Number {
             Self::DeathCountByActor { filter, .. } => context(P::BINDINGS) | filter.inputs().over_objects() | I::at(D::Objects, P::CONTROL),
             Self::Damage { to, .. } => context(P::BINDINGS) | to.as_ref().map_or(I::NONE, Subject::inputs),
             Self::Const(_) => I::NONE,
-            Self::X | Self::EventAmount | Self::LifeLost(_) | Self::ResultCount(_) | Self::RemovedCount { .. } => context(P::BINDINGS),
+            Self::X | Self::PaidX(_) | Self::EventAmount | Self::LifeLost(_) | Self::ResultCount(_) | Self::RemovedCount { .. } => context(P::BINDINGS),
             Self::CountZone(z) => z.owner.inputs() | z.cards.filter.inputs().over_objects() | I::at(D::Objects, P::ZONE | P::COLLECTIONS | P::IDENTITY),
             Self::Count(s) => s.inputs(),
             Self::GreatestControlled { players, of } => players.inputs() | of.inputs() | I::at(D::Objects, P::CONTROL),

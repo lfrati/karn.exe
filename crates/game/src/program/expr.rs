@@ -166,6 +166,9 @@ pub trait Binding {
 
     /// The checked completed quantity named by a positive condition in this branch.
     fn condition_amount(&mut self) -> Option<Amount> { None }
+    /// "You may pay any amount of {E}. … that much": the payment whose amount it is, by the
+    /// slot reporting whether it was made (107.1c).
+    fn paid_amount(&mut self) -> Option<(super::Slot, ir::AnyAmountOf)> { None }
 
     /// The immediately preceding numeric definition, when "that number" names it.
     fn number(&mut self) -> Res<Amount> { unsupported("that number: no preceding numeric producer") }
@@ -232,6 +235,7 @@ impl Binding for SourceBinding<'_> {
     fn x(&mut self) -> bool { self.parent.x() }
     fn cast_payment_available(&self) -> bool { self.parent.cast_payment_available() }
     fn condition_amount(&mut self) -> Option<Amount> { self.parent.condition_amount() }
+    fn paid_amount(&mut self) -> Option<(super::Slot, ir::AnyAmountOf)> { self.parent.paid_amount() }
     fn number(&mut self) -> Res<Amount> { self.parent.number() }
     fn exiled(&mut self) -> Res<super::Slot> { self.parent.exiled() }
     fn entered(&mut self) -> Res<super::Slot> { self.parent.entered() }
@@ -2280,6 +2284,9 @@ pub(crate) enum Number {
     Const(u32),
     /// The announced X, or what "where X is …" made it (107.3).
     X,
+    /// "Pay any amount of life. … that many": the X chosen for the payment the slot reports,
+    /// if it was made, else none (107.1c).
+    PaidX(super::Slot),
     EventAmount,
     /// Distinct colors actually paid to cast this source; uncast copies paid none.
     ManaColorsSpent,
@@ -2398,7 +2405,7 @@ impl Number {
             Number::Colors(among) | Number::CardTypes(among) | Number::LandTypes(among) | Number::PermanentTypes(among) | Number::Count(among) | Number::CountersAmong(among,_) => set(among),
             Number::CountZone(zone) => filter(&zone.cards.filter),
             Number::GreatestControlled { players, of } => set(players) || set(of),
-            Number::Const(_) | Number::X | Number::SpellX | Number::CastX | Number::InputX(_) | Number::EventAmount | Number::ManaColorsSpent | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::GreatestDiscarded(_) | Number::RemovedCount { .. }
+            Number::Const(_) | Number::X | Number::PaidX(_) | Number::SpellX | Number::CastX | Number::InputX(_) | Number::EventAmount | Number::ManaColorsSpent | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::GreatestDiscarded(_) | Number::RemovedCount { .. }
                 | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Devotion(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) | Number::Squads(_) | Number::EarlierCasts(_) => false,
         }
     }
@@ -2416,7 +2423,7 @@ impl Number {
                 | Number::Count(among) | Number::CountersAmong(among,_) => among.reads(),
             Number::CountZone(zone) => zone.cards.reads(),
             Number::GreatestControlled { players, of } => players.reads() | of.reads(),
-            Number::X => Reads::X,
+            Number::X | Number::PaidX(_) => Reads::X,
             Number::Const(_) | Number::SpellX | Number::CastX | Number::InputX(_) | Number::EventAmount | Number::LifeLost(_) | Number::Damage { .. } | Number::ResultCount(_) | Number::GreatestDiscarded(_) | Number::RemovedCount { .. } | Number::Stat(_,_)
                 | Number::Counters(_,_) | Number::PlayerCounters(_,_) | Number::Devotion(_,_) | Number::Life(_) | Number::Speed(_) | Number::Kicked(_) | Number::Replicated(_) | Number::Squads(_) => Reads::NONE,
         }
@@ -2503,7 +2510,9 @@ impl Number {
         };
         Ok(match amount {
             ir::Amount::That { many } => {
-                if !*many && let Some(amount) = bind.condition_amount() {
+                if let Some((paid, _)) = bind.paid_amount() {
+                    Number::PaidX(paid)
+                } else if !*many && let Some(amount) = bind.condition_amount() {
                     amount.0
                 } else if matches!(support.ability(), Some(ir::Ability::Triggered { trigger, .. }) if crate::trigger::bound_shape(trigger).event_amount.is_some()) {
                     Number::EventAmount
@@ -2518,6 +2527,11 @@ impl Number {
                     return unsupported("that much/many without a quantitative trigger event");
                 }
             }
+            // "the amount of {E} paid this way": what the payment of any amount before it paid
+            ir::Amount::Paid { player: None, what, when: ir::amount::When::ThisWay } => match bind.paid_amount() {
+                Some((paid, of)) if matches!((what, &of), (ir::amount::Payment::Energy, ir::AnyAmountOf::Energy) | (ir::amount::Payment::Life, ir::AnyAmountOf::Life)) => Number::PaidX(paid),
+                _ => return unsupported("the amount paid this way: no payment of any amount of it before"),
+            },
             ir::Amount::ManaSpent { spell, measure: ir::amount::ManaMeasure::Colors }
                 if spell.quant == Quant::Definite(ir::Ref::This) => {
                     if !bind.cast_payment_available() {
@@ -2686,6 +2700,7 @@ impl Number {
             Number::ResultCount(slot) => match locals.local(*slot) { Some(Value::Cards(cards)) => cards.len() as i64, _ => unreachable!("verified completed card result") },
             Number::LifeLost(slot) => match locals.local(*slot) { Some(Value::Number(n)) => i64::from(*n), _ => unreachable!("compiled numeric producer is defined") },
             Number::X => i64::from(ctx.x.expect("X is known wherever an amount compiled with X is evaluated (107.3)")),
+            Number::PaidX(paid) => match locals.local(*paid) { Some(Value::Consent(true)) => ctx.x.map_or(0, i64::from), _ => 0 },
             Number::SpellX => ctx.source.and_then(|o| game.obj(o).spell_x).map_or(0, i64::from),
             Number::CastX => ctx.source.and_then(|o| game.obj(o).x).map_or(0, i64::from),
             Number::InputX(input) => locals.input(*input).and_then(|those| those.iter().find_map(|t| match t { Target::Object(o) => game.obj(*o).x, _ => None })).map_or(0, i64::from),
@@ -2786,6 +2801,7 @@ impl Number {
             Number::RemovedCount { slot, .. } => out.push(Scalar::Local { slot: *slot, kind: Kind::Removals }),
             Number::Damage { slot, to, .. } => { out.push(Scalar::Local { slot: *slot, kind: Kind::Damage }); if let Some(to) = to { to.scalars(out); } },
             Number::LifeLost(slot) => out.push(Scalar::Local { slot: *slot, kind: Kind::Number }),
+            Number::PaidX(slot) => out.push(Scalar::Local { slot: *slot, kind: Kind::Consent }),
             Number::Const(_) | Number::X | Number::SpellX | Number::CastX | Number::InputX(_) | Number::EventAmount | Number::ManaColorsSpent => {}
         }
     }
@@ -2850,6 +2866,7 @@ impl Amount {
             fn x(&mut self) -> bool { self.parent.x() }
             fn cast_payment_available(&self) -> bool { self.parent.cast_payment_available() }
             fn number(&mut self) -> Res<Amount> { self.previous.cloned().ok_or_else(|| crate::Unsupported("that number: no preceding numeric producer".into())) }
+            fn paid_amount(&mut self) -> Option<(super::Slot, ir::AnyAmountOf)> { self.parent.paid_amount() }
             fn exiled(&mut self) -> Res<super::Slot> { self.parent.exiled() }
             fn entered(&mut self) -> Res<super::Slot> { self.parent.entered() }
             fn damage(&mut self) -> Res<super::Slot> { self.parent.damage() }

@@ -529,6 +529,7 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
             // value they cannot pay is one they do not pay
             if *choose_x && f.ctx.x.is_none() {
                 let most = u32::try_from(i32::MAX).unwrap_or(u32::MAX) / u32::try_from(cost.x().max(1)).unwrap_or(u32::MAX);
+                let most = cost.x_ceiling(game, player).map_or(most, |ceiling| ceiling.min(most));
                 let Answer::Value(crate::binding::Value::Number(x)) = f.ask(player, Choice::Number { min: 0, max: most })? else {
                     unreachable!("validated number answer");
                 };
