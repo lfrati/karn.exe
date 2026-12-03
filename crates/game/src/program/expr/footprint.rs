@@ -113,7 +113,7 @@ impl Number {
             Self::X | Self::PaidX(_) | Self::EventAmount | Self::LifeLost(_) | Self::ResultCount(_) | Self::RemovedCount { .. } => context(P::BINDINGS),
             Self::CountZone(z) => z.owner.inputs() | z.cards.filter.inputs().over_objects() | I::at(D::Objects, P::ZONE | P::COLLECTIONS | P::IDENTITY),
             Self::Count(s) => s.inputs(),
-            Self::GreatestControlled { players, of } => players.inputs() | of.inputs() | I::at(D::Objects, P::CONTROL),
+            Self::Extreme { players, of, owned, .. } => players.inputs() | of.inputs() | I::at(D::Objects, if *owned { P::OWNER } else { P::CONTROL }),
             // each card's owner, as it was in hand (400.3)
             Self::GreatestDiscarded(_) => context(P::BINDINGS) | I::at(D::Objects, P::OWNER),
             Self::Colors(s) => s.inputs() | I::at(D::Objects, P::COLORS),

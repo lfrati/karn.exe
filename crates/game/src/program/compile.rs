@@ -4,6 +4,7 @@ use super::*;
 
 mod rounding;
 mod value_iteration;
+mod keep_rest;
 
 /// Close the optional or conditional block that began with the branch at `at` and ends
 /// here: say where the branch skips to and what the skipped path leaves in the slots that
@@ -1352,6 +1353,10 @@ enum TextStep<'a> { Reflexive(&'a Sentence, &'a [Sentence], Option<&'a ir::Event
     ExiledInstead(&'a Selector, crate::restrict::Exiled),
     /// One optional retained-card selection for each card type, committed together.
     CardTypes(&'a Sentence),
+    /// "Each player chooses three permanents they control, then sacrifices the rest."
+    KeepRest(&'a ir::effect::Clause),
+    /// "Players discard cards and sacrifice creatures the same way."
+    SameWay(&'a Subject, &'a [(ir::Verb, ObjectSet)]),
     CardPayments(&'a ObjectSet, &'a Sentence),
     /// A cost-component rider attached to the body's one proved mana producer.
     ManaGenericForbidden,
@@ -1743,7 +1748,9 @@ fn text_steps<'a>(effect: &'a Effect, support: &Support<'_>) -> Res<Vec<TextStep
     }
     fn walk<'a>(sentence: &'a Sentence, out: &mut Vec<TextStep<'a>>) -> Res<()> {
         match sentence {
+            Sentence::Do(body) if body.rest.is_empty() && keep_rest::Keep::read(&body.first).is_some() => out.push(TextStep::KeepRest(&body.first)),
             Sentence::Do(body) => walk_body(body, out)?,
+            Sentence::SameWay { subject, actions } => out.push(TextStep::SameWay(subject, actions)),
             // "Urza's Rage deals 10 damage to that permanent or player and the damage can't be
             // prevented."
             Sentence::Static(rule) if unpreventable_after(rule).is_some() => {
@@ -3580,6 +3587,7 @@ pub(crate) fn instructions(sentences: &[Sentence]) -> usize {
         Sentence::Do(body) => std::iter::once(&body.first).chain(body.rest.iter().map(|(_, c)| c)).map(|c| 1 + c.rest.len()).sum(),
         Sentence::Led { rest, .. } => instructions(std::slice::from_ref(&**rest)),
         Sentence::Static(_) | Sentence::Restrictions(_) | Sentence::SameIsTrueFor(_) => 1,
+        Sentence::SameWay { actions, .. } => 2 * actions.len(),
         _ => 0,
     }).sum()
 }
@@ -3590,7 +3598,8 @@ impl TextStep<'_> {
         let all = |rest: &Sentence, more: &[Sentence]| instructions(std::slice::from_ref(rest)) + instructions(more);
         match self {
             TextStep::Act(..) | TextStep::Rule(_) | TextStep::CastRider(_) | TextStep::ExiledInstead(..) | TextStep::KeywordCost(..) | TextStep::NextTime(..) => (1, 0),
-            TextStep::Alternative(clause) => (1 + clause.rest.len(), 0),
+            TextStep::Alternative(clause) | TextStep::KeepRest(clause) => (1 + clause.rest.len(), 0),
+            TextStep::SameWay(_, actions) => (2 * actions.len(), 0),
             TextStep::CardTypes(rest) | TextStep::CardPayments(_, rest) => (all(rest, &[]), 0),
             TextStep::Reflexive(rest, more, _, _) | TextStep::Later(_, _, rest, more, _) => (0, all(rest, more)),
             TextStep::Delayed(_, _, _, rest, _) | TextStep::ManaSpent(_, rest, _) => (0, all(rest, &[])),
@@ -3692,6 +3701,8 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             .then_some((pair[0], pair[1], b))
     }).collect();
     let mut skip_rider = false;
+    // what each player kept, the way the next "the same way" repeats ([`TextStep::SameWay`])
+    let mut kept: Option<keep_rest::Keep> = None;
     // what the next delayed instruction does after it ([`TextStep::Follows`])
     let mut follows: &[Sentence] = &[];
     let mut branches = Vec::new();
@@ -3805,6 +3816,22 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             }
             TextStep::CardTypes(rest) => {
                 value_iteration::hand_selection(rest, support, &mut e, &mut binder)?;
+                e.end_act(true, None);
+                continue;
+            }
+            TextStep::KeepRest(_) | TextStep::SameWay(..) if optional_groups != 0 || binder.each.is_some() || !durations.is_empty() || !e.targets.is_empty() => {
+                return unsupported("keep and sacrifice the rest: within an optional, repeated or lasting scope, or with targets");
+            }
+            TextStep::KeepRest(clause) => {
+                let keep = keep_rest::Keep::read(clause).expect("read as one");
+                keep.lower(clause.subject.as_ref().expect("read with a subject"), support, &mut e, &mut binder)?;
+                kept = Some(keep);
+                e.end_act(true, None);
+                continue;
+            }
+            TextStep::SameWay(subject, actions) => {
+                let Some(before) = kept.clone() else { return unsupported("the same way: of no choice of what to keep before it"); };
+                for (verb, set) in actions.iter() { before.same_way(*verb, set)?.lower(subject, support, &mut e, &mut binder)?; }
                 e.end_act(true, None);
                 continue;
             }

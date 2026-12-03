@@ -460,7 +460,9 @@ impl Pending {
                 }
             }
             // One permanent cannot be sacrificed twice for two descriptions (701.21a).
-            part.among.retain(|o| !chosen_before.contains(o));
+            // Choosing does nothing to it: a permanent chosen as the artifact may be chosen as
+            // the creature too (Cataclysm's ruling).
+            if part.verb != Verb::Choose { part.among.retain(|o| !chosen_before.contains(o)); }
             if part.open() && part.random && part.selection.is_none() {
                 part.chosen = Some(game.random_pick(part.player, &part.among, part.needed()));
             }
