@@ -579,7 +579,7 @@ impl Game {
                     let was = event.was();
                     if let Some((card, zone, by)) = event.instead() {
                         let kind = match zone {
-                            crate::Zone::Exile => crate::departure::Kind::Exile { source: by.source, ability: by.ability().cloned(), generation: None },
+                            crate::Zone::Exile => crate::departure::Kind::Exile { source: by.map_or(card, |by| by.source), ability: by.and_then(|by| by.ability().cloned()), generation: None },
                             zone => crate::departure::Kind::Move(zone),
                         };
                         elsewhere.push((card, kind));

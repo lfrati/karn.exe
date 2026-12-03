@@ -112,7 +112,16 @@ pub(crate) enum Asked {
     /// A typed value, then the life its controller may pay, and how it enters when they
     /// don't: Multiversal Passage.
     ValueThenLife { kind: crate::binding::Domain, life: expr::Amount, otherwise: Vec<Enters> },
+    /// "If this land would enter, sacrifice an untapped Mountain instead. If you do, put this
+    /// land onto the battlefield. If you don't, put it into its owner's graveyard.": the
+    /// permanents its controller sacrifices (or the cards of their hand they discard), how
+    /// many, and whether they may decline; without them it goes to its owner's graveyard.
+    Instead { what: Offered, count: u32, optional: bool },
 }
+
+/// What a permanent's controller sacrifices or discards for it to enter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Offered { Sacrifice(expr::Set), Discard(expr::Cards) }
 
 /// A static ability that is a replacement effect the engine applies, lowered once when its
 /// definition is loaded. It names no object: the permanent whose ability it is and who
@@ -299,6 +308,20 @@ impl Replacement {
                     AsEnters::Sacrifice { what, kind, each } => {
                         if kind.0 != "+1/+1" { return unsupported("devour: counters other than +1/+1"); }
                         Asked::Sacrifice { what: expr::Set::compile(&what.set, support, &mut linked(support))?, kind: kind.0.clone(), each }
+                    }
+                    AsEnters::Instead { what, discard, optional } => {
+                        let count = match &what.quant {
+                            Quant::Indefinite(ir::Count::Exactly(Amount::Const(n))) if *n > 0 => *n,
+                            _ => return unsupported("entry instead: of other than a number of permanents or cards"),
+                        };
+                        let domain = if discard { ir::Domain::Card } else { ir::Domain::Permanent };
+                        if what.chooser.is_some() || what.random.is_some() || what.set.domain != domain || what.set.controller.is_some()
+                            || what.set.owner.is_some() || what.set.zone.is_some() || what.set.caster.is_some() {
+                            return unsupported("entry instead: of other than permanents you control or cards in your hand");
+                        }
+                        let what = if discard { Offered::Discard(expr::Cards::compile(&what.set, support, &mut linked(support))?) }
+                            else { Offered::Sacrifice(expr::Set::compile(&what.set, support, &mut linked(support))?) };
+                        Asked::Instead { what, count, optional }
                     }
                     AsEnters::ValueThenLife(kind, life, otherwise) => Asked::ValueThenLife {
                         kind, life: expr::Amount::compile(life, support, &mut linked(support))?, otherwise: arrive(otherwise)?,
@@ -1157,6 +1180,9 @@ pub(crate) enum Asks {
     /// A typed choice for this producer (105.1, 205.3m, 607.2d); `then`: what the same
     /// replacement asks next, once this is answered.
     Value { kind: crate::binding::Domain, link: LinkId, then: Option<Box<Asks>> },
+    /// Which of these permanents to sacrifice (cards of the hand to discard, when `discard`),
+    /// this many, instead of entering; without them it goes to its owner's graveyard.
+    Instead { among: Vec<ObjId>, count: u32, discard: bool, optional: bool },
 }
 
 impl Asks {
@@ -1173,6 +1199,12 @@ impl Asks {
             Asks::Sacrifice { among, .. } => {
                 let among: Vec<ObjId> = among.iter().copied().filter(|o| !payments.sacrificing(*o)).collect();
                 (!among.is_empty()).then(|| Choice::Select { max: among.len(), among, min: 0 })
+            }
+            // what another entering at the same time sacrifices is not sacrificed again
+            Asks::Instead { among, count, optional, .. } => {
+                let among: Vec<ObjId> = among.iter().copied().filter(|o| !payments.sacrificing(*o) && !payments.discarding(*o)).collect();
+                let n = *count as usize;
+                (among.len() >= n).then(|| Choice::Select { among, min: if *optional { 0 } else { n }, max: n })
             }
             Asks::Value { kind, .. } if kind.kind == Kind::Player => Some(Choice::Player { among: players(game, player, *kind) }),
             Asks::Value { kind, .. } => Some(kind.choice()),
@@ -1232,6 +1264,16 @@ impl Asks {
                 payments.sacrifice(player, objects);
             }
             (Asks::Sacrifice { .. }, None) => {}
+            (Asks::Instead { among, count, discard, optional }, Some(Answer::Objects(objects)))
+                if objects.iter().all(|o| among.contains(o) && !payments.sacrificing(*o) && !payments.discarding(*o))
+                    && objects.iter().enumerate().all(|(i, o)| !objects[..i].contains(o))
+                    && (objects.len() == *count as usize || *optional && objects.is_empty()) => {
+                if objects.is_empty() { chosen.instead = Some(crate::Zone::Graveyard); }
+                else if *discard { payments.discard(player, objects); }
+                else { payments.sacrifice(player, objects); }
+            }
+            // too few to sacrifice: it goes to its owner's graveyard
+            (Asks::Instead { .. }, None) => chosen.instead = Some(crate::Zone::Graveyard),
             (Asks::Value { kind, link, then }, Some(Answer::Value(value))) if crate::binding::accepts(*kind, &value) => {
                 chosen.values.push(Record { link: link.clone(), chooser: player, value });
                 chosen.then = then.as_deref().cloned();
@@ -1259,7 +1301,7 @@ fn players(game: &Game, chooser: PlayerId, domain: crate::binding::Domain) -> Ve
 #[derive(Debug, Clone, Default)]
 pub(crate) struct EntryPayments(Vec<EntryPayment>);
 #[derive(Debug, Clone)]
-enum EntryPayment { Life(PlayerId, u32), Reveal(PlayerId, ObjId), Behold(PlayerId, ObjId), Sacrifice(PlayerId, Vec<ObjId>) }
+enum EntryPayment { Life(PlayerId, u32), Reveal(PlayerId, ObjId), Behold(PlayerId, ObjId), Sacrifice(PlayerId, Vec<ObjId>), Discard(PlayerId, Vec<ObjId>) }
 
 impl EntryPayments {
     pub fn can_reserve(&self, game: &Game, player: PlayerId, life: u32) -> bool {
@@ -1286,6 +1328,14 @@ impl EntryPayments {
     pub fn sacrifice(&mut self, player: PlayerId, objects: Vec<ObjId>) {
         if !objects.is_empty() { self.0.push(EntryPayment::Sacrifice(player, objects)); }
     }
+    /// The cards of the hand discarded as these permanents enter: "you may discard a land
+    /// card instead" (Mox Diamond).
+    pub fn discard(&mut self, player: PlayerId, cards: Vec<ObjId>) {
+        if !cards.is_empty() { self.0.push(EntryPayment::Discard(player, cards)); }
+    }
+    pub fn discarding(&self, card: ObjId) -> bool {
+        self.0.iter().any(|p| matches!(p, EntryPayment::Discard(_, cards) if cards.contains(&card)))
+    }
     pub fn sacrificing(&self, object: ObjId) -> bool {
         self.0.iter().any(|p| matches!(p, EntryPayment::Sacrifice(_, objects) if objects.contains(&object)))
     }
@@ -1300,6 +1350,7 @@ impl EntryPayments {
         for payment in self.0 {
             match payment {
                 EntryPayment::Sacrifice(..) => {}
+                EntryPayment::Discard(player, cards) => for card in cards { game.discard(player, card); },
                 EntryPayment::Life(player, life) => assert!(game.pay_life(player, life)?, "a committed entry payment must remain payable (614.12b)"),
                 EntryPayment::Reveal(player, card) => { game.reveal(player, vec![card]); }
                 EntryPayment::Behold(player, object) => game.behold(player, vec![object]),
@@ -1333,6 +1384,8 @@ pub(crate) struct Choices {
     /// What a replacement being applied asks next (614.12a): asked of it as it began, not
     /// of the permanent as its earlier answers make it.
     pub then: Option<Asks>,
+    /// Where it is put instead of entering: "If you don't, put it into its owner's graveyard."
+    pub instead: Option<crate::Zone>,
 }
 
 impl Choices {
@@ -1366,6 +1419,11 @@ pub enum AsEnters<'a> {
     /// "As this land enters, choose a basic land type. Then you may pay 2 life. If you
     /// don't, it enters tapped.": the value, then the life and how it enters without it.
     ValueThenLife(crate::binding::Domain, &'a Amount, &'a [Arrival]),
+    /// "If this land would enter, sacrifice an untapped Mountain instead. If you do, put this
+    /// land onto the battlefield. If you don't, put it into its owner's graveyard.", "you may
+    /// discard a land card instead": what is sacrificed (discarded when `discard`), and
+    /// whether its controller may decline.
+    Instead { what: &'a Selector, discard: bool, optional: bool },
 }
 
 /// The choice this ability has its permanent's controller make as it enters, when that is
@@ -1373,6 +1431,7 @@ pub enum AsEnters<'a> {
 pub fn as_enters(a: &Ability) -> Option<AsEnters<'_>> {
     let Ability::Text(Effect(sentences)) = a else { return None };
     let this = |s: &Selector| s.quant == Quant::Definite(Ref::This);
+    if let Some(instead) = entered_instead(sentences) { return Some(instead); }
     match sentences.as_slice() {
         [Sentence::Led { lead: Lead::AsEnters(it), rest }] if this(it) => value_choice(rest).map(AsEnters::Value),
         // "As this land enters, choose a basic land type. Then you may pay 2 life. If you
@@ -1409,6 +1468,45 @@ pub fn as_enters(a: &Ability) -> Option<AsEnters<'_>> {
         }
         _ => None,
     }
+}
+
+/// "If this land would enter, sacrifice an untapped Mountain instead. If you do, put this land
+/// onto the battlefield. If you don't, put it into its owner's graveyard."
+fn entered_instead(sentences: &[Sentence]) -> Option<AsEnters<'_>> {
+    use ir::statics::{Static, Substitute};
+    use ir::condition::Outcome;
+    let [Sentence::Static(statement), Sentence::Led { lead: Lead::Modifier(Modifier::If(Condition::Did { who: did, outcome: Outcome::Did })), rest: enters },
+         Sentence::Led { lead: Lead::Modifier(Modifier::If(Condition::Did { who: didnt, outcome: Outcome::Didnt })), rest: graveyard }] = sentences else { return None };
+    if !crate::select::is_you(did) || !crate::select::is_you(didnt) { return None; }
+    let Static::Replacement(r) = statement.as_ref() else { return None };
+    let event = r.single_event()?;
+    if r.next_time || r.this_turn || r.while_.is_some() || event.counted() || event.during.is_some() || event.condition.is_some()
+        || event.cause.is_some() || event.nth_each_turn.is_some() || event.except_nth_in_step.is_some() { return None; }
+    let [it] = event.subjects.as_slice() else { return None };
+    if it.quant != Quant::Definite(Ref::This) { return None; }
+    let [ir::EventAction::Deed(deed)] = event.actions.as_slice() else { return None };
+    if deed.verb != ir::Verb::Enter || deed.passive || !deed.args.is_empty() { return None; }
+    let Substitute::Body(body) = &r.with else { return None };
+    let Clause { subject, may, also: false, first, rest } = &body.first else { return None };
+    if !rest.is_empty() || !body.rest.is_empty() || first.may || first.mods.as_slice() != [Modifier::Instead] { return None; }
+    if subject.as_ref().is_some_and(|s| *s != Subject::Selector(Selector::you())) || *may && subject.is_none() { return None; }
+    let (what, discard) = match &first.action {
+        Action::Sacrifice(what) => (what, false),
+        Action::Discard(what) => (what, true),
+        _ => return None,
+    };
+    let [what] = what.items.as_slice() else { return None };
+    // "If you do, put this land onto the battlefield."
+    let put = |rest: &Sentence, to: &dyn Fn(&ir::action::Destination) -> bool, it: &dyn Fn(&Selector) -> bool| {
+        let Sentence::Do(body) = rest else { return false };
+        matches!(&body.first, Clause { subject: None, may: false, also: false, first: Act { action: Action::Move { verb: ir::action::MoveVerb::Put, moves, from: None }, mods, may: false }, rest }
+            if mods.is_empty() && rest.is_empty() && body.rest.is_empty()
+            && matches!(moves.as_slice(), [(objects, dest)] if matches!(objects.items.as_slice(), [o] if it(o)) && to(dest)))
+    };
+    let enters_ok = put(enters, &|d| matches!(d, ir::action::Destination::Battlefield(mods) if mods.is_empty()), &|o| o.quant == Quant::Definite(Ref::This));
+    let graveyard_ok = put(graveyard, &|d| matches!(d, ir::action::Destination::Graveyard(ir::Whose::Owner)),
+        &|o| matches!(o.quant, Quant::Definite(Ref::This | Ref::Anaphor(Anaphor::It))));
+    (enters_ok && graveyard_ok).then_some(AsEnters::Instead { what, discard, optional: *may })
 }
 
 /// "you may sacrifice any number of creatures. This creature enters with two +1/+1 counters
@@ -1582,6 +1680,16 @@ impl Game {
                 Asked::Value(kind) => Asks::Value { kind: *kind, link: LinkId(key), then: None },
                 // the permanents already on the battlefield it may sacrifice: not itself, nor
                 // another entering with it (rulings)
+                Asked::Instead { what, count, optional } => {
+                    let ctx = ctx.clone().with_key(key);
+                    let among = match what {
+                        Offered::Discard(cards) => self.players[player].hand.iter().copied().filter(|on| *on != card && cards.contains(self, &ctx, &NoLocals, *on)).collect(),
+                        Offered::Sacrifice(what) => self.battlefield.iter().copied().filter(|on| *on != card && self.controller(*on) == player
+                            && what.contains(self, &ctx, &NoLocals, Target::Object(*on))
+                            && self.can(ir::Verb::Sacrifice, player, Target::Object(*on))).collect(),
+                    };
+                    Asks::Instead { among, count: *count, discard: matches!(what, Offered::Discard(_)), optional: *optional }
+                }
                 Asked::Sacrifice { what, kind, each } => {
                     let ctx = ctx.clone().with_key(key);
                     Asks::Sacrifice {

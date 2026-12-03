@@ -100,7 +100,7 @@ pub(crate) struct EntryEvent {
     question_inventory: Vec<(String,u32)>,
     /// Where a replacement effect puts it instead of the battlefield (614.1a), and by which:
     /// then it is no longer an entry, and nothing else of an entry applies to it.
-    instead: Option<(Zone, ReplacementId)>,
+    instead: Option<(Zone, Option<ReplacementId>)>,
 }
 
 /// One entry effect changes the proposed event once, not once per counter it describes.
@@ -313,15 +313,17 @@ impl EntryEvent {
         }
         entry.counters.extend(game.printed_loyalty(on));
         entry.counters.extend(game.saga_entry(on));
-        Ok(Self { request, on, entry, question_kind: "entry".into(), question_inventory: Vec::new(), instead: None })
+        // "If you don't, put it into its owner's graveyard."
+        let instead = chosen.instead.map(|zone| (zone, None));
+        Ok(Self { request, on, entry, question_kind: "entry".into(), question_inventory: Vec::new(), instead })
     }
 
     pub(crate) fn was(&self) -> Option<ObjId> { match self.request { EntryRequest::Card { card, .. } => Some(card), _ => None } }
 
     /// Where a replacement effect puts the card instead of the battlefield, and by which.
-    pub(crate) fn instead(&self) -> Option<(ObjId, Zone, &ReplacementId)> {
+    pub(crate) fn instead(&self) -> Option<(ObjId, Zone, Option<&ReplacementId>)> {
         let (zone, by) = self.instead.as_ref()?;
-        Some((self.was()?, *zone, by))
+        Some((self.was()?, *zone, by.as_ref()))
     }
 
     /// The card players are told is entering. What enters face down is only the face-down
@@ -395,7 +397,7 @@ impl EntryEvent {
 pub(crate) struct FrozenEntry(EntryEvent);
 impl FrozenEntry {
     pub(crate) fn was(&self) -> Option<ObjId> { self.0.was() }
-    pub(crate) fn instead(&self) -> Option<(ObjId, Zone, &ReplacementId)> { self.0.instead() }
+    pub(crate) fn instead(&self) -> Option<(ObjId, Zone, Option<&ReplacementId>)> { self.0.instead() }
     pub(crate) fn commit(self, game: &mut Game) -> Option<(ObjId, crate::operation::EntryInventory)> {
         let inventory = self.0.entry.frozen_counters.clone().expect("frozen entry inventory");
         self.0.commit(game).map(|now| (now, inventory))
@@ -466,7 +468,7 @@ impl Replaced for EntryEvent {
                 }
                 self.entry.counters=inventory.into_iter().collect();
             }
-            EntryChange::Elsewhere(zone, by) => self.instead = Some((zone, by)),
+            EntryChange::Elsewhere(zone, by) => self.instead = Some((zone, Some(by))),
         }
         Ok(())
     }

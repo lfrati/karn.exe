@@ -2692,7 +2692,8 @@ impl Game {
                     let Some(Procedure::Land { player, result: Some(result), reports, .. }) = self.procedures.pop() else {
                         unreachable!("land resumes after its child returns");
                     };
-                    let land = *result.arrived.first().expect("a played land enters");
+                    // a land put elsewhere instead of entering was still played (305.1): Lotus Vale
+                    let land = *result.arrived.first().or(result.transitions.first().map(|(_, to)| to)).expect("a played land enters or is put elsewhere");
                     self.players[player].land_played = true;
                     self.log.push(Event::LandPlayed { land, by: player });
                     if reports { self.deliver_payment(true); }
