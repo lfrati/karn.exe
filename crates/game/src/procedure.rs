@@ -21,6 +21,10 @@ pub(crate) enum Procedure {
     /// The untap step, waiting for the active player to choose which of `among` untap
     /// (502.3): all of `untap` but those of `among` not chosen.
     UntapStep { untap: Vec<crate::ObjId>, among: Vec<crate::ObjId>, answer: Option<crate::state::Answer> },
+    /// The next turn, `player`'s, waiting for them to choose whether one of `among` replaces
+    /// its beginning with nothing (614.10, Time Vault); `passed`: the players who have left
+    /// the game whose turns were passed over before it (800.4m).
+    TurnSkip { player: crate::PlayerId, among: Vec<crate::ObjId>, passed: Vec<crate::PlayerId>, answer: Option<crate::state::Answer> },
 }
 #[derive(Default)]
 pub(crate) struct Progress {
@@ -58,7 +62,7 @@ impl Game {
             Procedure::Resolution(at) => at.answer(answer),
             Procedure::Payment(payment) => payment.answer(answer),
             Procedure::AttackDeclaration(at) => at.answer = Some(answer),
-            Procedure::UntapStep { answer: answered, .. } => *answered = Some(answer),
+            Procedure::UntapStep { answer: answered, .. } | Procedure::TurnSkip { answer: answered, .. } => *answered = Some(answer),
             Procedure::StateBased(state) => state.answer(player, answer),
             _ => unreachable!("this procedure has no direct player decision"),
         }
@@ -84,6 +88,7 @@ impl Game {
             Procedure::Payment(payment) => payment.operation_complete(result),
             Procedure::AttackDeclaration(_) => unreachable!("attack declaration does not call operations directly"),
             Procedure::UntapStep { .. } => unreachable!("the untap step does not call operations"),
+            Procedure::TurnSkip { .. } => unreachable!("a turn's beginning does not call operations"),
             Procedure::StateBased(_) => unreachable!("SBA batches do not directly call replacement operations"),
             Procedure::Operation(operation) => operation.child_complete(result),
         }

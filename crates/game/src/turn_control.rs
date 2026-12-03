@@ -110,13 +110,34 @@ impl Game {
     }
     /// End the old control only when the next turn begins (723.1), then select an actual
     /// turn. Extra turns preserve the ordinary turn-order cursor, including multiplayer.
-    pub(crate) fn next_scheduled_turn(&mut self) -> PlayerId {
+    /// None: the player whose turn it would be is choosing whether to skip it (614.10).
+    pub(crate) fn next_scheduled_turn(&mut self) -> crate::Res<Option<PlayerId>> {
         let state = self.state_mut();
         let schedule = &mut state.turn_schedule;
         schedule.current = None;
         if !schedule.extra { schedule.normal_from = state.active; }
         // the players who have left the game whose turns would have begun here (800.4m)
-        let mut passed = Vec::new();
+        self.select_turn(Vec::new())
+    }
+
+    /// A turn that would begin is skipped: the next one is looked for after it (614.10a).
+    pub(crate) fn turn_skipped(&mut self, candidate: PlayerId) {
+        let schedule = &mut self.state_mut().turn_schedule;
+        schedule.current = None;
+        if !schedule.extra { schedule.normal_from = candidate; }
+    }
+
+    /// Its player chose not to skip this turn: what else replaces its beginning does.
+    pub(crate) fn turn_declined(&mut self, candidate: PlayerId, passed: Vec<PlayerId>) -> crate::Res<Option<PlayerId>> {
+        let extra = self.turn_schedule.extra;
+        if self.turn_skips(candidate, extra).1 {
+            self.turn_skipped(candidate);
+            return self.select_turn(passed);
+        }
+        Ok(Some(self.turn_selected(candidate, passed)))
+    }
+
+    pub(crate) fn select_turn(&mut self, mut passed: Vec<PlayerId>) -> crate::Res<Option<PlayerId>> {
         let next = loop {
             let candidate = {
                 let state = self.state_mut();
@@ -137,14 +158,28 @@ impl Game {
                 }
             };
             // A skipped turn never begins: next-turn anchors remain waiting (614.10a).
-            if self.skip_turn_candidate(candidate) {
-                let schedule = &mut self.state_mut().turn_schedule;
-                schedule.current = None;
-                if !schedule.extra { schedule.normal_from = candidate; }
+            let extra = self.turn_schedule.extra;
+            let (optional, skipped) = self.turn_skips(candidate, extra);
+            if !optional.is_empty() {
+                if self.skips.iter().any(|s| s.player == candidate && s.what == crate::turn::Occurrence::Turn) {
+                    return crate::unsupported("a turn both a resolved skip effect and a permanent's replacement may skip: which applies is its player's choice (616.1)");
+                }
+                // "you may skip that turn instead": asked before it begins (614.10, 616.1)
+                self.procedures.push(crate::procedure::Procedure::TurnSkip { player: candidate, among: optional.clone(), passed, answer: None });
+                self.decision = Some(crate::state::Decision::Choose { player: candidate, choice: crate::state::Choice::Select { among: optional, min: 0, max: 1 } });
+                return Ok(None);
+            }
+            if self.skip_turn_candidate(candidate) || skipped {
+                self.turn_skipped(candidate);
                 continue;
             }
             break candidate;
         };
+        Ok(Some(self.turn_selected(next, passed)))
+    }
+
+    /// The turn that begins: control and the turns waiting for it (723.1, 500.7).
+    fn turn_selected(&mut self, next: PlayerId, passed: Vec<PlayerId>) -> PlayerId {
         let state = self.state_mut();
         let schedule = &mut state.turn_schedule;
         schedule.control = None;

@@ -448,7 +448,33 @@ impl Game {
         // the turn has ended: what was to be skipped only this turn no longer is (614.10a)
         let ended = self.turn;
         self.skips.retain(|s| s.lasts != SkipLasts::NextThisTurn { turn: ended });
-        self.active = self.next_scheduled_turn();
+        match self.next_scheduled_turn()? {
+            Some(next) => self.turn_begins(next),
+            // its player is choosing whether to skip it
+            None => Ok(()),
+        }
+    }
+
+    /// The answer of the player whose turn would begin: `skipped`, the permanent whose
+    /// replacement they apply (614.10, 616.1), or none. Then the next turn is found.
+    pub(crate) fn turn_skip_chosen(&mut self, player: PlayerId, skipped: Option<ObjId>, passed: Vec<PlayerId>) -> crate::play::ActionResult<()> {
+        let next = match skipped {
+            Some(source) => {
+                // "If you do, untap this artifact."
+                self.turn_skipped(player);
+                self.untap(source);
+                self.select_turn(passed)?
+            }
+            None => self.turn_declined(player, passed)?,
+        };
+        match next {
+            Some(next) => self.turn_begins(next),
+            None => Ok(()),
+        }
+    }
+
+    fn turn_begins(&mut self, next: PlayerId) -> crate::play::ActionResult<()> {
+        self.active = next;
         self.turn += 1;
         self.begin_turn_rules();
         let state = self.state_mut();

@@ -2678,6 +2678,15 @@ impl Game {
                 Some(Procedure::RuleAction { .. }) => {
                     assert!(matches!(self.procedures.pop(), Some(Procedure::RuleAction { complete: true })));
                 }
+                Some(Procedure::TurnSkip { .. }) => {
+                    let Some(Procedure::TurnSkip { player, among, passed, answer: Some(Answer::Objects(chosen)) }) = self.procedures.pop() else {
+                        unreachable!("the turn begins once its player has said whether to skip it");
+                    };
+                    self.turn_skip_chosen(player, chosen.first().copied().filter(|c| among.contains(c)), passed).map_err(|error| match error {
+                        ActionError::Unsupported(reason) => reason,
+                        refused => crate::Unsupported(refused.to_string()),
+                    })?;
+                }
                 Some(Procedure::UntapStep { .. }) => {
                     let Some(Procedure::UntapStep { untap, among, answer: Some(Answer::Objects(chosen)) }) = self.procedures.pop() else {
                         unreachable!("the untap step goes on once the permanents to untap are chosen");

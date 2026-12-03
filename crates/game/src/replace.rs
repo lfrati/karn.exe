@@ -183,6 +183,13 @@ pub(crate) enum Replacement {
     /// permanent it describes, seen as it would exist on the battlefield (614.12), that would
     /// enter, and was not cast when `uncast`, is put into this zone instead (614.1a).
     EntersElsewhere { what: expr::Set, uncast: bool, to: crate::Zone },
+    /// "If you would begin your turn while this artifact is tapped, you may skip that turn
+    /// instead. If you do, untap this artifact." (Time Vault), "If a player would begin an
+    /// extra turn, that player skips that turn instead." (Ugin's Nexus): a replacement of a
+    /// turn's beginning (614.10). `yours`: only its controller's turns; `extra`: only extra
+    /// turns; `tapped`: only while it is tapped; `optional`: its controller may skip the turn,
+    /// and if they do, it untaps.
+    SkipTurn { yours: bool, extra: bool, tapped: bool, optional: bool },
 }
 
 /// What a zone-destination replacement watches for (614.1a).
@@ -331,6 +338,7 @@ impl Replacement {
         }
         if let Some(position) = death_to_library(a) { return Some(Ok(Replacement::DeathToLibrary(position))); }
         if let Some(elsewhere) = enters_elsewhere(a, support) { return Some(elsewhere); }
+        if let Some(skip) = turn_skip(a) { return Some(Ok(skip)); }
         if let Some(elsewhere) = elsewhere(a, support) { return Some(elsewhere); }
         if let Some(cause) = discard_to_battlefield(a) {
             return Some(cause.map(|cause| Replacement::DiscardToBattlefield { cause }));
@@ -710,6 +718,57 @@ fn elsewhere(a: &Ability, support: &Support<'_>) -> Option<Res<Replacement>> {
 
 /// "If a nontoken creature would enter and it wasn't cast, exile it instead.": of another
 /// permanent than this one, by an ability of a permanent (614.12).
+/// "If you would begin your turn while this artifact is tapped, you may skip that turn instead.
+/// If you do, untap this artifact.", "If a player would begin an extra turn, that player skips
+/// that turn instead." (614.10)
+fn turn_skip(a: &Ability) -> Option<Replacement> {
+    use ir::{Domain, EventAction, ObjectSet};
+    use ir::statics::{Static, Substitute};
+    let Ability::Text(Effect(sentences)) = a else { return None };
+    let (statement, untap) = match sentences.as_slice() {
+        [Sentence::Static(statement)] => (statement, false),
+        [Sentence::Static(statement), Sentence::Led { lead: Lead::Modifier(Modifier::If(Condition::Did { who, outcome: ir::condition::Outcome::Did })), rest }]
+            if crate::select::is_you(who) => {
+            // "If you do, untap this artifact."
+            let Sentence::Do(body) = rest.as_ref() else { return None };
+            let untaps = matches!(&body.first, Clause { subject: None, may: false, also: false, first: Act { action: Action::Untap(objects), mods, may: false }, rest }
+                if mods.is_empty() && rest.is_empty() && matches!(objects.items.as_slice(), [o] if o.quant == Quant::Definite(Ref::This)));
+            if !untaps || !body.rest.is_empty() { return None; }
+            (statement, true)
+        }
+        _ => return None,
+    };
+    let Static::Replacement(r) = statement.as_ref() else { return None };
+    let event = r.single_event()?;
+    if r.next_time || r.this_turn || event.counted() || event.during.is_some() || event.condition.is_some()
+        || event.cause.is_some() || event.nth_each_turn.is_some() || event.except_nth_in_step.is_some() { return None; }
+    // "while this artifact is tapped"
+    let tapped = match &r.while_ {
+        None => false,
+        Some(Condition::Is { what, pred: ir::Predicate::Adjective(ir::Filter::Atom(ir::Atom::Status(ir::Status::Tapped))), negated: false })
+            if what.quant == Quant::Definite(Ref::This) => true,
+        Some(_) => return None,
+    };
+    let [who] = event.subjects.as_slice() else { return None };
+    if who.chooser.is_some() || who.random.is_some() || who.set != ObjectSet::of(Domain::Player) { return None; }
+    let yours = match &who.quant {
+        Quant::Definite(Ref::You) => true,
+        Quant::Indefinite(ir::Count::Exactly(Amount::Const(1))) => false,
+        _ => return None,
+    };
+    let [EventAction::Deed(deed)] = event.actions.as_slice() else { return None };
+    if deed.passive || !deed.args.is_empty() { return None; }
+    let extra = match deed.verb { ir::Verb::BeginTurn => false, ir::Verb::BeginExtraTurn => true, _ => return None };
+    let Substitute::Body(body) = &r.with else { return None };
+    let Clause { subject: Some(Subject::Selector(skipper)), may, also: false, first, rest } = &body.first else { return None };
+    if !rest.is_empty() || !body.rest.is_empty() || first.may || first.mods.as_slice() != [Modifier::Instead] { return None; }
+    let skipper_ok = if yours { crate::select::is_you(skipper) } else { skipper.quant == Quant::Definite(Ref::Anaphor(Anaphor::That)) && skipper.set == ObjectSet::of(Domain::Player) };
+    if !skipper_ok || !matches!(&first.action, Action::Static(s) if matches!(**s, ir::StaticAct::Skip(ir::statics::Skipped::ThatTurn))) { return None; }
+    // what is skipped by choice untaps the artifact; nothing else is said of an untap
+    if *may != untap || *may && !(yours && tapped) { return None; }
+    Some(Replacement::SkipTurn { yours, extra, tapped, optional: *may })
+}
+
 fn enters_elsewhere(a: &Ability, support: &Support<'_>) -> Option<Res<Replacement>> {
     use ir::{Domain, EventAction, ObjectSet};
     use ir::statics::{Static, Substitute};
@@ -1036,6 +1095,20 @@ impl Game {
     /// Where the replacement effects in force put this permanent instead of the battlefield,
     /// other than those already applied (614.5): asked as for [`Self::arrival_replacements`],
     /// of the abilities of the permanents on the battlefield.
+    /// The replacements of this player's turn beginning (614.10): the permanents whose
+    /// controller may skip it (Time Vault), and whether one skips it for them (Ugin's Nexus).
+    pub(crate) fn turn_skips(&self, player: PlayerId, extra: bool) -> (Vec<ObjId>, bool) {
+        let (mut optional, mut skipped) = (Vec::new(), false);
+        for &source in &self.battlefield {
+            for (_, replacement) in self.replacements(source) {
+                let Replacement::SkipTurn { yours, extra: only_extra, tapped, optional: may } = *replacement else { continue };
+                if yours && self.controller(source) != player || only_extra && !extra || tapped && !self.obj(source).tapped { continue; }
+                if may { if !optional.contains(&source) { optional.push(source); } } else { skipped = true; }
+            }
+        }
+        (optional, skipped)
+    }
+
     pub(crate) fn entry_elsewhere(&self, on: ObjId, applied: &[ReplacementId]) -> Vec<(ReplacementId, crate::Zone)> {
         let mut found = Vec::new();
         for &source in &self.battlefield {
