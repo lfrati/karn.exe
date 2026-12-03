@@ -573,8 +573,6 @@ impl Characteristic {
         }).last()
     }
 
-    /// Constant subtype CDAs also describe the selected face during announcement,
-    /// before there is a stack incarnation to ask (601.3a, 702.73a).
     /// The definition of power and toughness given by an effect rather than printed: no
     /// characteristic-defining ability (604.3a), it sets them in layer 7b (613.4b). Both are
     /// said, or it is not followed.
@@ -593,6 +591,8 @@ impl Characteristic {
         Ok(())
     }
 
+    /// Constant subtype CDAs also describe the selected face during announcement,
+    /// before there is a stack incarnation to ask (601.3a, 702.73a).
     pub(crate) fn defined_types(&self) -> impl Iterator<Item = &crate::layers::Types> + '_ {
         self.acts.iter().flat_map(|(_, _, changes)| changes).filter_map(|change| match change {
             Change::DefineTypes(types) => Some(types), _ => None,
