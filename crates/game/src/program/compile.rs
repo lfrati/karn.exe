@@ -2475,12 +2475,8 @@ impl Emit {
         }
         // Announce one target player nested in a permanent controller relation and retain
         // that exact mention for later "that player". This is not general nested targeting.
-        if matches!(s.quant, Quant::All | Quant::Each) && s.set.domain == Domain::Permanent && !s.set.other
-            && let Some(relation) = s.set.controller.as_ref().filter(|r| !r.negated && !r.past)
-            && relation.who.as_ref() == &Selector::new(Quant::Target(Count::Exactly(Amount::Const(1))), ObjectSet::of(Domain::Player))
-        {
-            let Operand::Reference(slot) = self.operand(&relation.who, support, binder)? else { unreachable!("target player captured") };
-            return Ok(Operand::All(expr::Set::with_controller(&s.set, expr::Subject::Local(slot), support, &mut binder.scope(support))?));
+        if matches!(s.quant, Quant::All | Quant::Each) && let Some(all) = self.of_target_controller(&s.set, support, binder)? {
+            return Ok(all);
         }
         // A completed-action qualifier is not a literal reference to the
         // earlier target. Keep its successful producer membership (608.2c).
@@ -3161,6 +3157,19 @@ impl Emit {
         binder.name(out, set, (0, max), false);
         action::Operand::Reference(out)
     }
+    /// "All creatures target player controls", "creatures and lands target opponent
+    /// controls": the permanents of one target player, who is announced with the other
+    /// targets (601.2c) and is "that player" after.
+    fn of_target_controller(&mut self, set: &ObjectSet, support: &Support<'_>, binder: &mut Binder) -> Res<Option<action::Operand>> {
+        let Some(relation) = set.controller.as_ref().filter(|r| !r.negated && !r.past
+            && r.who.quant == Quant::Target(Count::Exactly(Amount::Const(1))) && r.who.chooser.is_none() && r.who.random.is_none()
+            && r.who.set.domain == Domain::Player && r.who.set.controller.is_none() && r.who.set.owner.is_none() && r.who.set.zone.is_none())
+        else { return Ok(None) };
+        if set.domain != Domain::Permanent || set.other { return Ok(None); }
+        let action::Operand::Reference(slot) = self.operand(&relation.who, support, binder)? else { unreachable!("target player captured") };
+        Ok(Some(action::Operand::All(expr::Set::with_controller(set, expr::Subject::Local(slot), support, &mut binder.scope(support))?)))
+    }
+
     fn subject(&mut self, subject: Option<&Subject>, support: &Support<'_>, binder: &mut Binder) -> Res<action::Operand> {
         self.subject_scoped(subject, support, binder, false)
     }
@@ -3168,7 +3177,11 @@ impl Emit {
         match subject {
             None => Ok(action::Operand::Controller),
             Some(Subject::Selector(s) | Subject::Each(s)) => self.operand_scoped(s, support, binder, dealer),
-            Some(Subject::Set(set)) => Ok(action::Operand::All(expr::Set::compile_root(set, support, &mut binder.scope(support))?)),
+            // "creatures target player controls get +2/+0"
+            Some(Subject::Set(set)) => match self.of_target_controller(set, support, binder)? {
+                Some(all) => Ok(all),
+                None => Ok(action::Operand::All(expr::Set::compile_root(set, support, &mut binder.scope(support))?)),
+            },
             Some(Subject::And { items, .. }) => Ok(action::Operand::Union(items.iter().map(|s| self.subject_scoped(Some(s), support, binder, dealer)).collect::<Res<_>>()?)),
             _ => unsupported("instruction subject not lowered"),
         }
