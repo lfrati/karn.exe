@@ -790,6 +790,9 @@ pub struct Player {
     pub turns_taken: u32,
     /// Accepted spells cast in this game; None when a positioned history does not say.
     pub game_casts: Option<u32>,
+    /// The names of those spells as they were cast, in order; None when a positioned history
+    /// does not say.
+    pub game_cast_names: Option<Vec<String>>,
     pub(crate) upkeeps: crate::history::Upkeeps,
     /// Tried to draw from an empty library since state-based actions were last checked (704.5b).
     pub drew_from_empty: bool,
@@ -1165,6 +1168,7 @@ impl Game {
             turn_began: 0,
             turns_taken: 0,
             game_casts: Some(0),
+            game_cast_names: Some(Vec::new()),
             upkeeps: crate::history::Upkeeps::default(),
             drew_from_empty: false,
             speed: None,
@@ -1588,6 +1592,7 @@ impl Game {
         self.declare_initial_draw_history();
         for player in &mut self.players {
             player.game_casts = (turn == 1).then_some(0);
+            player.game_cast_names = (turn == 1).then(Vec::new);
             player.upkeeps = Default::default();
         }
         // Declared positions do not import control-acquisition history. This also

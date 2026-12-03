@@ -38,6 +38,7 @@ impl Asks {
                 let of = match what { Thing::Source => I::at(D::Source,P::IDENTITY), Thing::Controller => I::at(D::Context,P::CONTROL), Thing::Named(s) => s.inputs() };
                 of | I::at(D::Objects,P::OWNER) | I::at(D::Context,P::HISTORY | P::CONTROL)
             },
+            Self::CastNamedThisGame { .. } => I::at(D::Source,P::IDENTITY) | I::at(D::Context,P::HISTORY | P::CONTROL),
             Self::Turn { .. } | Self::NthTurn { .. } => I::at(D::Context,P::TURN | P::CONTROL),
             Self::TurnOf { who, .. } => who.inputs() | I::at(D::Context,P::TURN),
             Self::Compare { left, right, .. } => left.inputs() | right.inputs(),

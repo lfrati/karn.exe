@@ -181,7 +181,7 @@ impl Trace for Delayed {
 }
 impl Trace for Player {
     fn trace(&self, visit: &mut dyn FnMut(ObjId)) {
-        let Self { library, hand, graveyard, pool, counters: _, life: _, land_played: _, turn_began: _, turns_taken: _, game_casts: _, upkeeps: _, drew_from_empty: _, lost: _, speed: _, outside } = self;
+        let Self { library, hand, graveyard, pool, counters: _, life: _, land_played: _, turn_began: _, turns_taken: _, game_casts: _, game_cast_names: _, upkeeps: _, drew_from_empty: _, lost: _, speed: _, outside } = self;
         library.trace(visit);
         hand.trace(visit);
         graveyard.trace(visit);

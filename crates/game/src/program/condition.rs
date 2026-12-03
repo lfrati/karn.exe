@@ -347,6 +347,9 @@ enum Asks {
     /// library": how a permanent came to be, as the spell it was (400.7d) or by the zone it
     /// entered from.
     Came { what: Thing, how: Came, negated: bool },
+    /// "You've cast another spell named Approach of the Second Sun this game": the controller
+    /// cast a spell of this name this game (601.2a); `other`, one other than this object.
+    CastNamedThisGame { name: String, other: bool, negated: bool },
     And(Vec<Asks>),
     Or(Vec<Asks>),
 }
@@ -520,7 +523,7 @@ impl Condition {
 
         fn available(asks: &Asks) -> bool {
             match asks {
-                Asks::Targets { .. } | Asks::Kicked { .. } | Asks::OptionalPaid { .. } | Asks::CostPaid { .. } | Asks::CastFor { .. } | Asks::Gift { .. } | Asks::CastBy { .. } | Asks::ManaSpent { .. } | Asks::Came { .. }
+                Asks::Targets { .. } | Asks::Kicked { .. } | Asks::OptionalPaid { .. } | Asks::CostPaid { .. } | Asks::CastFor { .. } | Asks::Gift { .. } | Asks::CastBy { .. } | Asks::ManaSpent { .. } | Asks::Came { .. } | Asks::CastNamedThisGame { .. }
                     | Asks::Coin { .. } | Asks::Stored { .. } | Asks::Outcome { .. } | Asks::HadCounters { .. } => false,
                 Asks::And(parts) | Asks::Or(parts) => parts.iter().all(available),
                 _ => true,
@@ -1034,6 +1037,31 @@ impl Asks {
                 };
                 Asks::Happened { pattern: crate::trigger::Pattern::counted(&one, support)?, turn, each, times, negated: *negated }
             }
+            ir::Condition::Happened { pattern, window: Some(ir::condition::Window::ThisGame), times: None, tense: _, negated } => {
+                // "you've cast [another] spell named …this game"
+                let name = match (pattern.subjects.as_slice(), pattern.actions.as_slice()) {
+                    ([you], [ir::event::EventAction::Deed(ir::event::Deed { verb: ir::Verb::Cast, passive: false, args })])
+                        if is_you(you) && *pattern == ir::event::EventPattern::new(pattern.subjects.clone(), pattern.actions.clone()) => match args.as_slice() {
+                        [(ir::Role::What, ir::event::Arg::Noun(spell))] if spell.quant == Quant::Indefinite(Count::Exactly(ir::Amount::Const(1)))
+                            && spell.chooser.is_none() && spell.random.is_none()
+                            && spell.set == ir::ObjectSet { filter: spell.set.filter.clone(), other: spell.set.other, ..ir::ObjectSet::of(ir::Domain::Spell) } => match &spell.set.filter {
+                            ir::Filter::All(atoms) => match atoms.as_slice() {
+                                [ir::Filter::Atom(ir::Atom::Named(names))] => match names.items.as_slice() {
+                                    [ir::selector::Name::This] => Some((support.printed_name()?.to_owned(), spell.set.other)),
+                                    [ir::selector::Name::Card(name)] => Some((name.clone(), spell.set.other)),
+                                    _ => None,
+                                },
+                                _ => None,
+                            },
+                            _ => None,
+                        },
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some((name, other)) = name else { return unsupported("condition: what happened this game, other than your casting a spell of a name") };
+                Asks::CastNamedThisGame { name, other, negated: *negated }
+            }
             ir::Condition::Happened { pattern, window: None, times: None, tense: ir::event::Tense::Past, negated } if came(pattern, support, &mut *bind).is_some() => {
                 let (what, how) = came(pattern, support, bind).expect("checked above")?;
                 Asks::Came { what, how, negated: *negated }
@@ -1276,6 +1304,15 @@ impl Asks {
                 };
                 things.into_iter().any(|t| matches!(t, Target::Object(o) if came(o))) != *negated
             }
+            Asks::CastNamedThisGame { name, other, negated } => {
+                // unknown before a positioned game's turn: no casting of it is assumed
+                let Some(names) = &game.players[ctx.controller].game_cast_names else { return *negated };
+                let cast = names.iter().filter(|n| *n == name).count();
+                // this object's own casting is not another's
+                let own = *other && ctx.source.and_then(|o| game.get_object(o))
+                    .is_some_and(|o| o.cast_by == Some(ctx.controller) && o.cast_ordinal.is_some() && o.chars.name == *name);
+                (cast > usize::from(own)) != *negated
+            }
             Asks::And(v) => v.iter().all(|c| c.evaluate(game, ctx, locals)),
             Asks::Or(v) => v.iter().any(|c| c.evaluate(game, ctx, locals)),
         }
@@ -1339,6 +1376,7 @@ impl Asks {
             Asks::CastBy { players, .. } => players.scalars(out),
             Asks::CastFrom { .. } => {}
             Asks::Came { what, .. } => if let Thing::Named(subject) = what { subject.scalars(out); },
+            Asks::CastNamedThisGame { .. } => {}
             Asks::And(v) | Asks::Or(v) => v.iter().for_each(|c| c.scalars(out)),
         }
     }
@@ -1361,7 +1399,7 @@ impl Asks {
             Asks::TurnOf { .. } => Reads::NONE,
             Asks::Coin { .. } | Asks::Stored { .. } | Asks::Outcome { .. } | Asks::Turn { .. } | Asks::NthTurn { .. } | Asks::Kicked { .. } | Asks::OptionalPaid { .. } | Asks::CostPaid { .. } | Asks::Gift { .. } => Reads::NONE,
             Asks::CastBy { players: who, .. } => Reads::HISTORY | players(who),
-            Asks::CastFrom { .. } | Asks::Came { .. } | Asks::GameCastChoice { .. } | Asks::CameUnderControlSinceUpkeep => Reads::HISTORY,
+            Asks::CastFrom { .. } | Asks::Came { .. } | Asks::CastNamedThisGame { .. } | Asks::GameCastChoice { .. } | Asks::CameUnderControlSinceUpkeep => Reads::HISTORY,
             Asks::Targets { target, .. } => target.reads(),
             Asks::CastFor { .. } => Reads::NONE,
             Asks::ManaSpent { test, .. } => Reads::HISTORY | match test { PaidTest::Count(_, q) => quantity(q), PaidTest::Symbols(_) => Reads::NONE },

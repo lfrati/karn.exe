@@ -272,6 +272,8 @@ impl Game {
         let ordinal = self.players[player].game_casts.map(|count| count.checked_add(1)
             .ok_or_else(|| crate::Unsupported("game cast count exceeds the engine numerical range".into()))).transpose()?;
         self.players[player].game_casts = ordinal;
+        let name = self.obj(source).chars.name.clone();
+        if let Some(names) = &mut self.players[player].game_cast_names { names.push(name); }
         self.obj_mut(source).cast_ordinal = ordinal;
         Ok(())
     }
@@ -293,6 +295,10 @@ impl Game {
             return Err("game cast total is smaller than the represented current-turn casts".into());
         }
         for (player, total) in self.players.iter_mut().zip(totals) { player.game_casts = *total; }
+        // the names are known only when every cast of the game is represented
+        let names: Vec<Option<Vec<String>>> = (0..totals.len()).map(|index| (totals[index] == Some(counts[index])).then(|| casts.iter()
+            .filter(|(_, p)| *p == index).map(|(source, _)| self.obj(*source).chars.name.clone()).collect())).collect();
+        for (player, names) in self.players.iter_mut().zip(names) { player.game_cast_names = names; }
         let mut remaining = totals.to_vec();
         for (source, player) in casts.into_iter().rev() {
             self.obj_mut(source).cast_ordinal = remaining[player];
