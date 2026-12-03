@@ -4017,8 +4017,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     // target creature … If this spell was kicked, … untap it")
                     e.operand(what, support, &mut binder)?;
                 }
-                // "If a player does": whether the one who could, of those offered it in turn,
-                // did (101.4)
+                // "If a player does": whether any of those offered it in turn did (101.4)
                 let first_offer = |instruction: usize| matches!(&e.instrs[instruction], Instr::Choice { action, .. } if action.first());
                 let condition = if let ir::Condition::Did { who, outcome } = c
                     && who.set.domain == Domain::Player && who.chooser.is_none()
@@ -5458,8 +5457,8 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             e.instrs.push(Instr::Explore{objects});e.end_act(true,optional_branch);continue;
         }
         if matches!(act.action, Action::Discard(_) | Action::Sacrifice(_)) {
-            // "Any opponent may sacrifice a creature": offered to each of them in turn order
-            // until one does it (101.4)
+            // "Any opponent may sacrifice a creature": offered to each of them in turn order,
+            // each of whom may do it even after another has (101.4; the Desecration Demon ruling)
             let first = matches!(&clause.subject, Some(Subject::Selector(s)) if s.quant == Quant::Any && s.set.domain == Domain::Player);
             if first && (!optional || binder.each.is_some() || e.unless_said.is_some()) {
                 return unsupported("any player: only an option the first of them who will takes");

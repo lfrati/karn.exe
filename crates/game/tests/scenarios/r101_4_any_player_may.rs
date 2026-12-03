@@ -1,6 +1,7 @@
 //! "Any opponent may sacrifice a creature of their choice. If a player does, …": the offer goes
-//! to each of those players in turn order (101.4) until one of them takes it; the players after
-//! are not asked, and what follows "If a player does" happens once one did.
+//! to each of those players in turn order (101.4), and each may take it even after another has
+//! (the Desecration Demon and Phantasmagorian rulings); what follows "If a player does" happens
+//! once, if any of them did.
 use crate::support::*;
 
 /// Pass until a player is asked whether they will, declaring no attackers or blockers.
@@ -22,23 +23,33 @@ fn demon() -> T {
 }
 
 // Rules: 101.4
-// Given: player 0's Desecration Demon; players 1 and 2 each control Grizzly Bears.
-// When: player 0's combat begins, and player 1 sacrifices their Bears.
-// Expect: player 2 is never asked; the Demon is tapped and gets a +1/+1 counter.
+// Given: player 0's Desecration Demon ("At the beginning of each combat, any opponent may sacrifice
+// a creature of their choice. If a player does, tap this creature and put a +1/+1 counter on it.");
+// players 1 and 2 each control Grizzly Bears.
+// When: player 0's combat begins; player 1 sacrifices their Bears, and so does player 2.
+// Expect: the ruling: each opponent in turn order may sacrifice, even after one has: player 2 is
+// asked too; both Bears are sacrificed, and the Demon is tapped with one +1/+1 counter only.
 #[test]
-fn r101_4_the_first_opponent_who_sacrifices_is_the_only_one() {
+fn r101_4_each_opponent_may_sacrifice_even_after_one_has() {
     let mut t = demon();
     let first = to_may(&mut t);
     cite!(["101.4"]; assert_eq!(first, 1, "the first opponent in turn order is asked first"));
-    let bears = t.find_in(1, Zone::Battlefield, "Grizzly Bears");
-    t.g.act(1, Move::Choose(Answer::Yes)).unwrap();
-    if matches!(t.g.decision, Some(Decision::Choose { player: 1, choice: Choice::Objects { .. } })) {
-        t.g.act(1, Move::Choose(Answer::Objects(vec![bears]))).unwrap();
+    for p in [1, 2] {
+        let bears = t.find_in(p, Zone::Battlefield, "Grizzly Bears");
+        cite!(["101.4"]; case: p; assert!(matches!(t.g.decision, Some(Decision::Choose { player, choice: Choice::May { .. } }) if player == p), "{:?}", t.g.decision));
+        t.g.act(p, Move::Choose(Answer::Yes)).unwrap();
+        if matches!(t.g.decision, Some(Decision::Choose { player, choice: Choice::Objects { .. } }) if player == p) {
+            t.g.act(p, Move::Choose(Answer::Objects(vec![bears]))).unwrap();
+        }
     }
-    cite!(["101.4"]; assert!(!matches!(t.g.decision, Some(Decision::Choose { player: 2, choice: Choice::May { .. } })), "player 2 is not asked: {:?}", t.g.decision));
+    // each sacrifices the one creature they control, if asked which
+    while let Some(Decision::Choose { player, choice: Choice::Objects { .. } }) = t.g.decision.clone() {
+        let bears = t.find_in(player, Zone::Battlefield, "Grizzly Bears");
+        t.g.act(player, Move::Choose(Answer::Objects(vec![bears]))).unwrap();
+    }
     let demon = t.find_in_battlefield("Desecration Demon");
     cite!(["101.4"]; assert!(t.g.obj(demon).tapped && t.g.power(demon) == Some(7)));
-    t.expect().rules(["101.4"]).zone(1, Zone::Graveyard, &["Grizzly Bears"]).zone(2, Zone::Graveyard, &[]).check();
+    t.expect().rules(["101.4"]).zone(1, Zone::Graveyard, &["Grizzly Bears"]).zone(2, Zone::Graveyard, &["Grizzly Bears"]).check();
 }
 
 // Rules: 101.4

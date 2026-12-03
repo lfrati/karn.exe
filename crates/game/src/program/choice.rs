@@ -103,7 +103,8 @@ pub struct Action {
     count: Count,
     chooser: Chooser,
     /// "Any opponent may sacrifice a creature": offered to each of the players in turn order
-    /// until one of them does it (101.4); the others are not asked after.
+    /// (101.4), each of whom may do it even after another has (the Desecration Demon and
+    /// Phantasmagorian rulings); "If a player does" asks whether any did.
     first: bool,
 }
 
@@ -189,7 +190,8 @@ impl Action {
     pub fn chosen_by(self, chooser: Chooser) -> Action {
         Action { chooser, ..self }
     }
-    /// Done by the first of its players, in turn order, who agrees to do it (101.4).
+    /// Offered to each of "any" of its players in turn order (101.4); "If a player does" is
+    /// whether one of them did.
     pub fn by_the_first_who_does(self) -> Action {
         Action { first: true, ..self }
     }
@@ -289,8 +291,6 @@ pub struct Pending {
     actual: Vec<ObjId>,
     waiting: bool,
     completed: Option<crate::operation::Completed>,
-    /// Done by the first who agrees to do it ([`Action::by_the_first_who_does`]).
-    first: bool,
 }
 
 impl Pending {
@@ -320,7 +320,7 @@ impl Pending {
                 parts.extend(pending.parts);
             }
             parts.sort_by_key(|p| (p.player + game.players.len() - game.active) % game.players.len());
-            return Self { alternatives: None, compound, verb: action.verb, parts, done: false, optional: false, payment: false, started: false, source: f.ctx.object_source(), controller: f.ctx.controller, ability: f.ctx.ability.clone(), generation: f.ctx.link_generation, transitions: Vec::new(), actual: Vec::new(), waiting: false, completed: None, first: false };
+            return Self { alternatives: None, compound, verb: action.verb, parts, done: false, optional: false, payment: false, started: false, source: f.ctx.object_source(), controller: f.ctx.controller, ability: f.ctx.ability.clone(), generation: f.ctx.link_generation, transitions: Vec::new(), actual: Vec::new(), waiting: false, completed: None };
         }
         let verb = if action.verb == Verb::CollectEvidence { ir::Verb::Exile } else { action.verb.said() };
         // "you" in the description is the controller of the effect, whoever acts (109.5);
@@ -384,7 +384,7 @@ impl Pending {
             } else { None };
             Part { player, verb: action.verb, selection, chooser, random, among, private_pool, count, chosen: None, consent: None }
         }).collect();
-        Pending { alternatives: None, compound: false, verb: action.verb, parts, done: false, optional: false, payment: false, started: false, source: f.ctx.object_source(), controller: f.ctx.controller, ability: f.ctx.ability.clone(), generation: f.ctx.link_generation, transitions: Vec::new(), actual: Vec::new(), waiting: false, completed: None, first: action.first }
+        Pending { alternatives: None, compound: false, verb: action.verb, parts, done: false, optional: false, payment: false, started: false, source: f.ctx.object_source(), controller: f.ctx.controller, ability: f.ctx.ability.clone(), generation: f.ctx.link_generation, transitions: Vec::new(), actual: Vec::new(), waiting: false, completed: None }
     }
 
     pub(super) fn offer(mut self, optional: bool, payment: bool) -> Self {
@@ -545,10 +545,6 @@ impl Pending {
             let consent = match answer { Answer::Yes => Some(true), Answer::No => Some(false), _ => None };
             part.consent = consent;
             if self.compound { for part in &mut self.parts { part.consent = consent; } }
-            // one who does it is the only one: the players after are not asked (101.4)
-            if self.first && consent == Some(true) {
-                for part in &mut self.parts { part.consent.get_or_insert(false); }
-            }
             return;
         }
         let Some(part) = self.parts.iter_mut().find(|part| part.open()) else { return };
