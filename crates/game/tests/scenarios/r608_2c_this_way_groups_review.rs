@@ -139,17 +139,32 @@ fn review_cards_exiled_then_moved_on_are_no_longer_among_the_exiled_cards() {
 }
 
 #[test]
-fn review_controller_change_between_producer_and_reader_is_not_expressible() {
-    // The same object that changed controller stays in its group (400.7 names only zone
-    // changes); no text that moves a group, changes its controller, then reads it is run yet.
-    for text in ["Return target creature card from your graveyard to the battlefield. Gain control of it until end of turn. If a creature was returned this way, you gain 3 life.",
-        "Return all creature cards from your graveyard to the battlefield. Target opponent gains control of all creatures you control. You gain 1 life for each creature returned this way."] {
-        let def = CardDef::new("Limit", "{0}", "Sorcery", text, None).unwrap();
-        // Uncited (admission): distinct unsupported control paths, not a zone-identity rule.
-        let reason=if text.starts_with("Return target") {"gain control: only permanents, not spell occurrences"}
-            else {"gain control: a different player or a repeated quantity"};
-        crate::support::refused(game::play::check(&def).map_err(|e|e.0),reason);
-    }
+fn review_control_of_a_card_occurrence_stays_refused() {
+    let def = CardDef::new("Limit", "{0}", "Sorcery",
+        "Return target creature card from your graveyard to the battlefield. Gain control of it until end of turn. If a creature was returned this way, you gain 3 life.", None).unwrap();
+    // Uncited (admission): the reference still names a card occurrence, not a permanent.
+    crate::support::refused(game::play::check(&def).map_err(|e| e.0),
+        "gain control: only permanents, not spell occurrences");
+}
+
+#[test]
+fn r608_2c_a_returned_group_survives_a_change_of_controller() {
+    let text = "Return all creature cards from your graveyard to the battlefield. Target opponent gains control of all creatures you control. You gain 1 life for each creature returned this way.";
+    let effect = CardDef::new("Return and give", "{0}", "Sorcery", text, None).unwrap();
+    game::play::check(&effect).unwrap();
+    let bear = CardDef::new("Bear", "{0}", "Creature — Bear", "", Some((2, 2))).unwrap();
+    let mut g = Game::new(vec![effect, bear], 2, 20);
+    while g.part != Part::PrecombatMain { g.act(g.priority, Move::Pass).unwrap(); }
+    let unrelated = g.put(0, 1, Zone::Battlefield);
+    g.put(0, 1, Zone::Graveyard);
+    let spell = g.put(0, 0, Zone::Hand);
+    g.act(0, Move::Cast { card: spell, targets: vec![vec![Target::Player(1)]] }).unwrap();
+    pass(&mut g);
+    cite!(["613.1b"]; assert_eq!(g.battlefield.len(), 2));
+    cite!(["613.1b"]; assert!(g.battlefield.iter().all(|o| g.controller(*o) == 1)));
+    cite!(["400.7"]; assert!(g.battlefield.contains(&unrelated)));
+    // The returned creature still belongs to the result group; the unrelated one never did.
+    cite!(["608.2c", "400.7"]; assert_eq!(g.players[0].life, 21));
 }
 
 #[test]

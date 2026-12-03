@@ -116,8 +116,12 @@ fn r107_3c_x_of_a_clause_is_computed_once_for_each_of_its_acts() {
     cast(&mut g, vec![vec![Target::Player(0)]]);
     cite!(["107.3c", "608.2h"]; assert_eq!((g.players[0].hand.len(), g.players[0].life), (4, 18)));
 
-    // what follows the clause has no X
-    assert_eq!(refusal("Target player draws X cards and loses X life, where X is the number of cards in your hand. You gain X life."), "amount: X");
+    // A single text-defined X is retained for later instructions too (107.3i).
+    let mut g = game("Sorcery", "Target player draws X cards and loses X life, where X is the number of cards in your hand. You gain X life.", None);
+    for _ in 0..6 { g.put(0, BEARS, Zone::Library); }
+    for _ in 0..2 { g.put(0, BEARS, Zone::Hand); }
+    cast(&mut g, vec![vec![Target::Player(0)]]);
+    cite!(["107.3c", "107.3i", "608.2h"]; assert_eq!((g.players[0].hand.len(), g.players[0].life), (4, 20)));
     // and "where X is" closes its clause: said of an earlier act of it, it is not followed
     assert!(refusal("You gain X life. You draw X cards, where X is the number of cards in your hand.").contains("amount: X"));
 }
