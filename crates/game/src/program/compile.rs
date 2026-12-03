@@ -1354,6 +1354,16 @@ fn attached_condition(c: &ir::Condition) -> bool {
     }
 }
 
+/// Does this description name players by what they did or couldn't do ("each player who
+/// can't")?
+fn names_outcome(f: &ir::Filter) -> bool {
+    match f {
+        ir::Filter::Atom(atom) => matches!(atom, ir::Atom::DidSo(_)),
+        ir::Filter::Not(inner) => names_outcome(inner),
+        ir::Filter::All(parts) | ir::Filter::Any(parts) => parts.iter().any(names_outcome),
+    }
+}
+
 /// "Search your library for a basic land card or a Gate card", "an instant card or a card
 /// with flash": one card of either description, as one description whose filter is either
 /// one's. None where the descriptions differ in more than what each card is.
@@ -5962,7 +5972,15 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             }
             let (paid, possible) = (e.slot(), e.slot());
             binder.outcome = Some((actor, paid, possible, e.instrs.len()));
-            let outcomes = optional.then(|| [e.slot(), e.slot(), e.slot()]);
+            // "Each player sacrifices a creature of their choice. Each player who can't
+            // discards a card.": the next instruction names the players by what they did here
+            // ("For each opponent who can't, you draw a card.")
+            let named_next = match acts.get(index + 1) {
+                Some(TextStep::Act(next, _, _)) => matches!(&next.subject, Some(Subject::Selector(s)) if names_outcome(&s.set.filter)),
+                Some(TextStep::Each(set, _)) => names_outcome(&set.filter),
+                _ => false,
+            };
+            let outcomes = (optional || named_next).then(|| [e.slot(), e.slot(), e.slot()]);
             if let Some(outputs) = outcomes { binder.player_outcomes.push(outputs); }
             let mut discarded_before = None;
             let actual = if matches!(act.action, Action::Discard(_)) {
