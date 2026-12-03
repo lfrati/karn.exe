@@ -172,3 +172,52 @@ Runs of one binary spread by about 1%, so the round made these games slower. The
 not yet attributed. The mid-round snapshot with its cleanup was within 1.5% of the round
 start (above), so most of it came from work that landed after `398f0c9`. Raw results and logs are in
 `.cache/round-performance/review-2026-11-24/`.
+
+## December 3 round, measured at its review
+
+The whole round: `round-start` (`6ca6da8`) against `68b21aa`, on the three complete-game
+supplied-action traces. Other lanes were building throughout, with a load average of 15 to 21,
+so the instrumented counters and scopes come first. The two `release+profile` binaries and a
+copy of `68b21aa` with temporary scopes are compared with five runs each, and counts are
+deterministic.
+
+| Trace | `query_hits` start → end | other counters |
+| --- | ---: | --- |
+| Bant | 46,991 → 80,461 | watcher visits +8%, trigger events +8%, worlds +3% |
+| Torch | 26,286 → 41,251 | under 2% |
+| Vivi | 10,328 → 22,164 | retained answers 295 → 705 |
+
+The temporary scopes split the new query traffic and time. Shares are of `respond`, the
+game's own time per replay:
+
+| Contributor | Bant | Torch | Vivi |
+| --- | ---: | ---: | ---: |
+| Day/night check with the state-based actions (`38bad4c`) | 8.3% | 9.9% | 9.0% |
+| Hand cards seen through `plays_revealed` (`8f77c0e`) | 6.2% | 4.9% | 5.2% |
+| Cost order trials, 14 game copies in 3 payments (`448c004`, `59fd0dc`) | 3.5% | 0 | 0 |
+| Trigger controllers recorded (`d9e638a`) | 0.0% | 0.0% | 0.0% |
+
+The day/night check asked every permanent's abilities twice per state-based-action check,
+until the game had a designation. It now returns at once in a game no card of which prints
+daybound or nightbound (`5ebe1a6`). With that check gated:
+- the time falls to 0.3, 0.4 and 0.1 ms;
+- query hits fall to 68,305, 35,567 and 17,648.
+
+The rest of the new query traffic is `plays_revealed`, which builds every rule in force once
+for each hand card seen (#47). The cost order copies are #48. The other counter growth on bant
+(watchers, triggers, worlds) comes from cards of the replay the round admitted. It is play
+that now happens, not cost to the same play.
+
+As a second opinion, `perf_core.py` timed the release binaries unpinned and interleaved: four
+A,B,B,A cycles of three runs, 24 samples per trace and binary.
+
+| Trace | Start median (min) | End median (min) | Change of median (min) |
+| --- | ---: | ---: | ---: |
+| Bant | 106.1 (54.2) ms | 118.9 (61.7) ms | +12.0% (+13.7%) |
+| Vivi | 50.2 (26.0) ms | 54.4 (28.8) ms | +8.4% (+10.9%) |
+| Torch | 61.3 (35.5) ms | 47.9 (38.7) ms | −21.9% (+8.9%) |
+
+Under this load the medians are not reliable; torch's even changes sign. The minimums agree
+with the scopes: about 9 to 14% slower, most of it the day/night check and `plays_revealed`.
+The round should be timed again on an idle machine once both are fixed. Raw results are in
+`.cache/round-performance/review-2026-12-03/`.
