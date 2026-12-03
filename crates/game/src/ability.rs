@@ -79,11 +79,16 @@ fn compile(ability: &ir::Ability) -> Res<CardDef> {
     if matches!(ability, ir::Ability::Keywords(_)) {
         return unsupported("gains: keyword abilities in quotes");
     }
-    if crate::program::registration::defining_pt(ability).is_some() {
-        return unsupported("granted characteristic definition requires ordinary setting semantics (604.3a)");
-    }
-    let def = CardDef::of_ability(ability.clone(), Vec::new());
+    let mut def = CardDef::of_ability(ability.clone(), Vec::new());
     def.admission.clone()?;
+    // "with \"This creature's power and toughness are each equal to …\"" given by an
+    // effect is no characteristic-defining ability (604.3a): it sets them in layer 7b, with
+    // the later of its object's and the giving effect's timestamp (613.4b, 613.7a)
+    if crate::program::registration::defining_pt(ability).is_some() {
+        for registered in &mut def.characteristics {
+            if let Ok(characteristic) = &mut registered.result { characteristic.given_pt()?; }
+        }
+    }
     // A granted static can participate in layer 6 through its actual grant identity.
     // Earlier-layer changes and recursive definition grants need a wider dependency model.
     if def.characteristics.iter().filter_map(|r| r.result.as_ref().ok()).any(|c|

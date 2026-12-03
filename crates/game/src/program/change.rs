@@ -46,6 +46,10 @@ pub enum Change {
     /// Subtype characteristic definition (604.3, 702.73), before other layer-four effects.
     DefineTypes(layers::Types),
     DefinePt { power: Option<expr::Amount>, toughness: Option<expr::Amount> },
+    /// "This creature's power and toughness are each equal to …" given to a permanent by an
+    /// effect: no characteristic-defining ability (604.3a), so it sets them in layer 7b, in
+    /// timestamp order with other effects that do (613.4b).
+    SetPt { power: expr::Amount, toughness: expr::Amount },
     /// "gets +3/+3", "gets -X/-X" (613.4c): by amounts counted when it is asked.
     Pt { power: Delta, toughness: Delta },
     /// Keyword abilities that say something only as the effect applies: "gains protection
@@ -80,6 +84,7 @@ impl Change {
             Self::Fixed(_) | Self::DefineColors(_) | Self::DefineTypes(_) | Self::Gains(_) | Self::ChosenType { .. } => I::NONE,
             Self::Controller => I::at(D::Context,P::CONTROL),
             Self::DefinePt { power, toughness } => power.iter().chain(toughness).fold(I::NONE, |all,n|all | n.inputs()),
+            Self::SetPt { power, toughness } => power.inputs() | toughness.inputs(),
             Self::Pt { power, toughness } => power.amount.inputs() | toughness.amount.inputs(),
         }
     }
@@ -92,7 +97,7 @@ impl Change {
             Self::DefineColors(_) => P::COLORS,
             // a basic land type sets its mana ability and removes others (305.7)
             Self::ChosenType { .. } => P::TYPES | P::ABILITIES,
-            Self::DefinePt { .. } | Self::Pt { .. } => P::PT,
+            Self::DefinePt { .. } | Self::SetPt { .. } | Self::Pt { .. } => P::PT,
         }
     }
 
@@ -165,6 +170,7 @@ impl Change {
             Change::ChosenType { .. } => layers::Layer::Types,
             Change::Pt { .. } => layers::Layer::ChangePt,
             Change::DefinePt { .. } => layers::Layer::DefinePt,
+            Change::SetPt { .. } => layers::Layer::SetPt,
         }
     }
 
@@ -177,6 +183,7 @@ impl Change {
             Change::Fixed(change) => change.clone(),
             Change::Gains(held) => layers::Change::Gains(held.iter().map(|h| h.capture(game, ctx, locals)).collect()),
             Change::DefinePt { power, toughness } => layers::Change::DefinedPt(power.as_ref().map(|n| n.evaluate(game,ctx,locals) as i32), toughness.as_ref().map(|n| n.evaluate(game,ctx,locals) as i32)),
+            Change::SetPt { power, toughness } => layers::Change::BasePt(power.evaluate(game, ctx, locals) as i32, toughness.evaluate(game, ctx, locals) as i32),
             Change::Pt { power, toughness } => layers::Change::Pt(power.evaluate(game, ctx, locals), toughness.evaluate(game, ctx, locals)),
             Change::ChosenType { scalar, keeps } => {
                 let subtypes = match expr::chosen(game, ctx, locals, scalar.clone()) {
@@ -196,6 +203,7 @@ impl Change {
             Change::Fixed(layers::Change::Inherits(set)) => set.reads() | expr::Reads::ABILITIES,
             Change::Fixed(_) | Change::Controller | Change::DefineColors(_) | Change::DefineTypes(_) | Change::Gains(_) | Change::ChosenType { .. } => expr::Reads::NONE,
             Change::DefinePt { power, toughness } => power.iter().chain(toughness).fold(expr::Reads::NONE, |all, n| all | n.reads()),
+            Change::SetPt { power, toughness } => power.reads() | toughness.reads(),
             Change::Pt { power, toughness } => power.amount.reads() | toughness.amount.reads(),
         }
     }
@@ -207,6 +215,7 @@ impl Change {
             Change::Gains(held) => held.iter().flat_map(crate::keyword::Held::scalars).collect(),
             Change::ChosenType { scalar, .. } => vec![scalar.clone()],
             Change::DefinePt { power, toughness } => power.iter().chain(toughness).flat_map(expr::Amount::scalars).collect(),
+            Change::SetPt { power, toughness } => power.scalars().into_iter().chain(toughness.scalars()).collect(),
             Change::Pt { power, toughness } => power.amount.scalars().into_iter().chain(toughness.amount.scalars()).collect(),
         }
     }

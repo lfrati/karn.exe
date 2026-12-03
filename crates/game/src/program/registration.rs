@@ -495,8 +495,11 @@ impl Characteristic {
         if let Some((power, toughness)) = defining_pt(a) {
             return Some((|| {
                 if power.iter().chain(toughness).any(crate::layers::asks_pt) { return unsupported("characteristic definition depending on power or toughness"); }
-                let power = power.as_ref().map(|n| expr::Amount::compile(n, support, &mut linked(support))).transpose()?;
-                let toughness = toughness.as_ref().map(|n| expr::Amount::compile_recalling(n, power.as_ref(), support, &mut linked(support))).transpose()?;
+                // "… equal to the number of charge counters on it": the object that has it
+                let mut parent = linked(support);
+                let mut bind = expr::SourceBinding { parent: &mut parent, source: true };
+                let power = power.as_ref().map(|n| expr::Amount::compile(n, support, &mut bind)).transpose()?;
+                let toughness = toughness.as_ref().map(|n| expr::Amount::compile_recalling(n, power.as_ref(), support, &mut bind)).transpose()?;
                 Ok(Self { subject: Subject::Source, acts: vec![(When::Always, Scale::Once, vec![Change::DefinePt { power, toughness }])], footprints: Vec::new() })
             })());
         }
@@ -572,6 +575,24 @@ impl Characteristic {
 
     /// Constant subtype CDAs also describe the selected face during announcement,
     /// before there is a stack incarnation to ask (601.3a, 702.73a).
+    /// The definition of power and toughness given by an effect rather than printed: no
+    /// characteristic-defining ability (604.3a), it sets them in layer 7b (613.4b). Both are
+    /// said, or it is not followed.
+    pub(crate) fn given_pt(&mut self) -> Res<()> {
+        for (_, _, changes) in &mut self.acts {
+            for change in changes.iter_mut() {
+                if let Change::DefinePt { power, toughness } = change {
+                    let (Some(power), Some(toughness)) = (power.take(), toughness.take()) else {
+                        return unsupported("given power or toughness definition: only one of them said");
+                    };
+                    *change = Change::SetPt { power, toughness };
+                }
+            }
+        }
+        self.compile_footprints();
+        Ok(())
+    }
+
     pub(crate) fn defined_types(&self) -> impl Iterator<Item = &crate::layers::Types> + '_ {
         self.acts.iter().flat_map(|(_, _, changes)| changes).filter_map(|change| match change {
             Change::DefineTypes(types) => Some(types), _ => None,

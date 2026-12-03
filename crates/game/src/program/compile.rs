@@ -3362,6 +3362,49 @@ fn targeted_move_origins(effect: &mut Effect) -> Res<()> {
     Ok(())
 }
 
+/// "Create a white Avatar creature token. It has \"This token's power and toughness are each
+/// equal to your life total.\"" (Ajani Goldmane), "Each player creates a green Elephant
+/// creature token. Those creatures have \"…\"" (Elephant Resurgence): the effect that
+/// creates the token gives it the ability, as "with" would. It is one of the token's
+/// characteristics as it is created (111.3), a characteristic-defining ability where it
+/// defines one (604.3a), and copiable (707.2; Daxos the Returned's ruling).
+fn created_abilities(effect: &mut Effect) {
+    fn created(said: &mut Sentence) -> Option<(&mut ir::token::TokenDesc, bool)> {
+        let Sentence::Do(body) = said else { return None };
+        if !body.rest.is_empty() || !body.first.rest.is_empty() || !body.first.first.mods.is_empty() { return None; }
+        let Action::Create(tokens) = &mut body.first.first.action else { return None };
+        let [ir::token::TokenSpec { count, kind: ir::token::TokenKind::Described(desc), combat: None, attached_to: None, .. }] = tokens.items.as_mut_slice() else { return None };
+        let one = *count == Amount::Const(1) && !matches!(&body.first.subject, Some(Subject::Selector(s)) if matches!(s.quant, Quant::Each | Quant::All));
+        Some((desc, one))
+    }
+    fn given(said: &Sentence, one: bool) -> Option<Vec<ir::action::Granted>> {
+        let Sentence::Do(body) = said else { return None };
+        let clause = &body.first;
+        if !body.rest.is_empty() || !clause.rest.is_empty() || clause.may || clause.also || clause.first.may || !clause.first.mods.is_empty() { return None; }
+        let Some(Subject::Selector(s)) = &clause.subject else { return None };
+        let plain = s.chooser.is_none() && s.random.is_none() && s.set.controller.is_none() && s.set.owner.is_none()
+            && s.set.caster.is_none() && s.set.zone.is_none() && !s.set.other;
+        let named = match s.quant {
+            Quant::Definite(Ref::Anaphor(ir::Anaphor::It)) => one && s.set == ObjectSet::of(Domain::Object),
+            Quant::Definite(Ref::Anaphor(ir::Anaphor::They | ir::Anaphor::Those | ir::Anaphor::Them)) => !one && plain
+                && matches!(s.set.domain, Domain::Object | Domain::Permanent),
+            _ => false,
+        };
+        let Action::Static(stated) = &clause.first.action else { return None };
+        let ir::StaticAct::Has(granted) = &**stated else { return None };
+        named.then(|| granted.clone())
+    }
+    let mut at = 0;
+    while at + 1 < effect.0.len() {
+        let (head, tail) = effect.0.split_at_mut(at + 1);
+        if let Some((desc, one)) = created(&mut head[at]) && let Some(granted) = given(&tail[0], one) {
+            desc.abilities.extend(granted);
+            effect.0.remove(at + 1);
+        }
+        at += 1;
+    }
+}
+
 /// Token anaphors describe the creating instruction's template (111.3), not the
 /// characteristics or existence of a token previously created. Bind only one explicit
 /// earlier template; conditional counts therefore reuse it without a runtime search.
@@ -3581,6 +3624,10 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
     if expanded.0.iter().any(|s| matches!(s, Sentence::RoundEach { .. })) { rounding::apply(expanded.to_mut())?; }
     if expanded.0.iter().any(needs_quantity_lead) { quantity_leads(expanded.to_mut())?; }
     if expanded.0.iter().any(says_again) { restated(expanded.to_mut()); }
+    if expanded.0.windows(2).any(|pair| sentence_acts(&pair[0]).iter().any(|a| matches!(a.action, Action::Create(_)))
+        && sentence_acts(&pair[1]).iter().any(|a| matches!(&a.action, Action::Static(s) if matches!(**s, ir::StaticAct::Has(_))))) {
+        created_abilities(expanded.to_mut());
+    }
     if expanded.0.iter().flat_map(sentence_acts).any(|a| matches!(&a.action,
         Action::Create(tokens) if tokens.items.iter().any(|t| t.kind == ir::token::TokenKind::Those))) {
         token_references(expanded.to_mut())?;
