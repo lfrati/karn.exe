@@ -801,6 +801,13 @@ impl Binder {
         matches!(selector.quant, Quant::Definite(Ref::Anaphor(_))) && self.subject(selector).is_ok_and(|slots| !slots.is_empty()
             && slots.iter().all(|slot| self.subjects.iter().any(|n| n.slot == *slot && kinds(&n.set) == (false, true))))
     }
+    /// Whether the reference is to things this text named that can only be permanents: on
+    /// the battlefield as they were named, not a card another instruction moves (400.7).
+    fn names_permanents(&self, selector: &Selector) -> bool {
+        matches!(selector.quant, Quant::Definite(Ref::Anaphor(_))) && self.subject(selector).is_ok_and(|slots| !slots.is_empty()
+            && slots.iter().all(|slot| self.subjects.iter().any(|n| n.slot == *slot && n.object.is_none()
+                && n.set.possibilities().iter().all(|p| p.domain.sort.is_a(ir::Sort::Permanent)))))
+    }
     /// The slots of what this text named that the reference is said of; none where it
     /// named nothing that fits.
     fn subject(&self, selector: &Selector) -> Res<Vec<Slot>> { Ok(self.local(selector)?.0) }
@@ -4981,7 +4988,11 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 !set.possibilities().iter().any(|p| p.domain.sort == ir::Sort::Player)
             }
             let Some(subject) = &clause.subject else { return unsupported("continuous effect without a subject"); };
-            crate::layers::removal_scope(&act.action, subject)?;
+            // "Tap target creature an opponent controls. It loses all abilities": "it" is the
+            // permanent this text named, whatever the reference's own noun says
+            if !matches!(subject, Subject::Selector(s) if binder.names_permanents(s)) {
+                crate::layers::removal_scope(&act.action, subject)?;
+            }
             // "Put a +1/+1 counter on each legendary creature you control. They gain
             // vigilance": a bare "they" is read as players, and is the permanents the text
             // named where neither it nor the event named players it could be.
