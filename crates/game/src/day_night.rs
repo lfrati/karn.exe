@@ -76,6 +76,11 @@ impl Game {
     /// actions; it is not one of them.
     pub(crate) fn day_night_check(&mut self) -> bool {
         if self.day_night.now.is_none() {
+            // no effect gives either keyword, so with no definition of this game printing one
+            // (a copy's too is one of them), no permanent has one: the abilities of every
+            // permanent are not asked, at each check of the state-based actions
+            let printed = |k: &str| self.defs.iter().any(|d| prints(d, k) || d.back().is_some_and(|b| prints(b, k)));
+            if !printed("Daybound") && !printed("Nightbound") { return false; }
             let with = |k: &str| self.battlefield.iter().any(|o| self.has(*o, k));
             if with("Daybound") { return self.becomes(Time::Day); }
             if with("Nightbound") { return self.becomes(Time::Night); }
