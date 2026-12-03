@@ -386,7 +386,8 @@ fn cast_from(pattern: &ir::EventPattern) -> Option<&ir::event::ZoneArg> {
 enum Came {
     /// As a spell that was cast (601.2a): `by_you`, by this ability's controller; `from`, from
     /// one of these zones, and `yours`, its owner's.
-    Cast { by_you: bool, from: Option<(Vec<crate::Zone>, bool)> },
+    /// `escaped`: and it was cast with escape ("if it escaped", 702.138b-c).
+    Cast { by_you: bool, from: Option<(Vec<crate::Zone>, bool)>, escaped: bool },
     /// From one of these zones (400.7): `yours`, its owner's being this ability's controller.
     Entered { from: Vec<crate::Zone>, yours: bool },
 }
@@ -434,11 +435,11 @@ fn came(pattern: &ir::EventPattern, support: &Support<'_>, bind: Bind<'_>) -> Op
     // a spell's own text asks how it was cast otherwise ([`Asks::CastFrom`])
     let spell = support.spell_text();
     Some(match (deed.verb, deed.passive, deed.args.as_slice()) {
-        (ir::Verb::Cast, true, []) if object(subject) && !spell => thing(subject, "came", bind).map(|t| (t, Came::Cast { by_you: false, from: None })),
+        (ir::Verb::Cast, true, []) if object(subject) && !spell => thing(subject, "came", bind).map(|t| (t, Came::Cast { by_you: false, from: None, escaped: false })),
         (ir::Verb::Cast, true, [(ir::Role::From, ir::event::Arg::Zone(from))]) if object(subject) && !spell =>
-            from_zones(from).and_then(|from| Ok((thing(subject, "came", bind)?, Came::Cast { by_you: false, from: Some(from) }))),
+            from_zones(from).and_then(|from| Ok((thing(subject, "came", bind)?, Came::Cast { by_you: false, from: Some(from), escaped: false }))),
         (ir::Verb::Cast, false, [(ir::Role::What, ir::event::Arg::Noun(what)), (ir::Role::From, ir::event::Arg::Zone(from))]) if is_you(subject) && object(what) && !spell =>
-            from_zones(from).and_then(|from| Ok((thing(what, "came", bind)?, Came::Cast { by_you: true, from: Some(from) }))),
+            from_zones(from).and_then(|from| Ok((thing(what, "came", bind)?, Came::Cast { by_you: true, from: Some(from), escaped: false }))),
         (ir::Verb::Enter, false, [(ir::Role::From, ir::event::Arg::Zone(from))]) if object(subject) =>
             from_zones(from).and_then(|(from, yours)| Ok((thing(subject, "came", bind)?, Came::Entered { from, yours }))),
         _ => return None,
@@ -686,6 +687,8 @@ impl Asks {
             }
             ir::Condition::CastWas { what, fact: ir::condition::CastFact::Kicked, negated }
                 if support.has_kicker() && matches!(what.quant, Quant::Definite(Ref::This | Ref::Anaphor(_))) => Asks::Kicked { negated: *negated },
+            ir::Condition::CastWas { what, fact: ir::condition::CastFact::Escaped, negated }
+                if what.quant == Quant::Definite(Ref::This) => Asks::Came { what: Thing::Source, how: Came::Cast { by_you: false, from: None, escaped: true }, negated: *negated },
             // "if this spell was bargained", "if its offspring cost was paid": its optional
             // additional cost, of the spell or of the permanent it became (702.166b, 702.175a)
             ir::Condition::CastWas { what, fact, negated } if matches!(what.quant, Quant::Definite(Ref::This | Ref::Anaphor(_)))
@@ -1301,7 +1304,8 @@ impl Asks {
                     let own = |yours: bool| !yours || object.owner == ctx.controller;
                     match how {
                         // the permanent a spell became keeps who cast it (400.7d)
-                        Came::Cast { by_you, from } => object.cast_by.is_some_and(|by| !*by_you || by == ctx.controller)
+                        Came::Cast { by_you, from, escaped } => object.cast_by.is_some_and(|by| !*by_you || by == ctx.controller)
+                            && (!*escaped || game.escaped(o))
                             && from.as_ref().is_none_or(|(zones, yours)| object.cast_from.is_some_and(|z| zones.contains(&z)) && own(*yours)),
                         Came::Entered { from, yours } => own(*yours) && game.log.sequenced().rev().find_map(|(_, e)| match e {
                             crate::event::Event::ZoneChanged { now: Some(now), from, to: crate::Zone::Battlefield, .. } if *now == o => Some(*from),

@@ -287,6 +287,8 @@ impl EntryEvent {
             game.obj_mut(on).cast_from = game.obj(*card).cast_from;
             game.obj_mut(on).mana_paid = game.obj(*card).mana_paid;
             game.obj_mut(on).cast_exiled = game.obj(*card).cast_exiled.clone();
+            // how it was cast: "escapes with" asks whether it escaped (702.138c)
+            game.obj_mut(on).cast_announcement = game.obj(*card).cast_announcement.clone();
             // The reserved permanent needs its own abilities during replacement queries,
             // before the copied spell moves. Both faces survive that move (707.10g).
             game.obj_mut(on).token_faces = game.obj(*card).token_faces.clone();

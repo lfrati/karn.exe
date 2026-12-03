@@ -322,7 +322,15 @@ impl Replacement {
             let support = &if subject == Said::Source { support.clone().with_spell_x() } else { support.clone() };
             let mut acts = Vec::new();
             for (action, when, scale) in &statement.acts {
-                let when = When::compile(when, support, &mut linked(support))?;
+                let mut when = When::compile(when, support, &mut linked(support))?;
+                // "This creature escapes with two +1/+1 counters on it": it enters that way
+                // if it escaped (702.138c)
+                if matches!(action, Action::Static(s) if matches!(s.as_ref(), StaticAct::EscapesWith(_))) {
+                    if subject != Said::Source { return unsupported("escapes with: of another permanent than this one"); }
+                    let escaped = ir::Condition::CastWas { what: Box::new(Selector::new(Quant::Definite(Ref::This), ir::ObjectSet::of(ir::Domain::Permanent))),
+                        fact: ir::condition::CastFact::Escaped, negated: false };
+                    when = When::All(vec![when, When::AsLongAs(crate::program::condition::Condition::compile(&escaped, support, &mut linked(support))?)]);
+                }
                 // In "this creature enters ... exiled with it", the pronoun belongs to
                 // the explicit subject of this statement, not an unbound effect result.
                 let mut linked = linked(support);
@@ -988,7 +996,7 @@ impl Entry {
 fn arrivals(a: &Action) -> Option<&[Arrival]> {
     match a {
         Action::Static(s) => match s.as_ref() {
-            StaticAct::Enters(arrivals) => Some(arrivals),
+            StaticAct::Enters(arrivals) | StaticAct::EscapesWith(arrivals) => Some(arrivals),
             _ => None,
         },
         _ => None,

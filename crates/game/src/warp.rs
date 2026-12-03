@@ -8,6 +8,10 @@ impl Game {
     /// keyword (601.2b): "that creature was cast for its warp cost"? A copy of a spell, and
     /// the token it becomes, has the alternative cost of what it copies but was not cast
     /// (707.10): it has no caster.
+    /// Was this spell, or the spell this permanent was, cast with escape (702.138b-c)?
+    pub(crate) fn escaped(&self,object:ObjId) -> bool {
+        self.obj(object).cast_announcement.as_ref().is_some_and(|a| a.route==crate::announcement::CastRoute::Escape)
+    }
     pub(crate) fn cast_for(&self,object:ObjId,keyword:ir::Keyword) -> bool {
         self.obj(object).cast_by.is_some() && self.paid_for(object,keyword)
     }

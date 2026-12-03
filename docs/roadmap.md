@@ -194,6 +194,13 @@ Vizkopa Confessor. Still refused: any amount of mana, "one or more {E}", a payme
 already (Wrath of the Skies), several players paying (Plague of Vermin), "up to that many
 creatures tapped this way" (Suppression Ray) and Necrodominance's skipped draw step.
 
+"Escapes with" (702.138c): an entry replacement that applies when the permanent's spell was cast
+with escape, its cast route carried to the entering permanent so it holds as it enters; "if it
+escaped" (702.138b) is asked as how the permanent came, beside "if it was cast": Woe Strider,
+Ox of Agonas, Phoenix of Ash, Chainweb Aracnir, Underworld Charger, Charred Graverobber,
+Underworld Rage-Hound, Voracious Typhon and Loathsome Chimera. Still refused: escaping with an
+ability (Skyway Robber) or a choice of counters (Tizerus Charger).
+
 #### Lane 2: deck closers (worktree `closers`)
 
 Mechanisms in the program and binding owner (`crates/game/src/program.rs` and `program/`),
