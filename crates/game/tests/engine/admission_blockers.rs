@@ -100,9 +100,10 @@ fn r714_2_a_refusal_that_skips_an_ability_says_so_and_the_next_ability_is_still_
 fn r113_3a_a_triggered_ability_of_a_sorcery_does_not_hide_its_spell_abilities() {
     // of an instant or sorcery, text other than a triggered, activated or stack-functioning
     // static ability is a spell ability (113.3a), and each paragraph is its own ability
-    // (113.2c): Killian's Confidence's graveyard trigger (113.6k) is refused, its own checks
-    // skipped, and its spell ability is still checked: "Draw a card." hides nothing more
-    let trigger = "Whenever one or more creatures you control deal combat damage to a player, you may pay {W/B}. If you do, return this card from your graveyard to your hand.";
+    // (113.2c): a trigger that would function only on the battlefield, where a sorcery never
+    // is (113.6), is refused, its own checks skipped, and its spell ability is still checked:
+    // "Draw a card." hides nothing more
+    let trigger = "Whenever a creature dies, you gain 1 life.";
     let d = CardDef::new("Odd", "{W}{B}", "Sorcery", &format!("Target creature gets +1/+1 until end of turn. Draw a card.\n{trigger}"), None).expect("the grammar reads it");
     let all = blockers(&d);
     cite!(["113.3a", "113.2c"]; assert_eq!(reasons(&all), ["ability on a spell: Triggered"]));

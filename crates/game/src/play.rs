@@ -723,6 +723,15 @@ fn check_face_as(def: &CardDef, alternative: bool, r: &mut Refusals) -> Res<()> 
             r.part(|| ability_part(def, i));
             r.several(def.restriction_ok(i).expect("a stack static is a restriction"), stated(def, i), "instructions")?;
         }
+        // "When you cast this spell, copy it", "return this card from your graveyard": a
+        // triggered ability that functions on the stack or in another zone (113.6k, 113.6m)
+        for (i, _) in def.abilities.iter().enumerate().filter(|(i, a)| matches!(a, Ability::Triggered { .. })
+            && !def.spell_paragraphs().iter().any(|(row, _)| row == i)) {
+            r.part(|| ability_part(def, i));
+            r.need(def.scope_ok(i).expect("an ability"))?;
+            r.trigger(def, i, def.trigger_ok(i).expect("a triggered ability"))?;
+            r.body(def, i)?;
+        }
         for (i, (_, ability)) in def.keyword_abilities.iter().enumerate() {
             if matches!(ability, Ability::Triggered { .. }) {
                 let index = def.abilities.len() + i;

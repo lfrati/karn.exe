@@ -23,6 +23,14 @@ pub(crate) fn spell_instructions(a: &Ability) -> bool {
         && optional_cost(a).is_none() && alternative_cost(a).is_none() && casting_zone(a).is_none()
 }
 
+/// "When you cast this spell, copy it …", "Whenever an opponent gains life, you may pay {R}.
+/// If you do, return this card from your graveyard to your hand": a triggered ability of an
+/// instant or sorcery that functions where its text says (113.6), not one of the spell's
+/// instructions. One that would function only on the battlefield is no ability of it.
+fn functions_elsewhere(a: &Ability, modes: &[ir::Mode]) -> bool {
+    matches!(a, Ability::Triggered { .. }) && matches!(scope(a, modes), Ok(Scope::In(zone)) if zone != Zone::Battlefield)
+}
+
 pub(crate) fn stack_static(a: &Ability) -> bool {
     if sure_spell(a).is_some() { return true; }
     let Some(s) = crate::statement::read(a) else { return false };
@@ -260,6 +268,22 @@ fn exile_only(ability: &Ability) -> bool {
 /// ("When this creature dies, return this card from your graveyard …") the exception of
 /// 113.6m is not followed yet, and the ability is refused. Read as a definition is loaded:
 /// a game asks [`CardDef::scope`].
+/// "When you cast this spell": of the source itself.
+fn cast_of_this(action: &ir::EventAction) -> bool {
+    match action {
+        ir::EventAction::Deed(d) if d.verb == ir::Verb::Cast => d.args.iter().any(|(role, arg)| *role == ir::Role::What
+            && matches!(arg, ir::event::Arg::Noun(s) if s.quant == Quant::Definite(Ref::This))),
+        _ => false,
+    }
+}
+
+/// "When you cast this spell, …": a triggered ability of its own casting only, which functions
+/// on the stack (113.6k), where its source is the spell.
+pub(crate) fn self_cast(a: &Ability) -> bool {
+    matches!(a, Ability::Triggered { trigger: ir::Trigger::Event { pattern, .. }, .. }
+        if !pattern.actions.is_empty() && pattern.actions.iter().all(cast_of_this))
+}
+
 pub fn scope(a: &Ability, modes: &[ir::Mode]) -> Res<Scope> {
     if matches!(a, Ability::Keywords(_)) {
         return unsupported("keyword rows use their declared contribution scopes (113.6)");
@@ -267,18 +291,10 @@ pub fn scope(a: &Ability, modes: &[ir::Mode]) -> Res<Scope> {
     if exile_only(a) { return Ok(Scope::In(Zone::Exile)); }
     // A source cannot be cast from the battlefield. Its own cast trigger functions
     // on the stack (113.6k), regardless of its permanent card type.
-    if let Ability::Triggered { trigger: ir::Trigger::Event { pattern, .. }, .. } = a {
-        let self_cast = |action: &ir::EventAction| match action {
-            ir::EventAction::Deed(d) if d.verb == ir::Verb::Cast => {
-                d.args.iter().any(|(role, arg)| *role == ir::Role::What
-                        && matches!(arg, ir::event::Arg::Noun(s) if s.quant == Quant::Definite(Ref::This)))
-            },
-            _ => false,
-        };
-        if pattern.actions.iter().any(self_cast) {
-            if !pattern.actions.iter().all(self_cast) { return unsupported("trigger conditions functioning in different zones (113.6k)"); }
-            return Ok(Scope::In(Zone::Stack));
-        }
+    if let Ability::Triggered { trigger: ir::Trigger::Event { pattern, .. }, .. } = a
+        && pattern.actions.iter().any(cast_of_this) {
+        if !pattern.actions.iter().all(cast_of_this) { return unsupported("trigger conditions functioning in different zones (113.6k)"); }
+        return Ok(Scope::In(Zone::Stack));
     }
     if casting_zone(a).is_some() || crate::program::registration::defining_pt(a).is_some() { return Ok(Scope::Everywhere); }
     if stack_static(a) || casting_cost(a).is_some() || optional_cost(a).is_some() || crate::cost_change::self_modifier(a) { return Ok(Scope::In(Zone::Stack)); }
@@ -343,7 +359,8 @@ impl Functioning {
         // (702.172a, 702.183a)
         let modal = crate::keyword::modal_row(def).map(|(row, _)| row);
         let spell_bodies = if def.is(ir::CardType::Instant) || def.is(ir::CardType::Sorcery) {
-            let mut printed: Vec<(usize, (usize, Res<()>))> = def.abilities.iter().enumerate().filter(|(i, a)| Some(*i) == modal || spell_instructions(a))
+            let mut printed: Vec<(usize, (usize, Res<()>))> = def.abilities.iter().enumerate()
+                .filter(|(i, a)| Some(*i) == modal || spell_instructions(a) && !functions_elsewhere(a, def.modes_of(*i)))
                 // a paragraph that replaces the one before it is that paragraph's last sentence
                 .filter(|(i, a)| !(*i > 0 && matches!(def.abilities[i - 1], Ability::Text(_)) && crate::program::replaces_previous(a).is_some()))
                 // a paragraph after another is followed as that one's later sentences (608.2c)

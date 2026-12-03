@@ -4976,25 +4976,35 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             };
             if clause.may && !gated || act.may || !durations.is_empty() { return Err(not_lowered(&act.action)); }
             fn stack(set: &ObjectSet) -> bool { matches!(set.domain, Domain::Spell | Domain::Ability) }
-            // "copy this spell" said by an instant or sorcery: the spell as it resolves
-            let this_spell = |s: &Selector| support.spell_text() && s.quant == Quant::Definite(Ref::This) && s.chooser.is_none() && s.random.is_none();
+            // "copy this spell" said by an instant or sorcery: the spell as it resolves; said by
+            // its own cast trigger ("When you cast this spell, copy it"), the spell on the stack
+            // or as it last existed there (707.10, 608.2h)
+            let self_cast = support.ability().is_some_and(crate::functions::self_cast);
+            let this_spell: Vec<bool> = what.items.iter().map(|s| (support.spell_text() || self_cast) && s.chooser.is_none() && s.random.is_none()
+                && (s.quant == Quant::Definite(Ref::This)
+                    // the one object its occurrence names is the spell itself
+                    || self_cast && s.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::It))
+                        && matches!(binder.referent(s, support, true), Ok(Referent::Source | Referent::Input(_)))))
+                .collect();
             if what.conj != ir::Conj::And && what.items.len() > 1 {
                 return unsupported("choice between object groups not lowered");
             }
-            if !what.items.iter().all(|s| stack(&s.set) || this_spell(s) || input::stack_reference(support, s).is_some()) { return unsupported("copy: only stack spells or abilities (707.10)"); }
-            let times = match act.mods.as_slice() {
+            if !what.items.iter().zip(&this_spell).all(|(s, this)| stack(&s.set) || *this || input::stack_reference(support, s).is_some()) { return unsupported("copy: only stack spells or abilities (707.10)"); }
+            // "copy it if you gained life this turn": a trailing condition, the act's guard
+            let mods: Vec<_> = act.mods.iter().filter(|m| !matches!(m, ir::effect::Modifier::If(_))).collect();
+            let times = match mods.as_slice() {
                 [] => expr::Amount::constant(1),
                 [ir::Modifier::Times(n) | ir::Modifier::ForEach(n)] => quantity(n, support, &binder)?,
                 _ => return unsupported("spell copy modifier"),
             };
-            let cards = action::Operand::Union(what.items.iter().map(|selector| {
+            let cards = action::Operand::Union(what.items.iter().zip(this_spell).map(|(selector, this)| {
                 if let Some(input) = input::stack_reference(support, selector)
                     && (binder.subjects.len(), binder.source_named) == inherited_antecedents
                 {
                     let out = e.slot();
                     e.instrs.push(Instr::Input { input, out });
                     Ok(action::Operand::Reference(out))
-                } else if stack(&selector.set) || this_spell(selector) { e.object(selector, support, &mut binder) }
+                } else if stack(&selector.set) || this { e.object(selector, support, &mut binder) }
                 else { unsupported("copy: delayed-body antecedent is not proved a stack participant") }
             }).collect::<Res<Vec<_>>>()?);
             let out = e.slot();
