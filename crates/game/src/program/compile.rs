@@ -3907,7 +3907,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     && what.quant == Quant::Indefinite(Count::Exactly(Amount::Const(1))) && what.chooser.is_none() && what.random.is_none() {
                     // "When you discard a nonland card this way": once for each card discarded
                     // that is one (603.12a, 603.2c)
-                    let members = expr::Number::members(&what.set, Some(verb), into, by_you, support, &mut binder.scope(support))?;
+                    let members = expr::Number::members(&what.set, verb, into, by_you, support, &mut binder.scope(support))?;
                     each = Some((ReflexiveEach { members, member: e.slot() }, what.set.clone()));
                     condition::Condition::always()
                 } else if let Some(pattern) = happened {

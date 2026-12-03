@@ -449,25 +449,32 @@ fn came(pattern: &ir::EventPattern, support: &Support<'_>, bind: Bind<'_>) -> Op
 /// card into your hand this way": the verb of the instruction that is asked about, what is
 /// asked of its result, whether of what the controller did, and where it was put, if that is
 /// all it says. Dying is asked otherwise.
-pub(super) fn this_way_members(pattern: &ir::EventPattern) -> Option<(ir::Verb, &Selector, bool, Option<crate::Zone>)> {
+/// The verb is None when any instruction that put a card where it says did it: "if a card is
+/// put into exile this way" asks of an exile as of any other move there.
+pub(super) fn this_way_members(pattern: &ir::EventPattern) -> Option<(Option<ir::Verb>, &Selector, bool, Option<crate::Zone>)> {
     if *pattern != ir::event::EventPattern::new(pattern.subjects.clone(), pattern.actions.clone()) { return None; }
     let ([subject], [ir::event::EventAction::Deed(deed)]) = (pattern.subjects.as_slice(), pattern.actions.as_slice()) else { return None };
     if !matches!(deed.verb, ir::Verb::Exile | ir::Verb::Mill | ir::Verb::Discard | ir::Verb::Destroy | ir::Verb::Move | ir::Verb::Reveal | ir::Verb::Create) { return None; }
+    let into = |to: &ir::event::ZoneArg| {
+        if to.other_than || to.zone.slice.is_some()
+            || !to.zone.owner.as_deref().is_none_or(|o| is_you(o) || o.quant == Quant::Indefinite(Count::Exactly(ir::Amount::Const(1)))) { return None; }
+        Some(match to.zone.zone()? {
+            ir::Zone::Hand => crate::Zone::Hand,
+            ir::Zone::Graveyard => crate::Zone::Graveyard,
+            ir::Zone::Library => crate::Zone::Library,
+            ir::Zone::Battlefield => crate::Zone::Battlefield,
+            ir::Zone::Exile => crate::Zone::Exile,
+            _ => return None,
+        })
+    };
     match deed.args.as_slice() {
-        [] if deed.passive => Some((deed.verb, subject, false, None)),
-        [(ir::Role::What, ir::event::Arg::Noun(what))] if !deed.passive && is_you(subject) => Some((deed.verb, what, true, None)),
+        [] if deed.passive => Some((Some(deed.verb), subject, false, None)),
+        [(ir::Role::What, ir::event::Arg::Noun(what))] if !deed.passive && is_you(subject) => Some((Some(deed.verb), what, true, None)),
         // a zone of the player who put it there, or any player's of that kind (400.3)
         [(ir::Role::What, ir::event::Arg::Noun(what)), (ir::Role::To, ir::event::Arg::Zone(to))]
-            if !deed.passive && is_you(subject) && deed.verb == ir::Verb::Move && !to.other_than && to.zone.slice.is_none()
-                && to.zone.owner.as_deref().is_none_or(|o| is_you(o) || o.quant == Quant::Indefinite(Count::Exactly(ir::Amount::Const(1)))) =>
-            Some((deed.verb, what, true, Some(match to.zone.zone()? {
-                ir::Zone::Hand => crate::Zone::Hand,
-                ir::Zone::Graveyard => crate::Zone::Graveyard,
-                ir::Zone::Library => crate::Zone::Library,
-                ir::Zone::Battlefield => crate::Zone::Battlefield,
-                ir::Zone::Exile => crate::Zone::Exile,
-                _ => return None,
-            }))),
+            if !deed.passive && is_you(subject) && deed.verb == ir::Verb::Move => Some((Some(deed.verb), what, true, Some(into(to)?))),
+        // "if a card is put into exile this way": by whoever put it there
+        [(ir::Role::To, ir::event::Arg::Zone(to))] if deed.passive && deed.verb == ir::Verb::Move => Some((None, subject, false, Some(into(to)?))),
         _ => None,
     }
 }
@@ -890,7 +897,7 @@ impl Asks {
                 };
                 if what.chooser.is_some() || what.random.is_some() { return unsupported("result group condition: a chosen or random member"); }
                 let cmp = if *negated { match cmp { Cmp::Ge => Cmp::Lt, _ => Cmp::Ge } } else { cmp };
-                Asks::Compare { left: Values::Number(expr::Number::members(&what.set, Some(verb), into, by_you, support, bind)?), cmp, right: Values::Number(expr::Number::Const(n)) }
+                Asks::Compare { left: Values::Number(expr::Number::members(&what.set, verb, into, by_you, support, bind)?), cmp, right: Values::Number(expr::Number::Const(n)) }
             }
             ir::Condition::Happened { pattern, window: Some(ir::condition::Window::ThisTurn), times: None, negated, .. }
                 if summarized(pattern, ir::Verb::Enter).is_some_and(|set| matches!(&set.filter, ir::Filter::All(parts) if matches!(parts.as_slice(), [ir::Filter::Atom(ir::Atom::Type(_))]))) => {
