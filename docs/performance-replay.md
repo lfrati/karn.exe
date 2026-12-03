@@ -198,8 +198,8 @@ game's own time per replay:
 | Trigger controllers recorded (`d9e638a`) | 0.0% | 0.0% | 0.0% |
 
 The day/night check asked every permanent's abilities twice per state-based-action check,
-until the game had a designation. It now returns at once in a game no card of which prints
-daybound or nightbound (`5ebe1a6`). With that check gated:
+until the game had a designation. With this review it returns at once in a game no card
+of which prints daybound or nightbound (`day_night.rs`). With that check gated:
 - the time falls to 0.3, 0.4 and 0.1 ms;
 - query hits fall to 68,305, 35,567 and 17,648.
 
