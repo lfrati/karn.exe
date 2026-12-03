@@ -312,6 +312,23 @@ impl Restriction {
                 })
             })());
         }
+        // "All damage that would be dealt to you is dealt to enchanted creature instead." (614.9),
+        // also while something holds: "As long as this creature is untapped, …" (611.3a)
+        if let Ability::Text(ir::Effect(rows)) = a
+            && let [row] = rows.as_slice()
+            && let (ir::Sentence::Static(stated), leading) = led_by(row)
+            && let ir::statics::Static::Redirect { damage, onto } = stated.as_ref()
+        {
+            return Some((|| {
+                let mut held = linked(support);
+                let mut bind = expr::SourceBinding { parent: &mut held, source: true };
+                let when = match leading.len() { 0 => crate::statement::When::Always, 1 => leading[0].clone(), _ => crate::statement::When::All(leading.clone()) };
+                Ok(Restriction {
+                    scope: crate::functions::scope(a, modes)?, subject: Subject::Source,
+                    acts: vec![(When::compile(&when, support, &mut bind)?, Rule::redirect(damage, onto, support, &mut linked(support))?)],
+                })
+            })());
+        }
         if let Some(payment) = Rule::attack_payment(a, support, &mut linked(support)) {
             return Some((|| {
                 let (subject, rule) = payment?;

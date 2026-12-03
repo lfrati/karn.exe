@@ -654,7 +654,7 @@ impl Game {
             let (Some(source),Some(key),Some(remaining),Some(crate::statement::Affected::Things(to)))=
                 (effect.ctx.source,effect.ctx.ability.as_ref(),effect.remaining,effect.to.as_ref())
                 else {return json!({"unavailable":"only fixed-recipient finite prevention is represented"})};
-            if effect.by.is_some() || effect.to_or_by || !matches!(key.origin,Origin::Own)
+            if effect.by.is_some() || effect.to_or_by || effect.onto.is_some() || !matches!(key.origin,Origin::Own)
                 || !matches!(self.copy_origin(source),Origin::Own) || self.face_down(source)
                 || self.obj(source).copy_acquisition.is_some()
                 || self.obj(source).card.is_some_and(|index| {

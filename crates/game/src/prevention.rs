@@ -1,4 +1,5 @@
-//! Resolved, turn-long prevention: fixed next-N shields (615.7) and prevent-all (615.1).
+//! Resolved, turn-long prevention: fixed next-N shields (615.7) and prevent-all (615.1); and
+//! redirection, of the next N or all of the damage, which is a replacement effect (614.9).
 use crate::event::Target;
 use crate::operation::ReplacementId;
 use crate::retention::Trace;
@@ -19,6 +20,9 @@ pub(crate) struct Effect {
     /// "The next time … would deal damage …, prevent that damage": all of it, of the one
     /// event it first prevents any of; then it is spent (609.7b, 615.7).
     pub once: bool,
+    /// "… is dealt to target creature instead": not prevented, but dealt to this instead, by
+    /// the same source (614.9). A shield (`remaining`) redirects that much of it.
+    pub onto: Option<Target>,
 }
 impl Effect {
     pub fn matches(&self, game: &Game, source: ObjId, to: Target, combat: bool) -> bool {
@@ -42,6 +46,7 @@ impl Trace for Effect {
     fn trace(&self, visit: &mut dyn FnMut(ObjId)) {
         self.id.source.trace(visit);
         self.ctx.trace(visit);
+        self.onto.trace(visit);
         fn affected(a: &Affected, visit: &mut dyn FnMut(ObjId)) {
             match a {
                 Affected::Things(things) => things.trace(visit),
@@ -97,7 +102,7 @@ impl Game {
         }
         let program=crate::program::definition_program(def,index).ok_or("prevention producer unavailable")?
             .map_err(|e|e.0)?;
-        let [Instr::Capture{operand:Operand::Targets(0),out}, Instr::Action {action:Action::Prevent{to,by,to_or_by:false,kind,next:Some(capacity),once:false,still:None},..}]=program.instrs.as_slice()
+        let [Instr::Capture{operand:Operand::Targets(0),out}, Instr::Action {action:Action::Prevent{to,by,to_or_by:false,kind,next:Some(capacity),once:false,still:None,onto:None},..}]=program.instrs.as_slice()
             else {return Err("initial prevention requires one pure fixed next-N instruction".into())};
         if to.as_slice()!=[Operand::Reference(*out)] || !by.is_empty() || remaining==0 || remaining>*capacity {
             return Err("invalid initial prevention recipient or remaining capacity".into());
@@ -113,10 +118,19 @@ impl Game {
         let occurrence=self.new_object(None,self.obj(source).chars.clone(),controller,controller,crate::Zone::Gone);
         self.obj_mut(occurrence).ability=Some((Some(source),index));
         self.begin_prevention(Effect{id:ReplacementId::from_ability(occurrence,AbilityKey::printed(index),1),
-            ctx,to:Some(Affected::Things(vec![recipient])),by:None,to_or_by:false,kind,remaining:Some(remaining),once:false});
+            ctx,to:Some(Affected::Things(vec![recipient])),by:None,to_or_by:false,kind,remaining:Some(remaining),once:false,onto:None});
         Ok(kind)
     }
 
+    /// Can damage dealt to `from` be dealt to `onto` instead (614.9)? Each is a battle,
+    /// creature or planeswalker on the battlefield, or a player still in the game.
+    pub(crate) fn redirectable(&self, from: Target, onto: Target) -> bool {
+        [from, onto].into_iter().all(|t| match t {
+            Target::Player(p) => self.players.get(p).is_some_and(|p| !p.lost),
+            Target::Object(o) => self.battlefield.contains(&o)
+                && [ir::CardType::Creature, ir::CardType::Planeswalker, ir::CardType::Battle].into_iter().any(|kind| self.is_a(o, kind)),
+        })
+    }
     /// Display the retained finite capacity; staged usage remains private to its operation.
     pub fn prevention_capacity(&self, id: ReplacementId) -> Option<u32> {
         self.prevention.iter().find(|e| e.id == id).and_then(|e| e.remaining)
@@ -176,7 +190,7 @@ mod tests {
             by: None,
             to_or_by: false,
             kind: ir::event::DamageKind::Any,
-            remaining: Some(n), once: false,
+            remaining: Some(n), once: false, onto: None,
         });
         id
     }
@@ -199,7 +213,7 @@ mod tests {
             ("Prevent the next X damage that would be dealt to any target this turn.", "prevention: fixed next-N or all"),
             ("Prevent all damage that would be dealt this combat.", "prevention: only this-turn duration"),
             ("Prevent the next 3 damage that would be dealt to any target.", "prevention: only this-turn duration"),
-            ("Prevent the next 3 damage that would be dealt by target creature this turn.", "prevention shield: one target, no source restriction"),
+            ("Prevent the next 3 damage that would be dealt by target creature this turn.", "prevention shield: of one target or this permanent, no source restriction"),
         ] {
             let def = CardDef::new("Unsupported", "{0}", "Instant", text, None).unwrap();
             assert_eq!(crate::play::check(&def).unwrap_err().0, reason, "{text}");
@@ -446,7 +460,7 @@ mod lifetime_tests {
             by: None,
             to_or_by: false,
             kind: ir::event::DamageKind::Any,
-            remaining: Some(3), once: false,
+            remaining: Some(3), once: false, onto: None,
         });
         g.begin_part(Part::Cleanup).unwrap();
         assert!(g.prevention.is_empty());
@@ -482,7 +496,7 @@ mod continuation_tests {
             by: None,
             to_or_by: false,
             kind: ir::event::DamageKind::Any,
-            remaining: Some(3), once: false,
+            remaining: Some(3), once: false, onto: None,
         });
         let start = g.log.len();
         g.damage_as_rule(&[(source, Target::Player(1), 4)], true).unwrap();

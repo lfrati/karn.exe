@@ -73,6 +73,16 @@ impl Noun {
     }
 }
 
+/// Whom a permanent's redirection deals the damage to instead (614.9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Onto {
+    /// "this creature", "enchanted creature", "you"
+    Noun(Noun),
+    /// "… dealt to enchanted creature is dealt to its controller instead": the controller of
+    /// the permanent the damage would be dealt to
+    RecipientController,
+}
+
 /// The spells and abilities a thing can't be the target of: "spells", "spells or abilities
 /// your opponents control", "blue spells".
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -387,6 +397,10 @@ enum Says {
     /// a permanent's prevention, of damage dealt to any of `to` (or to anything when empty),
     /// by any of `by` (or by anything); `to_or_by`: either suffices.
     Prevent { to: Vec<Noun>, by: Vec<Noun>, to_or_by: bool, kind: ir::event::DamageKind },
+    /// "All damage that would be dealt to you is dealt to enchanted creature instead." (614.9):
+    /// a permanent's redirection of all the damage dealt to any of `to` (or to anything when
+    /// empty), by any of `by` (or by anything).
+    Redirect { to: Vec<Noun>, by: Vec<Noun>, kind: ir::event::DamageKind, onto: Onto },
     /// "You have protection from everything" (702.16b–c, e): a player's protection, its
     /// qualities said by the effect or static ability that gives it.
     Protected(std::sync::Arc<crate::protection::Protection>),
@@ -689,6 +703,28 @@ impl Rule {
     /// A permanent's "Prevent all [combat|noncombat] damage that would be dealt to … [by …]"
     /// (615.1), in force while the ability functions rather than for a duration.
     pub(crate) fn prevent(p: &ir::Prevention, support: &Support<'_>, bind: Bind<'_>) -> Res<Rule> {
+        let (to, by) = Self::prevented(p, support, bind)?;
+        Ok(Rule(Says::Prevent { to, by, to_or_by: p.to_or_by, kind: p.kind }))
+    }
+
+    /// A permanent's "All damage that would be dealt to you is dealt to this creature instead."
+    /// (614.9), in force while the ability functions.
+    pub(crate) fn redirect(p: &ir::Prevention, onto: &ir::statics::Party, support: &Support<'_>, bind: Bind<'_>) -> Res<Rule> {
+        if p.to_or_by { return unsupported("static redirection: of damage dealt to or by"); }
+        let (to, by) = Self::prevented(p, support, &mut *bind)?;
+        let [ir::statics::Who::One(one)] = onto.items.as_slice() else { return unsupported("static redirection: onto more than one") };
+        let onto = match &one.quant {
+            Quant::Definite(Ref::ControllerOf(of)) if of.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::It))
+                && matches!(p.to.as_ref().map(|t| t.items.as_slice()), Some([ir::statics::Who::One(t)]) if t.set.domain == Domain::Permanent) => Onto::RecipientController,
+            Quant::Definite(Ref::This | Ref::You | Ref::AttachedTo(_)) => Onto::Noun(Noun::compile(one, support, bind)?),
+            _ => return unsupported("static redirection: onto other than this permanent, what it is attached to, or you"),
+        };
+        Ok(Rule(Says::Redirect { to, by, kind: p.kind, onto }))
+    }
+
+    /// Of all the damage a permanent's prevention or redirection is of: what it is dealt to,
+    /// and by.
+    fn prevented(p: &ir::Prevention, support: &Support<'_>, bind: Bind<'_>) -> Res<(Vec<Noun>, Vec<Noun>)> {
         if p.amount != ir::Prevented::All || p.this_turn.is_some() {
             return unsupported("static prevention: all damage, for as long as the ability functions");
         }
@@ -708,7 +744,7 @@ impl Rule {
         let to = party(&p.to, false)?;
         let by = party(&p.by, true)?;
         if to.is_empty() && by.is_empty() { return unsupported("static prevention: of all damage"); }
-        Ok(Rule(Says::Prevent { to, by, to_or_by: p.to_or_by, kind: p.kind }))
+        Ok((to, by))
     }
 
     /// One damage prohibition, whether installed by a static or resolving ability (615.12).
@@ -734,7 +770,7 @@ impl Rule {
             Says::Cant(items) => items.iter().for_each(|item| item.scalars(&mut out)),
             Says::CantCauseSacrifice { what, .. } => what.scalars(&mut out),
             Says::Protected(p) => out.extend(p.scalars()),
-            Says::Prevent { to, by, .. } => to.iter().chain(by).for_each(|n| n.scalars(&mut out)),
+            Says::Prevent { to, by, .. } | Says::Redirect { to, by, .. } => to.iter().chain(by).for_each(|n| n.scalars(&mut out)),
             Says::MustAttack(defenders) => defenders.iter().for_each(|n| n.scalars(&mut out)),
             _ => {}
         }
@@ -1467,6 +1503,32 @@ impl Game {
             let (Some(at), Some(ability)) = (r.ctx.source, r.ctx.ability) else { continue };
             let id = crate::operation::ReplacementId::from_ability(at, ability, 0);
             if holds && !out.contains(&id) { out.push(id); }
+        }
+        out
+    }
+
+    /// The permanents' redirections in force of this damage (614.9), and whom each deals it to
+    /// instead: a source that has left is seen as it last existed (608.2h).
+    pub(crate) fn static_redirects(&self, source: ObjId, to: Target, combat: bool) -> Vec<(crate::operation::ReplacementId, Target)> {
+        use ir::event::DamageKind;
+        let mut out = Vec::new();
+        for r in self.in_force() {
+            let Says::Redirect { to: recipients, by, kind, onto } = &r.rule.0 else { continue };
+            if matches!((kind, combat), (DamageKind::Combat, false) | (DamageKind::Noncombat, true)) { continue; }
+            if !recipients.is_empty() && !recipients.iter().any(|n| n.is(self, &r.ctx, &r.locals, to)) { continue; }
+            let mut ctx = r.ctx.clone();
+            if self.obj(source).zone == crate::Zone::Gone && self.obj(source).left == Some(crate::Zone::Battlefield) { ctx.was = Some(source); }
+            if !by.is_empty() && !by.iter().any(|n| n.is(self, &ctx, &r.locals, Target::Object(source))) { continue; }
+            let onto = match onto {
+                Onto::Noun(Noun::This) => r.ctx.source.map(Target::Object),
+                Onto::Noun(Noun::Attached) => r.ctx.source.and_then(|s| self.attached_to(s)),
+                Onto::Noun(Noun::You) => Some(Target::Player(r.ctx.controller)),
+                Onto::Noun(_) => None,
+                Onto::RecipientController => match to { Target::Object(o) => Some(Target::Player(self.controller(o))), Target::Player(_) => None },
+            };
+            let (Some(onto), Some(at), Some(ability)) = (onto, r.ctx.source, r.ctx.ability) else { continue };
+            let id = crate::operation::ReplacementId::from_ability(at, ability, 0);
+            if !out.iter().any(|(i, _)| *i == id) { out.push((id, onto)); }
         }
         out
     }

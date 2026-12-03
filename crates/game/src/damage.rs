@@ -822,6 +822,13 @@ pub enum DamageOption {
         source: ObjId,
     },
     Shield(crate::operation::ReplacementId),
+    /// All of this hit dealt to `onto` instead (614.9).
+    Redirect {
+        effect: crate::operation::ReplacementId,
+        hit: usize,
+        source: ObjId,
+        onto: Target,
+    },
     /// A permanent's own prevention of all the damage dealt to it at once, with what it
     /// does afterward (615.5): one application to every hit it is dealt.
     Absorb { effect: crate::operation::ReplacementId, on: Target },
@@ -839,6 +846,11 @@ impl DamageOption {
                 visit(*source);
             }
             Self::Shield(id) => visit(id.source),
+            Self::Redirect { effect, source, onto, .. } => {
+                visit(effect.source);
+                visit(*source);
+                crate::retention::Trace::trace(onto, visit);
+            }
             Self::Absorb { effect, .. } => visit(effect.source),
         }
     }
@@ -859,6 +871,8 @@ enum Edit {
     Shield(crate::operation::ReplacementId),
     /// Every hit to the recipient prevented, unless it can't be, and how much remembered.
     Absorb,
+    /// The hit dealt to another instead (614.9).
+    Redirect,
 }
 /// Validate before consuming a pending allocation (615.7).
 pub fn valid_allocation(total: u32, hits: &[ProposedHit], allocation: &[(usize, u32)]) -> bool {
@@ -995,7 +1009,11 @@ impl Proposals {
                     && h.amount > 0
                     && !h.prevented.contains(&DamageOption::Shield(id.clone()))
                     && effect.matches(game, h.source, h.to, self.combat)
-                    && !game.deals_unpreventable(h.source)
+                    // damage that can't be prevented can still be redirected (614.9, 615.12)
+                    && match effect.onto {
+                        Some(onto) => game.redirectable(h.to, onto),
+                        None => !game.deals_unpreventable(h.source),
+                    }
             })
             .map(|h| ProposedHit {
                 id: h.id,
@@ -1021,6 +1039,26 @@ impl Proposals {
                 }
             }
         }
+        // redirection is no prevention: it applies to damage that can't be prevented (614.9)
+        for hit in self.hits.iter().filter(|h| h.to == on && h.amount > 0) {
+            for effect in &game.prevention {
+                let Some(onto) = effect.onto else { continue };
+                if effect.remaining.is_none() && effect.matches(game, hit.source, hit.to, self.combat) && game.redirectable(hit.to, onto) {
+                    let offer = DamageOption::Redirect { effect: effect.id.clone(), hit: hit.id, source: hit.source, onto };
+                    if !hit.prevented.contains(&offer) {
+                        options.push((offer, Edit::Redirect));
+                    }
+                }
+            }
+            // a permanent's "all damage that would be dealt to you is dealt to … instead"
+            for (effect, onto) in game.static_redirects(hit.source, hit.to, self.combat) {
+                let offer = DamageOption::Redirect { effect, hit: hit.id, source: hit.source, onto };
+                if game.redirectable(hit.to, onto) && !hit.prevented.contains(&offer) {
+                    options.push((offer, Edit::Redirect));
+                }
+            }
+        }
+        self.shield_options(game, true, &mut options);
         if self.unpreventable || game.unpreventable() {
             return options;
         }
@@ -1039,7 +1077,7 @@ impl Proposals {
                 options.push((protection, Edit::All));
             }
             for effect in &game.prevention {
-                if effect.remaining.is_none()
+                if effect.remaining.is_none() && effect.onto.is_none()
                     && effect.matches(game, hit.source, hit.to, self.combat)
                 {
                     let offer = DamageOption::Prevention {
@@ -1060,8 +1098,14 @@ impl Proposals {
                 }
             }
         }
+        self.shield_options(game, false, &mut options);
+        options
+    }
+    /// The shields with some of their amount left that apply to the recipient's damage: the
+    /// redirecting ones, or the preventing ones.
+    fn shield_options(&self, game: &Game, redirecting: bool, options: &mut Vec<(DamageOption, Edit)>) {
         for effect in &game.prevention {
-            if let Some(remaining) = effect.remaining {
+            if let Some(remaining) = effect.remaining && effect.onto.is_some() == redirecting {
                 let used = self
                     .used
                     .iter()
@@ -1072,7 +1116,27 @@ impl Proposals {
                 }
             }
         }
-        options
+    }
+    /// This much of a hit is dealt to `onto` instead (614.9): the same source's damage, with
+    /// what was applied to it already, which is then the recipient's to apply effects to.
+    fn redirect(&mut self, hit: usize, amount: u32, onto: Target, applied: DamageOption) {
+        let at = self.hits.iter().position(|h| h.id == hit).expect("offered hit");
+        let h = &mut self.hits[at];
+        h.prevented.push(applied);
+        if amount == h.amount {
+            h.to = onto;
+        } else {
+            h.amount -= amount;
+            let mut moved = h.clone();
+            moved.id = self.hits.iter().map(|h| h.id).max().unwrap_or(0) + 1;
+            moved.to = onto;
+            moved.amount = amount;
+            self.hits.push(moved);
+        }
+        // its recipient's effects are offered it, after this recipient's
+        if !self.recipients[self.at + 1..].contains(&onto) {
+            self.recipients.push(onto);
+        }
     }
     fn touches(&self, game: &Game, offer: DamageOption, hit: usize) -> bool {
         match offer {
@@ -1081,10 +1145,12 @@ impl Proposals {
                 id == hit
             }
             DamageOption::Shield(id) => self.shield_hits(game, id).iter().any(|h| h.id == hit),
+            DamageOption::Redirect { hit: id, .. } => id == hit,
             DamageOption::Absorb { on, .. } => self.hits.iter().any(|h| h.id == hit && h.to == on && h.amount > 0),
         }
     }
-    fn allocate(&mut self, id: ReplacementId, hits: &[ProposedHit], allocation: &[(usize, u32)]) {
+    fn allocate(&mut self, game: &Game, id: ReplacementId, hits: &[ProposedHit], allocation: &[(usize, u32)]) {
+        let onto = game.prevention.iter().find(|e| e.id == id).and_then(|e| e.onto);
         let mut total = 0;
         for offered in hits {
             let amount = allocation
@@ -1092,9 +1158,15 @@ impl Proposals {
                 .find(|(hit, _)| *hit == offered.id)
                 .expect("validated allocation")
                 .1;
-            let hit = self.hits.iter_mut().find(|h| h.id == offered.id).unwrap();
-            hit.amount -= amount;
-            hit.prevented.push(DamageOption::Shield(id.clone()));
+            match onto {
+                // the next N of it is dealt to another instead (614.9)
+                Some(onto) if amount > 0 => self.redirect(offered.id, amount, onto, DamageOption::Shield(id.clone())),
+                _ => {
+                    let hit = self.hits.iter_mut().find(|h| h.id == offered.id).unwrap();
+                    if onto.is_none() { hit.amount -= amount; }
+                    hit.prevented.push(DamageOption::Shield(id.clone()));
+                }
+            }
             total += amount;
         }
         if let Some((_, used)) = self.used.iter_mut().find(|(shield, _)| *shield == id) {
@@ -1126,6 +1198,11 @@ impl Proposals {
                 let h = self.hits.iter_mut().find(|h| h.id == hit).unwrap();
                 h.amount = 0;
                 h.prevented.push(offer);
+            }
+            Edit::Redirect => {
+                let DamageOption::Redirect { hit, onto, .. } = offer else { unreachable!() };
+                let amount = self.hits.iter().find(|h| h.id == hit).expect("offered hit").amount;
+                self.redirect(hit, amount, onto, offer);
             }
             Edit::Absorb => {
                 let DamageOption::Absorb { effect, on } = offer else { unreachable!() };
@@ -1174,7 +1251,7 @@ impl Proposals {
                     unspent -= amount;
                     (h.id, amount)
                 }).collect();
-                self.allocate(id, &hits, &allocation);
+                self.allocate(game, id, &hits, &allocation);
             }
         }
         Ok(None)
@@ -1205,7 +1282,7 @@ impl Proposals {
                 matches!(e, Edit::All)
                     && !options.iter().any(|(other, _)| {
                         // a prevention that does something afterward is not harmless to skip
-                        matches!(other, DamageOption::Shield(_) | DamageOption::Absorb { .. })
+                        matches!(other, DamageOption::Shield(_) | DamageOption::Absorb { .. } | DamageOption::Redirect { .. })
                             && self.hits.iter().any(|h| {
                                 self.touches(game, o.clone(), h.id) && self.touches(game, other.clone(), h.id)
                             })
@@ -1326,7 +1403,7 @@ impl Proposals {
                         )
                     })
                     .collect();
-                self.allocate(shield.clone(), &hits, &allocation);
+                self.allocate(game, shield.clone(), &hits, &allocation);
                 self.choices.push(crate::state::PublicChoice::Prevention {
                     player,
                     on,

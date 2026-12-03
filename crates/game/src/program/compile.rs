@@ -1403,6 +1403,9 @@ enum TextStep<'a> { Reflexive(&'a Sentence, &'a [Sentence], Option<&'a ir::Event
     /// "The next time a red source of your choice would deal damage to you this turn,
     /// prevent that damage.": a prevention of one event's damage (609.7b, 615.7)
     NextTime(&'a ir::Selector, Option<&'a ir::Selector>, ir::event::DamageKind),
+    /// "The next 1 damage that would be dealt to target creature this turn is dealt to another
+    /// target creature instead.": a redirection of this turn's damage (614.9).
+    Redirect(&'a ir::Prevention, &'a ir::statics::Party),
     /// "If that creature would die this turn, exile it instead.": a replacement kept for the
     /// objects it names (614.1a).
     ExiledInstead(&'a Selector, crate::restrict::Exiled),
@@ -1904,6 +1907,10 @@ fn text_steps<'a>(effect: &'a Effect, support: &Support<'_>) -> Res<Vec<TextStep
             Sentence::Static(rule) if next_time_prevention(rule).is_some() => {
                 let (source, to, kind) = next_time_prevention(rule).expect("matched");
                 out.push(TextStep::NextTime(source, to, kind));
+            }
+            Sentence::Static(rule) if matches!(rule.as_ref(), ir::statics::Static::Redirect { .. }) => {
+                let ir::statics::Static::Redirect { damage, onto } = rule.as_ref() else { unreachable!("matched") };
+                out.push(TextStep::Redirect(damage, onto));
             }
             // "Then discard a card unless you attacked this turn.": the instruction is done
             // only if the condition doesn't hold as it is reached (608.2c)
@@ -2455,6 +2462,44 @@ impl Emit {
 }
 
 impl Emit {
+    /// What a resolving prevention or redirection is of (615.7, 614.9): the next N or all of the
+    /// damage, dealt to what `to` names, by what `by` names, and what a chosen source must still
+    /// be as the damage would be dealt (609.7b).
+    fn prevention(&mut self, p: &ir::Prevention, support: &Support<'_>, binder: &mut Binder)
+        -> Res<(Option<u32>, Vec<action::Operand>, Vec<action::Operand>, Option<expr::Set>)> {
+        let e = self;
+        let next = match &p.amount { ir::Prevented::Next(Amount::Const(n)) => Some(*n), ir::Prevented::All => None,
+            _ => return unsupported("prevention: fixed next-N or all") };
+        // a shield is of the one it is dealt to, as it begins: a target, this permanent or what
+        // it is attached to
+        if next.is_some() && (p.by.is_some() || !matches!(&p.to, Some(party) if matches!(party.items.as_slice(),
+            [ir::statics::Who::One(s)] if s.chooser.is_none() && s.random.is_none() && matches!(s.quant, Quant::Target(Count::Exactly(Amount::Const(1)))
+                | Quant::Definite(Ref::This | Ref::AttachedTo(ir::selector::Attachment::Enchanted | ir::selector::Attachment::Equipped)))))) {
+            return unsupported("prevention shield: of one target or this permanent, no source restriction");
+        }
+        let mut party = |party: &Option<ir::statics::Party>| -> Res<Vec<action::Operand>> {
+            let Some(party) = party else { return Ok(Vec::new()) };
+            if party.conj != ir::Conj::And && party.items.len()>1 { return unsupported("prevention: alternative parties"); }
+            party.items.iter().map(|who| match who {
+                ir::statics::Who::One(s) => e.operand(s,support,binder),
+                ir::statics::Who::Set(set) => Ok(action::Operand::All(expr::Set::compile_root(set,support,&mut binder.scope(support))?)),
+            }).collect()
+        };
+        if p.by.as_ref().is_some_and(|p|p.items.iter().any(|who|match who {
+            ir::statics::Who::One(s)=>kinds(&s.set).0,
+            ir::statics::Who::Set(set)=>kinds(set).0,
+        })) {return unsupported("prevention: damage sources cannot be players");}
+        if p.to==p.by && p.to.as_ref().is_some_and(|p|p.items.iter().any(|w|matches!(w,
+            ir::statics::Who::One(Selector{quant:Quant::Target(_),..})))) {
+            return unsupported("prevention: ambiguous target announcement in coupled to/by parties");
+        }
+        let to=party(&p.to)?; let by=party(&p.by)?;
+        let still = match p.by.as_ref().map(|p| p.items.as_slice()) {
+            Some([ir::statics::Who::One(source)]) => source_still(source, support, binder)?,
+            _ => None,
+        };
+        Ok((next, to, by, still))
+    }
     fn operand(&mut self, s: &Selector, support: &Support<'_>, binder: &mut Binder) -> Res<action::Operand> {
         self.operand_scoped(s, support, binder, false)
     }
@@ -3689,7 +3734,7 @@ impl TextStep<'_> {
     fn instructions(&self) -> (usize, usize) {
         let all = |rest: &Sentence, more: &[Sentence]| instructions(std::slice::from_ref(rest)) + instructions(more);
         match self {
-            TextStep::Act(..) | TextStep::Rule(_) | TextStep::CastRider(_) | TextStep::ExiledInstead(..) | TextStep::KeywordCost(..) | TextStep::NextTime(..) => (1, 0),
+            TextStep::Act(..) | TextStep::Rule(_) | TextStep::CastRider(_) | TextStep::ExiledInstead(..) | TextStep::KeywordCost(..) | TextStep::NextTime(..) | TextStep::Redirect(..) => (1, 0),
             TextStep::Alternative(clause) | TextStep::KeepRest(clause) => (1 + clause.rest.len(), 0),
             TextStep::SameWay(_, actions) => (2 * actions.len(), 0),
             TextStep::CardTypes(rest) | TextStep::CardPayments(_, rest) => (all(rest, &[]), 0),
@@ -4560,7 +4605,28 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 let to = match to { Some(to) => vec![e.operand(to, support, &mut binder)?], None => Vec::new() };
                 let by = vec![e.operand(source, support, &mut binder)?];
                 let still = source_still(source, support, &mut binder)?;
-                e.instrs.push(Instr::Action { action: action::Action::Prevent { to, by, to_or_by: false, kind, next: Some(u32::MAX), once: true, still }, created: None, attempt: None });
+                e.instrs.push(Instr::Action { action: action::Action::Prevent { to, by, to_or_by: false, kind, next: Some(u32::MAX), once: true, still, onto: None }, created: None, attempt: None });
+                e.end_act(false, None);
+                continue;
+            }
+            TextStep::Redirect(damage, onto) => {
+                // "Until end of turn, all damage that would be dealt to you …": this turn's
+                let this_turn = |d: &ir::effect::Duration| matches!(d, ir::effect::Duration::ThisTurn
+                    | ir::effect::Duration::Until(ir::event::Time { end: true, step: ir::event::Step::Turn, whose: ir::event::StepOwner::This }));
+                if !durations.iter().all(|d| this_turn(d)) || optional_groups != 0 { return unsupported("program: a redirection under a duration or an option"); }
+                if damage.this_turn.is_none() && durations.is_empty() { return unsupported("redirection: only of this turn's damage"); }
+                if damage.to_or_by { return unsupported("redirection: of damage dealt to or by"); }
+                // "… to target creature … is dealt to another target creature instead": another
+                // than the targets of this sentence
+                e.relative_targets = Some(e.targets.len());
+                let (next, to, by, still) = e.prevention(damage, support, &mut binder)?;
+                let [ir::statics::Who::One(one)] = onto.items.as_slice() else { return unsupported("redirection: onto more than one") };
+                if !matches!(one.quant, Quant::Target(Count::Exactly(Amount::Const(1))) | Quant::Definite(_)) || one.chooser.is_some() || one.random.is_some() {
+                    return unsupported("redirection: onto other than one object or player");
+                }
+                let onto = Some(e.operand(one, support, &mut binder)?);
+                e.relative_targets = None;
+                e.instrs.push(Instr::Action { action: action::Action::Prevent { to, by, to_or_by: false, kind: damage.kind, next, once: false, still, onto }, created: None, attempt: None });
                 e.end_act(false, None);
                 continue;
             }
@@ -6382,34 +6448,8 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     | ir::effect::Modifier::Duration(ir::effect::Duration::Until(ir::event::Time { end: true, step: ir::event::Step::Turn, whose: ir::event::StepOwner::This })))) {
                     return unsupported("prevention: only this-turn duration");
                 }
-                let next = match &p.amount { ir::Prevented::Next(Amount::Const(n)) => Some(*n), ir::Prevented::All => None,
-                    _ => return unsupported("prevention: fixed next-N or all") };
-                if next.is_some() && (p.by.is_some() || !matches!(&p.to, Some(party) if matches!(party.items.as_slice(),
-                    [ir::statics::Who::One(s)] if matches!(s.quant, Quant::Target(Count::Exactly(Amount::Const(1))))))) {
-                    return unsupported("prevention shield: one target, no source restriction");
-                }
-                let mut party = |party: &Option<ir::statics::Party>| -> Res<Vec<action::Operand>> {
-                    let Some(party) = party else { return Ok(Vec::new()) };
-                    if party.conj != ir::Conj::And && party.items.len()>1 { return unsupported("prevention: alternative parties"); }
-                    party.items.iter().map(|who| match who {
-                        ir::statics::Who::One(s) => e.operand(s,support,&mut binder),
-                        ir::statics::Who::Set(set) => Ok(action::Operand::All(expr::Set::compile_root(set,support,&mut binder.scope(support))?)),
-                    }).collect()
-                };
-                if p.by.as_ref().is_some_and(|p|p.items.iter().any(|who|match who {
-                    ir::statics::Who::One(s)=>kinds(&s.set).0,
-                    ir::statics::Who::Set(set)=>kinds(set).0,
-                })) {return unsupported("prevention: damage sources cannot be players");}
-                if p.to==p.by && p.to.as_ref().is_some_and(|p|p.items.iter().any(|w|matches!(w,
-                    ir::statics::Who::One(Selector{quant:Quant::Target(_),..})))) {
-                    return unsupported("prevention: ambiguous target announcement in coupled to/by parties");
-                }
-                let to=party(&p.to)?; let by=party(&p.by)?;
-                let still = match p.by.as_ref().map(|p| p.items.as_slice()) {
-                    Some([ir::statics::Who::One(source)]) => source_still(source, support, &mut binder)?,
-                    _ => None,
-                };
-                Some(action::Action::Prevent {to,by,to_or_by:p.to_or_by,kind:p.kind,next,once:false,still})
+                let (next, to, by, still) = e.prevention(p, support, &mut binder)?;
+                Some(action::Action::Prevent {to,by,to_or_by:p.to_or_by,kind:p.kind,next,once:false,still,onto:None})
             }
             Action::Regenerate(objects) => Some(action::Action::Regenerate { objects: e.objects(objects, support, &mut binder)? }),
             Action::Attach { what, to } => {

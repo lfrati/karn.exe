@@ -177,8 +177,9 @@ pub enum Action {
         defenders: Option<Defenders> },
     /// Turn-long damage prevention, evaluated once by its resolving occurrence.
     /// `once`: the next time, of all of one event's damage (609.7b); `still`: the properties a
-    /// chosen source must still have as the damage would be dealt (609.7b).
-    Prevent { to: Vec<Operand>, by: Vec<Operand>, to_or_by: bool, kind: ir::event::DamageKind, next: Option<u32>, once: bool, still: Option<expr::Set> },
+    /// chosen source must still have as the damage would be dealt (609.7b); `onto`: the one
+    /// object or player the damage is dealt to instead, a redirection (614.9).
+    Prevent { to: Vec<Operand>, by: Vec<Operand>, to_or_by: bool, kind: ir::event::DamageKind, next: Option<u32>, once: bool, still: Option<expr::Set>, onto: Option<Operand> },
     /// A regeneration shield for each permanent (701.19a).
     Regenerate { objects: Vec<Operand> },
     /// The permanents phase out (702.26b).
@@ -296,7 +297,7 @@ impl Action {
             Action::Attach { objects, to } => objects.iter().chain(std::iter::once(to)).collect(),
             Action::Pair { one, other } => vec![one, other],
             Action::Damage { source, hits, .. } => std::iter::once(source).chain(hits.iter().flat_map(|(to, _)| to)).collect(),
-            Action::Prevent { to, by, .. } => to.iter().chain(by).collect(),
+            Action::Prevent { to, by, onto, .. } => to.iter().chain(by).chain(onto).collect(),
             Action::Fight { one, other } => std::iter::once(one).chain(other).collect(),
             Action::RemoveCounters { from, .. } => vec![from],
             Action::MoveCounters { by, from, onto, .. } => vec![by, from, onto],
@@ -669,7 +670,7 @@ pub(super) fn evaluate(game: &Game, f: &Frame, action: &Action) -> crate::Res<pe
             };
             perform::Action::Damage(damage)
         }
-        Action::Prevent { to, by, to_or_by, kind, next, once, still } => {
+        Action::Prevent { to, by, to_or_by, kind, next, once, still, onto } => {
             fn affected(game: &Game, f: &Frame, op: &Operand) -> crate::statement::Affected {
                 match op {
                     Operand::All(set) => crate::statement::Affected::Compiled { set: set.clone(), locals: f.slots.clone() },
@@ -683,9 +684,18 @@ pub(super) fn evaluate(game: &Game, f: &Frame, action: &Action) -> crate::Res<pe
                 (Some(by), Some(set)) => Some(crate::statement::Affected::Both(vec![by, crate::statement::Affected::Compiled { set: set.clone(), locals: f.slots.clone() }])),
                 (by, _) => by,
             };
+            // the one it is dealt to instead, as the effect begins (614.9): with none, or more
+            // than one, it does nothing
+            let (to, onto) = match onto.as_ref().map(|op| found(game, f, op)) {
+                None => (to, None),
+                Some(onto) => match onto.as_slice() {
+                    [one] => (to, Some(*one)),
+                    _ => (Some(crate::statement::Affected::Things(Vec::new())), None),
+                },
+            };
             let effect = crate::prevention::Effect {
                 id: crate::operation::ReplacementId::from_ability(f.occurrence.expect("prevention requires a resolution occurrence"), f.ctx.ability.clone().expect("compiled prevention ability"), f.occurrence_base + f.pc),
-                ctx: f.ctx.clone(), to, by, to_or_by: *to_or_by, kind: *kind, remaining: *next, once: *once,
+                ctx: f.ctx.clone(), to, by, to_or_by: *to_or_by, kind: *kind, remaining: *next, once: *once, onto,
             };
             perform::Action::Prevent(effect)
         }
