@@ -55,8 +55,7 @@ fn r601_2b_eliminate_the_competition_sacrifices_x_and_destroys_x() {
     let mut t = board();
     let bears = t.find_in_battlefield("Grizzly Bears");
     let (giant, drake) = (t.find_in_battlefield("Hill Giant"), t.find_in_battlefield("Wind Drake"));
-    let refused = eliminate(vec![bears], vec![giant, drake], 2, &mut t);
-    cite!(["601.2h"]; assert!(refused.as_ref().is_err_and(|e| e.contains("exactly 2")), "{refused:?}"));
+    cite!(["601.2h"]; refused("exactly 2"): eliminate(vec![bears], vec![giant, drake], 2, &mut t));
 }
 
 // Rules: 107.3a, 601.2b, 601.2h
@@ -123,6 +122,5 @@ fn r601_2b_aether_tide_reads_one_x_for_mana_and_discards() {
     t.expect().rules(["107.3a", "601.2h"]).zone(0, Zone::Graveyard, &["Grizzly Bears", "Aether Tide"]).zone(1, Zone::Hand, &["Hill Giant"]).check();
 
     let mut t = board();
-    let refused = cast(&mut t, "Shock");
-    cite!(["601.2h"]; assert!(refused.as_ref().is_err_and(|e| e.contains("Shock is not what that cost asks for")), "{refused:?}"));
+    cite!(["601.2h"]; refused("Shock is not what that cost asks for"): cast(&mut t, "Shock"));
 }

@@ -120,7 +120,7 @@ fn r701_71a_printed_loyalty_abilities_resolve_and_share_turn_quota() {
             cite!(["701.71a","121.1"];assert!(g.players[0].hand.iter().any(|id|g.obj(*id).card==Some(1))));
             assert_eq!(loyalty(&g,token),2);
         }
-        cite!(["606.3"];assert!(g.act(0,Move::Activate{source:token,ability:0,targets:vec![],paying:vec![]}).unwrap_err().contains("already been activated")));
+        cite!(["606.3"];refused("already been activated"): g.act(0,Move::Activate{source:token,ability:0,targets:vec![],paying:vec![]}));
     }
 }
 

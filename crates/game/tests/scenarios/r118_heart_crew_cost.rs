@@ -1,5 +1,5 @@
 //! Heart's static permission replaces its Crew cost; counter removal is not a loyalty ability.
-use crate::support::{cite, oracle, paid};
+use crate::support::{cite, oracle, paid, refused};
 use game::{Event, Game, Move, ObjId, Target, Zone};
 use ir::CardType;
 
@@ -113,7 +113,7 @@ fn r118_3_invalid_holders_branch_and_resource_counts_leave_the_whole_proposal_un
     }
     let before = format!("{g:?}");
     let action = Move::Activate { source: heart, ability: crew_index(&g, heart), targets: vec![], paying: vec![vec![jace]] };
-    assert!(g.act(0, action).unwrap_err().to_string().contains("alternative"));
+    refused(g.act(0, action).map_err(|e| e.to_string()), "alternative");
     assert_eq!(format!("{g:?}"), before);
 }
 

@@ -144,6 +144,57 @@ class RuleEvidenceTests(unittest.TestCase):
         self.assertIn("refusal_controls.rs:2: assertion uses is_err()", output.getvalue())
         self.assertIn("0 sites; 1 problems", output.getvalue())
 
+    def test_refusal_guard_rejects_presence_and_substring_checks_in_test_trees(self):
+        path = ev.ROOT / "crates/game/tests/presence.rs"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('''fn rejected() {
+    assert!(action().is_err_and(|e| e.contains("wrong player")));
+    cite!(["117.1"]; assert!(action().unwrap_err().contains("wrong player")));
+    assert!(action().unwrap_err().to_string().starts_with("wrong"));
+    assert!(action().err().unwrap().ends_with("player"));
+    assert!(action().err().is_some());
+    assert!(!action().is_ok());
+    assert!(matches!(action(), Err(_)));
+    assert!(matches!(action(), Err(..)));
+    assert!(matches!(action(), Err(e) if e.contains("wrong player")));
+    assert!(action().expect_err("must refuse").contains("wrong player"), "diagnostic");
+}
+''')
+        problems = ev.refusal_assertion_problems([path])
+        self.assertEqual([p.split(":")[1] for p in problems], [str(n) for n in range(2, 12)])
+        self.assertIn("is_err_and(..)", problems[0])
+        self.assertIn("a substring of the error", problems[1])
+        self.assertIn("err().is_some()", problems[4])
+        self.assertIn("!is_ok()", problems[5])
+        self.assertIn("matches!(.., Err(_))", problems[6])
+        self.assertIn("a substring of the error in matches!", problems[8])
+
+    def test_refusal_guard_still_allows_exact_and_matched_errors_and_src_messages(self):
+        path = ev.ROOT / "crates/game/tests/allowed.rs"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('''fn allowed() {
+    assert_eq!(action().unwrap_err(), "wrong player");
+    assert!(matches!(action(), Err(Refused::WrongPlayer)));
+    assert!(matches!(action(), Err(e) if e == "wrong player"));
+    assert!(action().is_ok());
+    assert!(names.contains("wrong player"), "{:?}", action().unwrap_err().contains("x"));
+    assert_eq!(check(&card).err().map(|u| u.0), None);
+    if action().unwrap_err().contains("wrong") { rollback(); }
+    cite!(["117.1"]; refused("wrong player"): action());
+}
+''')
+        self.assertEqual(ev.refusal_assertion_problems([path]), [])
+        src = ev.ROOT / "crates/game/src/server.rs"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text('''#[cfg(test)] mod tests {
+    #[test] fn messages() {
+        assert!(send(request).unwrap_err().contains("stale session"));
+        assert!(send(request).is_err());
+    }
+}
+''')
+        self.assertEqual([p.split(":")[1] for p in ev.refusal_assertion_problems([src])], ["4"])
+
     def test_a_rule_number_may_end_in_two_letters(self):
         # 704.5aa follows 704.5z in the pinned rulebook
         self.assertTrue(ev.RULE_ID.fullmatch("704.5aa"))

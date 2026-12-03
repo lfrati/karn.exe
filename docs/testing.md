@@ -42,8 +42,12 @@ rule decides (card text, a ruling, admission, protocol, an implementation contra
 `// Uncited (<kind>): <reason>`. `uv run scripts/rules.py --check` verifies the citations
 without running the tests: it rejects one that is not a complete rule number of the pinned
 rulebook, one in a `#[should_panic]` test or a `macro_rules!` body, and `.is_err()` as an
-assertion operand. A refusal test passes only for the intended refusal: it names the reason or
-asserts the exact error, and satisfies every other precondition of the action. Debug builds also
+assertion operand. In the test trees, refusals are asserted with `refused(reason)` only (through
+`cite!` where a rule is cited): an assertion of `is_err_and(..)`, `err().is_some()`, `!is_ok()`,
+`matches!(.., Err(_))` or a substring of the error (`unwrap_err().contains(..)`) is rejected
+too, while an exact comparison or an explicit match on the error is allowed. A refusal test
+passes only for the intended refusal: it names the reason or asserts the exact error, and
+satisfies every other precondition of the action. Debug builds also
 compare the game after a refused action with the game before it and panic on a difference.
 
 **The harness** (`crates/game/tests/support/`) is ordinary Rust, with no scenario language;

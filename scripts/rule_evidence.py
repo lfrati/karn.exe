@@ -279,6 +279,25 @@ def uncited_asserts(source: Source, cited: list[tuple[int, int]]) -> list[dict]:
     return out
 
 
+# What an assertion's operand may not check of an error: that there is one, anywhere; and in
+# the test trees, where `refused(reason)` is (crates/*/tests), also that its text contains,
+# starts or ends with something, which is what refused does, said one way. An exact comparison
+# (`assert_eq!(r.unwrap_err(), "reason")`) or an explicit match on the error is allowed. Inline
+# unit tests in crates/*/src have no refused: their substring checks of server, audit and
+# setup messages stay.
+_SUBSTRING = r"\.\s*(?:contains|starts_with|ends_with)\s*\("
+ERROR_PRESENCE = [
+    (r"\.\s*is_err\s*\(\s*\)", "is_err()"),
+    (r"\.\s*is_err_and\s*\(", "is_err_and(..)"),
+    (r"\.\s*err\s*\(\s*\)\s*\.\s*is_some\s*\(\s*\)", "err().is_some()"),
+    (r"^\s*!\s*[^,]*\.\s*is_ok\s*\(\s*\)\s*$", "!is_ok()"),
+    (r"\.\s*(?:unwrap_err|expect_err|err)\s*\([^()]*\)(?:\s*\.\s*(?:unwrap|to_string|as_str|as_ref|as_deref)\s*\(\s*\))*\s*"
+     + _SUBSTRING, "a substring of the error"),
+    (r"\bmatches\s*!\s*\([^;]*\bErr\s*\(\s*(?:_|\.\.)\s*\)", "matches!(.., Err(_))"),
+    (r"\bmatches\s*!\s*\([^;]*\bErr\s*\([^()]*\)\s*if\b[^;]*" + _SUBSTRING, "a substring of the error in matches!"),
+]
+
+
 def refusal_assertion_problems(paths: list[Path] | None = None) -> list[str]:
     """Reject error-presence assertions, including uncited tests and inline unit tests.
 
@@ -293,9 +312,12 @@ def refusal_assertion_problems(paths: list[Path] | None = None) -> list[str]:
             end = closing(masked, match.end() - 1)
             operands = split_top(masked, match.end(), end - 1, turbofish=True)
             count = 2 if match[0].split("!")[0].strip().endswith(("_eq", "_ne")) else 1
-            if any(re.search(r"\.\s*is_err\s*\(\s*\)", masked[a:b]) for a, b in operands[:count]):
+            patterns = ERROR_PRESENCE if "tests" in path.relative_to(ROOT).parts else ERROR_PRESENCE[:1]
+            found = next((what for a, b in operands[:count] for pattern, what in patterns
+                          if re.search(pattern, masked[a:b])), None)
+            if found:
                 line = masked.count("\n", 0, match.start()) + 1
-                problems.append(f"{path.relative_to(ROOT)}:{line}: assertion uses is_err() without "
+                problems.append(f"{path.relative_to(ROOT)}:{line}: assertion uses {found} without "
                                 "authenticating the error; use refused(reason) or assert the expected error")
     return problems
 

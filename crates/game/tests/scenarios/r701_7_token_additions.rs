@@ -1,5 +1,5 @@
 //! Append-one token creation and ordinary Case solving: pinned Quina/Helm rulings and CR 719.3.
-use crate::support::cite;
+use crate::support::{cite, refused};
 use game::{CardDef,Game,Move,ObjId,Target,Zone};
 use game::state::{Answer,Choice,Decision};
 
@@ -154,7 +154,7 @@ fn r107_1b_append_overflow_and_heterogeneous_instruction_refusal_restore_resolut
         let card=g.put(0,1,Zone::Hand);g.act(0,Move::Cast {card,targets:vec![]}).unwrap();g.act(0,Move::Pass).unwrap();
         let before=format!("{g:?}");
         // Uncited (support contract): refuse this named unimplemented heterogeneous boundary.
-        assert!(g.act(1,Move::Pass).unwrap_err().contains(reason));
+        refused(g.act(1,Move::Pass), reason);
         cite!(["107.1b","701.7b","614.6"];assert_eq!(format!("{g:?}"),before));
         cite!(["701.7b"];assert!(tokens(&g).is_empty()));
     }

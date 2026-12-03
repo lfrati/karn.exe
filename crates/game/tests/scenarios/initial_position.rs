@@ -1,5 +1,5 @@
 //! Initial states are settled fixture premises, not synthetic entry or turn events.
-use crate::support::cite;
+use crate::support::{cite, refused};
 use game::{CardDef, Game, Zone};
 use ir::Part;
 
@@ -183,7 +183,7 @@ fn r613_7_unrepresented_initial_static_timestamps_are_refused() {
     let lord=CardDef::new("Lord","{1}{G}","Creature","Other creatures you control get +1/+1.",Some((1,1))).unwrap();
     let mut g=Game::new(vec![lord],2,20);
     let permanent=g.put(0,0,Zone::Battlefield);
-    cite!(["613.7"]; assert!(g.settle_initial_position(3,Part::PrecombatMain,0,0,0,&[(permanent,0,false)]).unwrap_err().contains("unsupported static")));
+    cite!(["613.7"]; refused("unsupported static"): g.settle_initial_position(3,Part::PrecombatMain,0,0,0,&[(permanent,0,false)]));
 }
 
 #[test]
@@ -196,8 +196,7 @@ fn r709_5c_initial_room_and_face_designations_are_not_inferred() {
     for def in [room,transforming] {
         let mut g=Game::new(vec![def],2,20);
         let permanent=g.put(0,0,Zone::Battlefield);
-        cite!(["709.5c", "712.8a"]; assert!(g.settle_initial_position(3,Part::PrecombatMain,0,0,0,&[(permanent,0,false)])
-            .unwrap_err().contains("unsupported face/unlocked")));
+        cite!(["709.5c", "712.8a"]; refused("unsupported face/unlocked"): g.settle_initial_position(3,Part::PrecombatMain,0,0,0,&[(permanent,0,false)]));
     }
 }
 
@@ -210,7 +209,7 @@ fn r607_2a_initial_link_names_exact_producer_and_exiled_incarnations_without_eve
     let first=g.put(0,0,Zone::Battlefield);
     let second=g.put(0,0,Zone::Battlefield);
     let exiled=g.put(1,1,Zone::Exile);
-    assert!(g.set_initial_linked_exile(first,2,exiled).unwrap_err().contains("not a printed linked writer"));
+    refused(g.set_initial_linked_exile(first,2,exiled), "not a printed linked writer");
     g.set_initial_linked_exile(second,1,exiled).unwrap();
     g.settle_initial_position(3,Part::PrecombatMain,0,0,0,&[(first,0,false),(second,0,false)]).unwrap();
     let audit=g.audit_game_objects();
@@ -220,7 +219,7 @@ fn r607_2a_initial_link_names_exact_producer_and_exiled_incarnations_without_eve
     cite!(["603.2"]; assert!(g.stack.is_empty()));
     assert_eq!(g.exile,vec![exiled]);
     assert!(g.audit_initial_history().is_ok());
-    assert!(g.set_initial_linked_exile(first,1,exiled).unwrap_err().contains("endpoints"));
+    refused(g.set_initial_linked_exile(first,1,exiled), "endpoints");
 }
 
 #[test]
@@ -255,7 +254,7 @@ fn r110_2_r602_2b_initial_shield_recipient_uses_declared_controller_not_owner() 
     let mut g=Game::new(vec![ward,turtle],2,20);
     let source=g.put(0,0,Zone::Battlefield);
     let recipient=g.put(1,1,Zone::Battlefield);
-    assert!(g.set_initial_prevention(source,1,0,game::Target::Object(recipient),2).unwrap_err().contains("illegal target"));
+    refused(g.set_initial_prevention(source,1,0,game::Target::Object(recipient),2), "illegal target");
     g.settle_initial_position(3,Part::PrecombatMain,0,0,0,&[(source,0,false),(recipient,0,false)]).unwrap();
     cite!(["110.2", "602.2b", "601.2c"]; assert!(g.set_initial_prevention(source,1,0,game::Target::Object(recipient),2).is_ok()));
     assert_eq!(g.get_object(recipient).unwrap().owner,1);
@@ -275,7 +274,7 @@ fn r122_1a_r704_5g_initial_counters_and_damage_are_checked_at_settled_priority()
             cite!(["122.1a"]; assert!(result.is_ok()));
             assert_eq!(g.audit_game_objects()["objects"][turtle.0.to_string()]["properties"]["toughness"],6);
         } else {
-            cite!(["117.5", "704.5g"]; assert!(result.unwrap_err().contains("not settled")));
+            cite!(["117.5", "704.5g"]; refused("not settled"): result);
         }
     }
 }

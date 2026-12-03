@@ -37,7 +37,7 @@ fn r601_2c_native_announcement_refusals_are_transactional_and_offers_are_jointly
         (vec![vec![a.into(), land.into()]], "illegal target"), (vec![vec![a.into(), Target::Player(1)]], "illegal target"),
         (vec![vec![a.into()], vec![b.into()]], "target group")] {
         let before = format!("{g:?}");
-        cite!(["115.1a", "115.3", "601.2c"]; assert!(g.act(0, Move::Cast { card, targets }).unwrap_err().contains(reason)));
+        cite!(["115.1a", "115.3", "601.2c"]; refused(reason): g.act(0, Move::Cast { card, targets }));
         // Uncited (transaction contract): includes pools, zones, priority and events.
         assert_eq!(format!("{g:?}"), before);
     }

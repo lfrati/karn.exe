@@ -1,5 +1,5 @@
 //! Native supported fixed-card partition adjacent to proposed variable-X partition.
-use crate::support::{cite, paid};
+use crate::support::{cite, paid, refused};
 use game::{CardDef, Game, Move, Zone};
 use game::state::{Answer, Choice, Decision};
 
@@ -84,7 +84,7 @@ fn native_stargaze_admits_variable_partition_and_refuses_overflow_before_payment
         let result = g.act(0, Move::Paying(spending, Box::new(Move::WithX(x, Box::new(Move::Cast { card: spell, targets: vec![] })))));
         // Uncited (engine boundary): representation refusal, not a rule prohibition.
         if x == 2_147_483_648 {
-            assert!(result.unwrap_err().contains("numerical range"));
+            refused(result, "numerical range");
             assert_eq!(format!("{g:?}"), before);
             assert!(g.observations(0).is_empty() && g.observations(1).is_empty());
         } else {

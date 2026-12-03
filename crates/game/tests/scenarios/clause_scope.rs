@@ -219,7 +219,7 @@ fn r107_3c_cross_branch_first_definitions_are_explicitly_refused() {
         // The later consumer runs even if the earlier branch does not. The current
         // retained value has no branch-aware initialization, so admission must refuse.
         cite!(["107.3c", "608.2c", "608.2d"]; case: text.to_owned();
-            assert!(check(&CardDef::new("Witness", "{0}", "Sorcery", text, None).unwrap_or_else(|e| panic!("{text}: {e:?}"))).is_err_and(|e| e.0.contains("first definition may be skipped")), "{text}"));
+            refused("first definition may be skipped"): check(&CardDef::new("Witness", "{0}", "Sorcery", text, None).unwrap_or_else(|e| panic!("{text}: {e:?}"))).map_err(|e| e.0));
     }
 }
 

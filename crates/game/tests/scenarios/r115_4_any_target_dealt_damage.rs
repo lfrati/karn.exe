@@ -45,13 +45,13 @@ fn r115_4_needle_drop_targets_a_player_dealt_damage_this_turn() {
     mana(&mut g);
     let needle = g.put(0, NEEDLE, Zone::Hand);
     for target in [Target::Player(1), Target::Object(giant)] {
-        cite!(["115.4", "601.2c"]; assert!(g.act(0, paid("R", Move::Cast { card: needle, targets: vec![vec![target]] })).unwrap_err().contains("illegal target")));
+        cite!(["115.4", "601.2c"]; refused("illegal target"): g.act(0, paid("R", Move::Cast { card: needle, targets: vec![vec![target]] })));
     }
     let shock = g.put(0, SHOCK, Zone::Hand);
     g.act(0, paid("R", Move::Cast { card: shock, targets: vec![vec![Target::Player(1)]] })).unwrap();
     resolve(&mut g);
     cite!(["120.3a"]; assert_eq!(g.players[1].life, 18));
-    cite!(["115.4", "601.2c"]; assert!(g.act(0, paid("R", Move::Cast { card: needle, targets: vec![vec![Target::Object(giant)]] })).unwrap_err().contains("illegal target"), "the Giant was dealt no damage"));
+    cite!(["115.4", "601.2c"]; refused("illegal target"): g.act(0, paid("R", Move::Cast { card: needle, targets: vec![vec![Target::Object(giant)]] })));
     let hand = g.players[0].hand.len();
     g.act(0, paid("R", Move::Cast { card: needle, targets: vec![vec![Target::Player(1)]] })).unwrap();
     resolve(&mut g);

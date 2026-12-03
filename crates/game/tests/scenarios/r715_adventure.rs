@@ -1,5 +1,5 @@
 //! Alternative characteristics and the resolving Adventure's scoped permission (715).
-use crate::support::{cite, paid};
+use crate::support::{cite, paid, refused};
 use game::card::CastAs;
 use game::{CardDef, Game, Move, ObjId, Target, Zone};
 fn adventurer(text: &str) -> CardDef {
@@ -251,7 +251,7 @@ fn r720_3d_omen_is_not_an_adventure_despite_sharing_the_corpus_layout() {
             .unwrap();
     assert!(game::play::check(&omen).unwrap_err().0.contains("720.3d"));
     let normal = CardDef::new("Dragon", "{4}{G}{G}", "Creature — Dragon", "Flying", Some((6, 7))).unwrap();
-    assert!(CardDef::adventurer(normal, omen).unwrap_err().contains("720.2"));
+    refused(CardDef::adventurer(normal, omen), "720.2");
 }
 
 #[test]
