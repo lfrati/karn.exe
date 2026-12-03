@@ -62,8 +62,12 @@ For each target:
 3. Test it on real cards, with expectations from their Oracle text and the rules.
 4. Run the blocker report against the snapshot taken before the change. `newly_admitted` is
    what was gained; `no_longer_admitted` should be empty.
-5. Rebase on `origin/main`, run `make check` and push to `main`. One commit per target, with
-   the cards that now run in its message.
+5. Commit on your lane branch: one commit per target, with the cards that now run in its
+   message. Validate it with `uv run scripts/rules.py --check`, the rules modules you touched
+   and the blocker compare of step 4; run the whole rules binary only for a change to shared
+   or wide code, or one that lifts a refusal older tests may assert. The orchestrator
+   cherry-picks the lanes' commits, runs the one grouped `make check` and pushes. If you
+   work alone, with no orchestrator, rebase on `origin/main`, run `make check` once and push.
 
 A target that has not moved a card after two real attempts is skipped: add a line under the
 lane's *Skipped* saying what it needs, and take the next one.
@@ -72,9 +76,10 @@ lane's *Skipped* saying what it needs, and take the next one.
 uv run scripts/blocker_report.py --out .cache/before                       # before a target, about 30 s
 uv run scripts/blocker_report.py --out .cache/after --compare .cache/before/admission.jsonl
 cat .cache/after/admission-compare.json                                    # newly_admitted, no_longer_admitted
-~/git/karn-wt/bin/slot make check                                          # builds and tests go through slot
-git fetch origin && git rebase origin/main                                 # then make check again if main moved
-git push origin HEAD:main
+uv run scripts/rules.py --check                                            # a few seconds; must say 0 problems
+~/git/karn-wt/bin/slot cargo test --locked -p game --test rules scenarios::<module>::   # builds and tests go through slot
+git fetch origin && git rebase origin/main                                 # between targets
+~/git/karn-wt/bin/slot make check && git push origin HEAD:main            # only when you work alone
 ```
 
 A wrong-play defect met on the way is fixed if it is small. Otherwise it gets an issue with a
@@ -298,7 +303,7 @@ triggers on a relative turn or a recurring step (40 cards), keywords granted by 
 Read each mechanism in the pinned Ironsmith checkout before designing it, then build the
 missing capability named in the skip notes. The two-attempt skip rule does not apply:
 stay with each mechanism until actual Oracle cards run with tested behavior. Publish useful
-steps that pass `make check`, continuing immediately after a structural step while its cards
+steps that pass their focused tests, continuing immediately after a structural step while its cards
 remain refused. Continue until the user explicitly stops the builders.
 
 *Skipped:*
