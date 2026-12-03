@@ -5000,7 +5000,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             let duration = change::Duration::compile(&duration_mods(clause, act, &durations))?;
             let turn = match duration {
                 change::Duration::Turn => true, change::Duration::Forever => false,
-                change::Duration::SourceControlled | change::Duration::SourcePresent => return unsupported("resolved copy: conditional duration"),
+                change::Duration::SourceControlled | change::Duration::SourcePresent | change::Duration::UntilYourNextTurn => return unsupported("resolved copy: conditional duration"),
             };
             e.instrs.push(Instr::Copy { objects, from, turn });
             e.end_act(false, optional_branch);

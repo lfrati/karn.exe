@@ -319,6 +319,9 @@ pub enum Lifetime {
     Controlled { source: ObjId, player: crate::PlayerId },
     /// Remains on the battlefield, regardless of later controller (611.2b).
     SourcePresent { source: ObjId },
+    /// "Until your next turn": over as that player's next turn begins, or would have begun
+    /// once they have left the game (611.2b, 800.4m).
+    UntilNextTurnOf(crate::PlayerId),
 }
 impl Lifetime {
     pub(crate) fn holds(self, game: &Game) -> bool {

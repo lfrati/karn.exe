@@ -1007,6 +1007,9 @@ impl Game {
     /// when they have left the game, it would have begun (800.4m).
     pub(crate) fn end_until_next_turn_of(&mut self, player: crate::PlayerId) {
         self.lasting.retain(|l| l.lifetime != Lifetime::UntilYourNextTurn || l.ctx.controller != player);
+        if self.continuous.iter().any(|c| c.lifetime == crate::layers::Lifetime::UntilNextTurnOf(player)) {
+            self.continuous.retain(|c| c.lifetime != crate::layers::Lifetime::UntilNextTurnOf(player));
+        }
         self.delayed.retain(|d| (d.lasts, d.controller) != (crate::state::Lasts::UntilYourNextTurn, player));
     }
 

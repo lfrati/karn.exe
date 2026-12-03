@@ -217,7 +217,7 @@ mod tests;
 
 /// The supported durations of a resolving characteristic effect (611.2a–b).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Duration { Forever, Turn, SourceControlled, SourcePresent }
+pub enum Duration { Forever, Turn, SourceControlled, SourcePresent, UntilYourNextTurn }
 impl Duration {
     pub(crate) fn compile(mods: &[ir::effect::Modifier]) -> Res<Self> {
         use ir::{Condition, Quant, Ref};
@@ -238,6 +238,11 @@ impl Duration {
             }
             return unsupported("continuous duration: requires control or battlefield presence of this source");
         }
+        // "until your next turn": until the controller's next turn begins (611.2b)
+        if let [D::Until(ir::event::Time { end: false, step: ir::event::Step::Turn, whose: ir::event::StepOwner::Player { who, next: true } })] = stated.as_slice()
+            && crate::select::is_you(who) {
+            return Ok(Self::UntilYourNextTurn);
+        }
         Ok(if crate::layers::lasts(&[mods])? { Self::Turn } else { Self::Forever })
     }
     pub(crate) fn evaluate(self, ctx: &Ctx) -> crate::layers::Lifetime {
@@ -246,6 +251,7 @@ impl Duration {
             Self::Turn => crate::layers::Lifetime::Turn,
             Self::SourceControlled => crate::layers::Lifetime::Controlled { source: ctx.object_source(), player: ctx.controller },
             Self::SourcePresent => crate::layers::Lifetime::SourcePresent { source: ctx.object_source() },
+            Self::UntilYourNextTurn => crate::layers::Lifetime::UntilNextTurnOf(ctx.controller),
         }
     }
 }

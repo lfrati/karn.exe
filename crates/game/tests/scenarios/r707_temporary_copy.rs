@@ -155,7 +155,7 @@ fn r707_resolved_copy_admission_refuses_unimplemented_semantics() {
         "Target creature card in your graveyard becomes a copy of target creature until end of turn.",
     ] {
         let d=CardDef::new("Unsupported","{0}","Instant",text,None).unwrap();
-        let reason=if text.ends_with("until your next turn.") {"a duration: Until"}
+        let reason=if text.ends_with("until your next turn.") {"resolved copy: conditional duration"}
             else if text.contains("except") {"modifier: Except of Becomes"}
             else if text.contains("as long as") {"resolved copy: conditional duration"}
             else if text.starts_with("Target creature card") {"resolved copy: battlefield permanent subjects"}
