@@ -258,6 +258,7 @@ pub(crate) fn facts(game: &Game, e: &Event) -> Vec<Fact> {
         ],
         Event::LandPlayed { land, by } => vec![Fact::new(Verb::Play, Some(P(*by)), what(O(*land)))],
         Event::Discarded { player, card, .. } => vec![Fact::new(Verb::Discard, Some(P(*player)), what(O(*card)))],
+        Event::Cycled { player, card } => vec![Fact::new(Verb::Cycle, Some(P(*player)), what(O(*card)))],
         // what was sacrificed is described as it last was on the battlefield (603.10a)
         Event::Sacrificed { player, object } => {
             vec![Fact { was: Some(*object), ..Fact::new(Verb::Sacrifice, Some(P(*player)), what(O(*object))) }]
@@ -318,7 +319,7 @@ pub(crate) fn always_named(verb: Verb) -> &'static [(Option<Role>, bool)] {
     const DOER: Option<Role> = None;
     const WHAT: Option<Role> = Some(Role::What);
     match verb {
-        Verb::Draw | Verb::Mill | Verb::Discard | Verb::Sacrifice | Verb::Cast | Verb::Copy | Verb::Play | Verb::Create | Verb::TapForMana => &[(DOER, true), (WHAT, false)],
+        Verb::Draw | Verb::Mill | Verb::Discard | Verb::Cycle | Verb::Sacrifice | Verb::Cast | Verb::Copy | Verb::Play | Verb::Create | Verb::TapForMana => &[(DOER, true), (WHAT, false)],
         Verb::Enter | Verb::Die | Verb::LeaveBattlefield => &[(WHAT, false), (Some(Role::Under), true)],
         Verb::Destroy | Verb::Exile | Verb::Tap | Verb::Untap | Verb::Transform => &[(WHAT, false)],
         Verb::GainLife | Verb::LoseLife | Verb::Scry | Verb::Surveil | Verb::Shuffle | Verb::Discover | Verb::CollectEvidence | Verb::CommitCrime => &[(DOER, true)],
@@ -368,6 +369,7 @@ const WATCHED: &[Verb] = &[
     Verb::Copy,
     Verb::Play,
     Verb::Discard,
+    Verb::Cycle,
     Verb::Sacrifice,
     Verb::Attack,
     Verb::Block,
@@ -542,7 +544,8 @@ enum Attacking {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ZoneChange {
-    IntoGraveyard { owner: Noun, battlefield: bool },
+    /// `from`: the zone it left, when said; from the battlefield it looks back (603.10a).
+    IntoGraveyard { owner: Noun, from: Option<Zone> },
     /// "is put into exile", said of a permanent: from the battlefield.
     IntoExile,
     Leaves { from: Zone, owner: Option<Noun> },
@@ -579,7 +582,8 @@ impl Action {
     fn compile(a: &EventAction, subject_named: bool, support: &Support<'_>) -> Res<Action> {
         let Some((verb, subject)) = a.reading() else { return unsupported(format!("trigger: {}", name(a))) };
         let zone_change = match a {
-            EventAction::PutIntoGraveyard { into, from: from @ (None | Some(ir::Zone::Battlefield)) } => Some(ZoneChange::IntoGraveyard { owner: Noun::compile(into, support)?, battlefield: from.is_some() }),
+            EventAction::PutIntoGraveyard { into, from: from @ (None | Some(ir::Zone::Battlefield | ir::Zone::Library)) } => Some(ZoneChange::IntoGraveyard { owner: Noun::compile(into, support)?,
+                from: from.map(|z| if z == ir::Zone::Library { Zone::Library } else { Zone::Battlefield }) }),
             EventAction::LeavesZone { zone } if zone.zone() == Some(ir::Zone::Graveyard) && zone.slice.is_none() =>
                 Some(ZoneChange::Leaves { from: Zone::Graveyard, owner: zone.owner.as_deref().map(|s| Noun::compile(s, support)).transpose()? }),
             _ if into_exile(a) => Some(ZoneChange::IntoExile),
@@ -653,8 +657,8 @@ impl Action {
             if f.role(Role::Of) != owner { return None; }
         }
         match &self.zone_change {
-            Some(ZoneChange::IntoGraveyard { owner, battlefield }) if f.zones.is_none_or(|(from,to)| to != Zone::Graveyard || *battlefield && from != Zone::Battlefield)
-                || f.was.is_some() != *battlefield || !owner.is(game, ctx, f.role(Role::To)?) => return None,
+            Some(ZoneChange::IntoGraveyard { owner, from: said }) if f.zones.is_none_or(|(from,to)| to != Zone::Graveyard || said.is_some_and(|said| from != said))
+                || f.was.is_some() != (*said == Some(Zone::Battlefield)) || !owner.is(game, ctx, f.role(Role::To)?) => return None,
             Some(ZoneChange::IntoExile) if f.zones != Some((Zone::Battlefield, Zone::Exile)) => return None,
             Some(ZoneChange::Leaves { from, owner }) if f.zones.is_none_or(|(zone, _)| zone != *from)
                 || owner.as_ref().is_some_and(|owner| f.role(Role::From).is_none_or(|p| !owner.is(game, ctx, p))) => return None,
@@ -731,6 +735,13 @@ impl Action {
 /// naming what took part in its event ([`crate::program::input`]) share this.
 pub(crate) fn said(p: &EventPattern) -> Vec<EventAction> {
     let mut actions = p.actions.clone();
+    // "whenever you cycle or discard a card" triggers once for a card cycled (702.29d): to
+    // cycle a card is to discard it (702.29c), so the discard is what it watches for
+    let discards = |cycle: &ir::event::Deed| actions.iter().any(|a| matches!(a, EventAction::Deed(d)
+        if d.verb == Verb::Discard && d.passive == cycle.passive && d.args == cycle.args));
+    let cycled: Vec<bool> = actions.iter().map(|a| matches!(a, EventAction::Deed(d) if d.verb == Verb::Cycle && discards(d))).collect();
+    let mut at = 0;
+    actions.retain(|_| { at += 1; !cycled[at - 1] });
     for at in 1..actions.len() {
         if let EventAction::BecomesBlocked { by, except: false } = &actions[at]
             && let [by] = by.as_slice()
@@ -1724,6 +1735,10 @@ impl Game {
                 // Self-cast abilities function on this spell, not on the battlefield
                 // (113.6k). The event supplies it; no all-stack scan is needed.
                 if let Event::Cast { spell, .. } = e { sources.push(*spell); }
+                // a card put into a graveyard sees its own arrival there: "when this card is put
+                // into your graveyard from your library" functions in that graveyard (113.6k)
+                if let (Some((_, Zone::Graveyard)), None, Some(Target::Object(now))) = (fact.zones, fact.was, fact.role(Role::What))
+                    && !sources.contains(&now) { sources.push(now); }
                 // what connived or explored and left: its own "whenever this …" sees it (701.44c)
                 if let Event::Connived{object,..} | Event::Explored{object,..}=e && self.obj(*object).zone==Zone::Gone {sources.push(*object);}
                 for source in sources {

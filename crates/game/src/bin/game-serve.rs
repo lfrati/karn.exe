@@ -852,6 +852,7 @@ fn event(g: &Game, viewer: Option<usize>, e: &Event) -> Value {
         Event::AnnouncementReversed { source, restored, player } => ("announcement_reversed", json!({"source":o(source), "restored":restored.as_ref().map(o), "player":pid(*player)})),
         Event::Fizzled { spell } => ("fizzled", json!({ "spell": o(spell) })),
         Event::Discarded { player, card, .. } => ("discarded", json!({ "player": pid(*player), "card": o(card) })),
+        Event::Cycled { player, card } => ("cycled", json!({ "player": pid(*player), "card": o(card) })),
         Event::Sacrificed { player, object } => ("sacrificed", json!({ "player": pid(*player), "object": o(object) })),
         Event::Attacked { attacker, target: t } => ("attacked", json!({ "attacker": o(attacker), "target": target(t) })),
         Event::AttackersDeclared { player } => ("attackers_declared", json!({ "player": pid(*player) })),

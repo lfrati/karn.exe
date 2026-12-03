@@ -1207,6 +1207,12 @@ pub(crate) fn crews(def: &CardDef, index: usize) -> bool {
         && matches!(item.param, KeywordParam::Number(ir::Amount::Const(_))))
 }
 
+/// Is this, of a card's abilities, a cycling or typecycling ability (702.29a, 702.29f)? The
+/// card discarded to pay its cost is cycled (702.29c).
+pub(crate) fn cycles(def: &CardDef, index: usize) -> bool {
+    made_by(def, index).is_some_and(|item| cycling_cost(item).is_some())
+}
+
 /// Is this, of a card's abilities, a saddle ability (702.171a)? The creatures tapped to pay
 /// its cost saddle the permanent (702.171c).
 pub(crate) fn saddles(def: &CardDef, index: usize) -> bool {

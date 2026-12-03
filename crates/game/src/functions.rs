@@ -28,7 +28,7 @@ pub(crate) fn spell_instructions(a: &Ability) -> bool {
 /// instant or sorcery that functions where its text says (113.6), not one of the spell's
 /// instructions. One that would function only on the battlefield is no ability of it.
 fn functions_elsewhere(a: &Ability, modes: &[ir::Mode]) -> bool {
-    matches!(a, Ability::Triggered { .. }) && matches!(scope(a, modes), Ok(Scope::In(zone)) if zone != Zone::Battlefield)
+    matches!(a, Ability::Triggered { .. }) && matches!(scope(a, modes), Ok(scope) if scope != Scope::In(Zone::Battlefield))
 }
 
 pub(crate) fn stack_static(a: &Ability) -> bool {
@@ -277,6 +277,22 @@ fn cast_of_this(action: &ir::EventAction) -> bool {
     }
 }
 
+/// "When you cycle this card": of the source itself.
+fn cycle_of_this(action: &ir::EventAction) -> bool {
+    match action {
+        ir::EventAction::Deed(d) if d.verb == ir::Verb::Cycle && !d.passive => d.args.iter().any(|(role, arg)| *role == ir::Role::What
+            && matches!(arg, ir::event::Arg::Noun(s) if s.quant == Quant::Definite(Ref::This))),
+        _ => false,
+    }
+}
+
+/// "When this creature dies": of the source itself, and nothing else.
+fn dies_of_this(p: &ir::EventPattern) -> bool {
+    matches!(p.subjects.as_slice(), [s] if s.quant == Quant::Definite(Ref::This) && s.chooser.is_none())
+        && p.actions.iter().all(|a| matches!(a, ir::EventAction::Deed(d) if d.verb == ir::Verb::Die && !d.passive && d.args.is_empty()))
+        && p.nth_each_turn.is_none() && p.during.is_none() && p.condition.is_none() && p.cause.is_none() && p.except_nth_in_step.is_none()
+}
+
 /// "When you cast this spell, …": a triggered ability of its own casting only, which functions
 /// on the stack (113.6k), where its source is the spell.
 pub(crate) fn self_cast(a: &Ability) -> bool {
@@ -295,6 +311,38 @@ pub fn scope(a: &Ability, modes: &[ir::Mode]) -> Res<Scope> {
         && pattern.actions.iter().any(cast_of_this) {
         if !pattern.actions.iter().all(cast_of_this) { return unsupported("trigger conditions functioning in different zones (113.6k)"); }
         return Ok(Scope::In(Zone::Stack));
+    }
+    // "When you cycle this card" triggers from whatever zone the card winds up in (702.29c);
+    // "and when this creature dies", from the battlefield it looks back to (603.10a): no
+    // other object is ever this one dying
+    if let Ability::Triggered { trigger, .. } = a {
+        let patterns: Vec<&ir::EventPattern> = match trigger {
+            ir::Trigger::Event { pattern, .. } => vec![pattern],
+            ir::Trigger::Any(alternatives) => alternatives.iter().filter_map(|t| match t {
+                ir::Trigger::Event { pattern, .. } => Some(pattern), _ => None }).collect(),
+            _ => Vec::new(),
+        };
+        if patterns.iter().any(|p| p.actions.iter().any(cycle_of_this)) {
+            let alternatives = match trigger { ir::Trigger::Any(v) => v.len(), _ => 1 };
+            let own = |p: &&ir::EventPattern| !p.actions.is_empty() && (p.actions.iter().all(cycle_of_this) || dies_of_this(p));
+            if patterns.len() != alternatives || !patterns.iter().all(own) {
+                return unsupported("trigger conditions functioning in different zones (702.29c)");
+            }
+            return Ok(Scope::Everywhere);
+        }
+    }
+    // "When this card is put into your graveyard from your library", "… into a graveyard from
+    // anywhere": no trigger from the battlefield (603.6c), it functions in the graveyard it
+    // was put into (113.6k), and may move the card out of it (113.6m)
+    if let Ability::Triggered { trigger: ir::Trigger::Event { pattern, .. }, effect } = a
+        && pattern.subjects.iter().any(|s| s.quant == Quant::Definite(Ref::This))
+        && !pattern.actions.is_empty() && pattern.actions.iter().all(|a| matches!(a, ir::EventAction::PutIntoGraveyard { from: None | Some(ir::Zone::Library), .. })) {
+        let mut acts = actions(effect);
+        for m in modes { if let ir::Mode::Bullet(e) = m { acts.extend(actions(e)); } }
+        if moved_out(&acts)?.iter().any(|z| *z != Zone::Graveyard) {
+            return unsupported("an ability put into a graveyard that moves its object out of another zone (113.6m)");
+        }
+        return Ok(Scope::In(Zone::Graveyard));
     }
     if casting_zone(a).is_some() || crate::program::registration::defining_pt(a).is_some() { return Ok(Scope::Everywhere); }
     if stack_static(a) || casting_cost(a).is_some() || optional_cost(a).is_some() || crate::cost_change::self_modifier(a) { return Ok(Scope::In(Zone::Stack)); }

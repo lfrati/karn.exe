@@ -252,9 +252,9 @@ impl Payment {
                 // and those tapped to pay a saddle ability's cost saddle the permanent (702.171c)
                 let key = invocations.first().and_then(|i| i.ctx.ability.clone());
                 let def = key.as_ref().and_then(|key| game.definition(self.source, &key.origin));
-                let (crew, saddle) = match (key.as_ref(), def) {
-                    (Some(key), Some(d)) => (crate::keyword::crews(d, key.index), crate::keyword::saddles(d, key.index)),
-                    _ => (false, false),
+                let (crew, saddle, cycles) = match (key.as_ref(), def) {
+                    (Some(key), Some(d)) => (crate::keyword::crews(d, key.index), crate::keyword::saddles(d, key.index), crate::keyword::cycles(d, key.index)),
+                    _ => (false, false, false),
                 };
                 let tapped: Vec<ObjId> = bound.inputs.iter().find(|(i, _)| *i == crate::program::input::Input::Cost(0))
                     .map(|(_, paid)| paid.iter().filter_map(|t| if let crate::Target::Object(o) = t { Some(*o) } else { None }).collect())
@@ -263,6 +263,16 @@ impl Payment {
                 if let Some(ability) = on_stack { game.obj_mut(*ability).bound = bound.clone(); }
                 game.log.push(Event::Activated { source: self.source, by: self.player, ability: *on_stack, keyword: *keyword });
                 if let Some(ability) = on_stack { game.announcement_crime(self.player, *ability); }
+                // the card discarded for its cycling cost is cycled, where it wound up (702.29c)
+                let discarded = cycles.then(|| game.log.iter().rev().find_map(|e| match e {
+                    Event::ZoneChanged { was, now, from: crate::Zone::Hand, .. } if *was == self.source => Some(*now),
+                    _ => None,
+                }).flatten()).flatten();
+                if let Some(card) = discarded {
+                    let event = Event::Cycled { player: self.player, card };
+                    game.note(&event);
+                    game.log.push(event);
+                }
                 let tapping = if let Some(creatures) = bound.crew.clone() { Some(Event::Crews { vehicle: self.source, creatures }) }
                     else if saddle { Some(Event::Saddles { mount: self.source, creatures: tapped }) } else { None };
                 if let Some(event) = tapping { game.note(&event); game.log.push(event); }

@@ -11,6 +11,7 @@ class OneOrMoreReviewClientTests(unittest.TestCase):
     waiting = fixtures.PlayerPromptClientTests.waiting
     named = staticmethod(fixtures.PlayerPromptClientTests.named)
     close_engine = fixtures.PlayerPromptClientTests.close_engine
+    pass_until_asked = fixtures.PlayerPromptClientTests.pass_until_asked
 
     @classmethod
     def setUpClass(cls):
@@ -120,11 +121,24 @@ class OneOrMoreReviewClientTests(unittest.TestCase):
         self.assertEqual(len(self.named(me.prompt(), 'Island', zone='hand')), 2, 'later entry cannot take another use')
 
     def test_known_consumers_keep_their_unrelated_refusals(self):
-        for name, reason in [('Neyith of the Dire Hunt', 'grammar does not read'),
-                             ('Sidisi, Brood Tyrant', 'trigger: PutIntoGraveyard')]:
+        for name, reason in [('Neyith of the Dire Hunt', 'grammar does not read')]:
             with self.subTest(card=name), self.assertRaises(SystemExit) as refused:
                 self.new({'battlefield': [name]}, {})
             self.assertIn(reason, str(refused.exception))
+
+    def test_sidisi_makes_one_zombie_for_creature_cards_milled_together(self):
+        # Rules: 603.2c, 603.6c
+        me, them = self.new({'hand': ['Thought Scour'], 'library': ['Grizzly Bears'] * 5,
+                             'battlefield': ['Sidisi, Brood Tyrant', 'Island']}, {})
+        self.cast(me, 'Thought Scour', [('Island', 1)], targets=[['p0']], spend={'U': 1})
+        seat = self.pass_until_asked()
+        order = seat.last['decision']
+        self.assertEqual((order['kind'], len(order['cards'])), ('order_cards', 2), 'milled together (404.3)')
+        seat.answer({'kind': 'choose', 'answer': {'objects': order['cards']}})
+        self.clear_stack()
+        p = me.prompt()
+        self.assertEqual(len(self.named(p, 'Grizzly Bears', zone='graveyard')), 2)
+        self.assertEqual(len(self.named(p, 'Zombie Token', zone='battlefield')), 1, 'one trigger for both cards milled')
 
     def test_deeproot_pilgrimage_sees_declaration_taps_as_one_batch(self):
         # Rules: 508.1f, 508.2b, 603.2c

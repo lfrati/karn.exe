@@ -141,6 +141,10 @@ pub enum Event {
     /// `madness`: the madness ability whose replacement put the card into exile instead of its
     /// owner's graveyard (702.35a); it makes that ability's trigger trigger.
     Discarded { player: PlayerId, card: ObjId, cause: Option<Cause>, madness: Option<crate::binding::AbilityKey> },
+    /// A player cycled a card: discarded it to pay the cost of its cycling ability (702.29c).
+    /// `card`: the object it became where it wound up, whose own "when you cycle this card"
+    /// triggers from there.
+    Cycled { player: PlayerId, card: ObjId },
     /// A player sacrificed a permanent they controlled (701.21a).
     Sacrificed { player: PlayerId, object: ObjId },
     /// A creature was declared as an attacker, attacking that player or planeswalker (508.1k).
@@ -224,6 +228,7 @@ impl Event {
             Event::LandPlayed { .. } => Verb::Play,
             Event::Activated { .. } => Verb::Activate,
             Event::Discarded { .. } => Verb::Discard,
+            Event::Cycled { .. } => Verb::Cycle,
             Event::Sacrificed { .. } => Verb::Sacrifice,
             Event::Attacked { .. } | Event::AttackersDeclared { .. } => Verb::Attack,
             Event::Blocked { .. } | Event::BecameBlocking { .. } | Event::BecameBlocked { .. } => Verb::Block,
@@ -308,7 +313,7 @@ impl crate::retention::Trace for Event {
             | Self::PhasedOut { object } | Self::PhasedIn { object }
             | Self::Sacrificed { object, .. } | Self::Connived { object, .. } | Self::Explored { object, .. } => object.trace(visit),
             Self::Attached { aura, to } => { aura.trace(visit); to.trace(visit); },
-            Self::Plotted { card, .. } | Self::Foretold { card, .. } | Self::Drew { card, .. } | Self::Milled { card, .. } => card.trace(visit),
+            Self::Plotted { card, .. } | Self::Cycled { card, .. } | Self::Foretold { card, .. } | Self::Drew { card, .. } | Self::Milled { card, .. } => card.trace(visit),
             Self::Crews { vehicle, creatures: by } | Self::BecameCrewed { vehicle, by } | Self::Saddles { mount: vehicle, creatures: by } => { vehicle.trace(visit); by.trace(visit); },
             Self::Discarded { card, cause, .. } => { card.trace(visit); if let Some(cause) = cause { cause.source.trace(visit); } },
             Self::Revealed { cards, .. } => cards.trace(visit),

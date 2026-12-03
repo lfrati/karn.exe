@@ -57,7 +57,7 @@ fn r601_lorien_casts_normally_and_draws_three_without_a_cycling_search(){let mut
 fn r702_29e_countering_the_activation_does_not_refund_the_discard(){let mut g=Game::new(defs(),2,20);let card=g.put(0,0,Zone::Hand);let index=ability(&g,card);g.put(0,1,Zone::Library);g.players[0].pool.colorless=1;g.act(0,crate::support::paid("C",activate(card,index))).unwrap();assert!(g.counter(g.stack[0]));assert!(g.stack.is_empty());assert_eq!(g.players[0].graveyard.len(),1);cite!(["701.6a"]; assert_eq!(g.players[0].library.len(),1));assert_eq!(g.players[0].pool.total(),0);assert!(g.decision.is_none());}
 #[test]
 fn r702_29_unimplemented_cycling_trigger_and_granted_cost_variants_remain_refused(){
- for (text,reason) in [("Cycling {1}\nWhen you cycle this card, you gain 2 life.","trigger: Cycle"),("Creature cards in your hand have cycling {1}.","keyword: Cycling")] {
+ for (text,reason) in [("Cycling {1}\nWhenever you cycle this card or cycle another card while this creature is on the battlefield, you gain 2 life.","trigger conditions functioning in different zones (702.29c)"),("Creature cards in your hand have cycling {1}.","keyword: Cycling")] {
  let d=CardDef::new("Unsupported","{0}","Creature — Bear",text,Some((2,2))).unwrap();
  crate::support::refused(game::play::check(&d).map_err(|e|e.0),reason);
  }
