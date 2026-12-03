@@ -31,8 +31,13 @@ fn offer(game: &Game, f: &mut Frame, attempt: Option<&Attempt>, created: Option<
                     }
                     None => {
                         let player = players[cursor];
+                        // an option this player can't take in full is not one to choose (608.2d)
+                        let choice = match &attempt.count {
+                            None => Choice::May { possible: request.possible_for(game, player)? },
+                            Some(c) => Choice::Number { min: 0, max: request.bound_for(game, player)?.map_or(c.max, |b| b.min(c.max)) },
+                        };
                         f.pending = Some(Pending::Attempt { request: Box::new(request), players, accepted, cursor, answer: None });
-                        return Err(Halt::Ask(Decision::Choose { player, choice: attempt.count.as_ref().map_or(Choice::May { possible: true }, |c| Choice::Number { min: 0, max: c.max }) }));
+                        return Err(Halt::Ask(Decision::Choose { player, choice }));
                     }
                 }
             }

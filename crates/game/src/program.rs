@@ -1235,6 +1235,8 @@ pub fn compile(effect: &Effect, game: &Game, ctx: &Ctx) -> Res<Program> {
 enum Request { Action(crate::perform::Action), Place(Vec<ObjId>) }
 impl Request {
     fn possible(&self, game: &Game, payment: bool) -> bool { match self { Self::Action(a) => a.possible(game, payment), Self::Place(cards) => !cards.is_empty() } }
+    fn possible_for(&self, game: &Game, player: PlayerId) -> Res<bool> { match self { Self::Action(a) => a.possible_for(game, player), Self::Place(_) => Ok(true) } }
+    fn bound_for(&self, game: &Game, player: PlayerId) -> Res<Option<u32>> { match self { Self::Action(a) => a.bound_for(game, player), Self::Place(_) => Ok(None) } }
     fn retain_players(&mut self, accepted: &[PlayerId]) { if let Self::Action(a) = self { a.retain_players(accepted); } }
     fn draw_count(&mut self, player: PlayerId, count: u32) {
         let Self::Action(crate::perform::Action::Players { kind: crate::perform::PlayerAction::Draw, players }) = self else { unreachable!("numeric attempt owns a draw request") };

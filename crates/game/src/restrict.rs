@@ -147,17 +147,21 @@ enum Cant {
     /// turn": how many such spells the player may cast each turn, those they cast this turn
     /// before the rule applied counted too (Arcane Laboratory, Deafening Silence rulings).
     Cast { from: Option<expr::Set>, except: bool, spell: Option<expr::Filter>, own: bool, limit: Option<u32> },
+    /// Drawing a card (121.1). `limit`: "more than one card each turn": how many the player
+    /// may draw each turn, those they drew this turn before the rule applied counted too
+    /// (Narset, Parter of Veils rulings); a draw beyond it doesn't happen.
+    Draw { limit: Option<u32> },
 }
 
 impl Cant {
     fn compile(item: &Forbidden, support: &Support<'_>, bind: Bind<'_>) -> Res<Cant> {
         // "can't cast more than one spell each turn": a number each turn, not none at all
         let limit = match (&item.event, item.within) {
-            (EventAction::Deed(d), Some(Within::EachTurn)) if !d.passive && d.verb == Verb::Cast => match d.noun(Role::What).map(|w| &w.quant) {
+            (EventAction::Deed(d), Some(Within::EachTurn)) if !d.passive && matches!(d.verb, Verb::Cast | Verb::Draw) => match d.noun(Role::What).map(|w| &w.quant) {
                 Some(Quant::Indefinite(Count::AtLeast(Amount::Const(n)))) if *n >= 1 => Some(*n - 1),
-                _ => return unsupported("prohibition: casting more than some number each turn, not a constant"),
+                _ => return unsupported("prohibition: casting or drawing more than some number each turn, not a constant"),
             },
-            (EventAction::Deed(d), None) if !d.passive && d.verb == Verb::Cast
+            (EventAction::Deed(d), None) if !d.passive && matches!(d.verb, Verb::Cast | Verb::Draw)
                 && matches!(d.noun(Role::What).map(|w| &w.quant), Some(Quant::Indefinite(Count::AtLeast(_)))) =>
                 return unsupported("prohibition: casting more than some number, counted in no window"),
             (_, None) => None,
@@ -230,6 +234,15 @@ impl Cant {
                 Cant::Cast { from: set.as_ref().map(|s| expr::Set::compile(s, support, bind)).transpose()?,
                     except: from.is_some_and(|f| f.other_than), spell, own, limit }
             }
+            // "can't draw more than one card each turn", "can't draw cards"
+            EventAction::Deed(d) if !d.passive && d.verb == Verb::Draw => {
+                let [(Role::What, ir::event::Arg::Noun(what))] = d.args.as_slice() else { return unsupported("draw prohibition: other event roles") };
+                if what.set != ObjectSet::of(Domain::Card) || what.chooser.is_some() || what.random.is_some()
+                    || limit.is_none() && !matches!(what.quant, Quant::Indefinite(Count::Exactly(Amount::Const(1))) | Quant::All | Quant::Each) {
+                    return unsupported("draw prohibition: of cards described");
+                }
+                Cant::Draw { limit }
+            }
             EventAction::CountersPut { kind, one_or_more: false, nth: None } => Cant::ReceiveCounters(kind.as_ref().map(|k|k.0.clone())),
             EventAction::GainsLife { amount: None } => Cant::Happen(Happening::GainsLife),
             EventAction::Deed(d) if d.passive && d.args.is_empty() && d.verb == Verb::Destroy => Cant::Happen(Happening::Destroyed),
@@ -258,7 +271,7 @@ impl Cant {
                 if let Some(set) = from { out.extend(set.scalars()); }
                 if let Some(filter) = spell { filter.scalars(out); }
             }
-            Cant::BeTargeted(None) | Cant::Block { blocked: None, .. } | Cant::Happen(_) | Cant::ReceiveCounters(_) => {}
+            Cant::BeTargeted(None) | Cant::Block { blocked: None, .. } | Cant::Happen(_) | Cant::ReceiveCounters(_) | Cant::Draw { .. } => {}
         }
     }
 }
@@ -1245,6 +1258,26 @@ impl Game {
                     && limit.is_none_or(|n| self.cast_this_turn(&r, player, spell.as_ref()) >= n)
             })
         })
+    }
+
+    /// How many more cards effects let this player draw this turn (121.1); none: no limit.
+    /// Their draws this turn are counted by any limit, those before the rule applied too.
+    pub(crate) fn draws_allowed(&self, player: PlayerId) -> crate::Res<Option<u32>> {
+        let mut allowed: Option<u32> = None;
+        for r in self.in_force() {
+            for item in r.rule.cants() {
+                let Cant::Draw { limit } = item else { continue };
+                if !r.affects(self, Target::Player(player)) { continue; }
+                let left = match limit {
+                    None => 0,
+                    Some(_) if !self.draw_history_known() =>
+                        return crate::unsupported("draw limit: the declared position does not supply earlier draws this turn"),
+                    Some(n) => n.saturating_sub(self.drawn_this_turn(player)),
+                };
+                allowed = Some(allowed.map_or(left, |a| a.min(left)));
+            }
+        }
+        Ok(allowed)
     }
 
     /// How many spells this player has cast this turn that a cast limit counts: those its

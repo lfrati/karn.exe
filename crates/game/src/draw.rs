@@ -169,6 +169,9 @@ impl Drawing {
             }
             let Some(&(player, remaining)) = self.players.get(self.cursor) else { return Ok(None) };
             if remaining == 0 || game.players[player].lost { self.cursor += 1; continue; }
+            // a draw that can't happen is ignored, and nothing replaces it (101.2; Narset,
+            // Parter of Veils and Spirit of the Labyrinth rulings); the next can't either
+            if game.draws_allowed(player)? == Some(0) { self.players[self.cursor].1 = 0; continue; }
             let mut options = Vec::new();
             // Dredge functions in its owner's graveyard (702.52a). Discovery uses compiled
             // registrations; other draw replacements function on the battlefield.

@@ -143,6 +143,23 @@ impl Action {
             _ => true,
         }
     }
+    /// How much of this action this one player may choose to do, when it is theirs to
+    /// choose: an optional draw of more cards than an effect lets them draw can't be chosen
+    /// (608.2d; Narset, Parter of Veils rulings). None: no bound.
+    pub(crate) fn bound_for(&self, game: &Game, player: crate::PlayerId) -> crate::Res<Option<u32>> {
+        match self {
+            Self::Players { kind: PlayerAction::Draw, players } if players.iter().any(|(p, _)| *p == player) => game.draws_allowed(player),
+            _ => Ok(None),
+        }
+    }
+    /// Is this action, as this player would do it, one they may choose (see [`Self::bound_for`])?
+    pub(crate) fn possible_for(&self, game: &Game, player: crate::PlayerId) -> crate::Res<bool> {
+        let Some(bound) = self.bound_for(game, player)? else { return Ok(true) };
+        Ok(match self {
+            Self::Players { players, .. } => players.iter().filter(|(p, _)| *p == player).all(|(_, count)| *count <= bound),
+            _ => true,
+        })
+    }
 }
 
 /// Start once. A decision transfers ownership to the pending operation.

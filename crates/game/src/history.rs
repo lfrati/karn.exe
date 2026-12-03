@@ -525,6 +525,8 @@ impl Game {
         self.this_turn.draws_unknown = true;
     }
     pub(crate) fn draw_history_known(&self) -> bool { !self.this_turn.draws_unknown }
+    /// The cards this player has drawn this turn, as [`Self::note_draw`] counts them.
+    pub(crate) fn drawn_this_turn(&self, player: crate::PlayerId) -> u32 { self.this_turn.draws.get(player).copied().unwrap_or(0) }
 
     pub(crate) fn note_draw(&mut self, player: crate::PlayerId) -> (u32, Option<u32>) {
         let seats = self.players.len();

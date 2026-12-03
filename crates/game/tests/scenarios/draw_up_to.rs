@@ -111,7 +111,7 @@ fn target_player_and_zero_bound_use_the_same_numeric_policy() {
 }
 
 #[test]
-fn ordinary_optional_draw_keeps_yes_no_and_numeric_does_not_admit_prohibitions() {
+fn ordinary_optional_draw_keeps_yes_no_and_a_draw_up_to_in_a_sentence_is_refused() {
     for yes in [true,false] {
         let mut g=setup("Each player may draw a card.",2);for p in 0..2 {library(&mut g,p,2);}start(&mut g);
         for p in 0..2 {cite!(["101.4"]; case: p; assert_eq!(g.decision,Some(Decision::Choose{player:p,choice:Choice::May { possible: true }})));
@@ -119,9 +119,8 @@ fn ordinary_optional_draw_keeps_yes_no_and_numeric_does_not_admit_prohibitions()
         assert_eq!(draws(&g),if yes{vec![0,1]}else{vec![]});
     }
     let faces=oracle::corpus::load(&oracle::corpus::default_path()).unwrap();let catalog=CardDef::catalog(&faces);
-    for name in ["Maralen of the Mornsong","Mornsong Aria","Omen Machine","Spirit of the Labyrinth","Narset, Parter of Veils","Leovold, Emissary of Trest","Arcane Denial"] {
-        let card=CardDef::from_faces(&catalog[name]).unwrap();
-        let refusal=game::play::check(&card).expect_err(name);
-        assert!(refusal.0.contains("prohibition") || name=="Arcane Denial" && refusal.0.contains("draw up to"),"{name}: {}",refusal.0);
-    }
+    // a draw limit bounds the offer instead (r101_2_cant_draw_more_than_one_card_each_turn)
+    let card=CardDef::from_faces(&catalog["Arcane Denial"]).unwrap();
+    let refusal=game::play::check(&card).expect_err("Arcane Denial");
+    assert!(refusal.0.contains("draw up to"),"Arcane Denial: {}",refusal.0);
 }
