@@ -62,7 +62,7 @@ fn bolts(g: &mut Game) -> (Vec<ObjId>, Vec<ObjId>, Vec<ObjId>) {
 }
 
 fn search(g: &Game) -> (Vec<ObjId>, Vec<ObjId>, usize, usize) {
-    let Some(Decision::Choose { player: 0, choice: Choice::Search { cards, among, min, max } }) = g.decision.clone() else { panic!("the search: {:?}", g.decision) };
+    let Some(Decision::Choose { player: 0, choice: Choice::Search { cards, among, min, max, .. } }) = g.decision.clone() else { panic!("the search: {:?}", g.decision) };
     (cards, among, min, max)
 }
 

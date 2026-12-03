@@ -1342,7 +1342,10 @@ fn their(e: &mut Emit, clause: &Clause, support: &Support<'_>, binder: &mut Bind
 /// one's. None where the descriptions differ in more than what each card is.
 fn either_description(what: &ir::Objects) -> Option<Selector> {
     let [first, rest @ ..] = what.items.as_slice() else { return None };
-    if what.conj != ir::Conj::Or || rest.is_empty() { return None; }
+    if rest.is_empty() { return None; }
+    // "a Forest card and a Plains card": one card each, any of them fitting one of these
+    let one = Quant::Indefinite(Count::Exactly(Amount::Const(1)));
+    if matches!(what.conj, ir::Conj::And | ir::Conj::AndOr) && (first.quant != one || what.items.len() > 32) { return None; }
     let plain = |s: &Selector| ObjectSet { filter: ir::Filter::any_object(), ..s.set.clone() };
     if !what.items.iter().all(|s| s.quant == first.quant && s.chooser.is_none() && s.random.is_none() && plain(s) == plain(first)) { return None; }
     let mut either = first.clone();
@@ -5939,8 +5942,10 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 }
             };
             if binder.searched.is_some() { return unsupported("search: combined searches before one shuffle (701.23h)"); }
-            // "a basic land card or a Gate card": one card that is either (701.23a)
+            // "a basic land card or a Gate card": one card that is either; "a Forest card and a
+            // Plains card": one of each (701.23a)
             let either = either_description(what);
+            let each = either.is_some() && matches!(what.conj, ir::Conj::And | ir::Conj::AndOr) && what.items.len() > 1;
             let selector = match (what.items.as_slice(), &either) {
                 ([selector], _) => selector,
                 (_, Some(either)) => either,
@@ -5948,7 +5953,8 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             };
             let and_or = zone.zones.conj == ir::Conj::AndOr && zones.len() > 1 && zones.contains(&Zone::Library);
             let library_only = zones == [Zone::Library];
-            let mut action = search::Action::compile(selector, zones, support, &mut binder.scope(support))?;
+            let mut action = if each { search::Action::compile_each(selector, &what.items, zones, support, &mut binder.scope(support))? }
+                else { search::Action::compile(selector, zones, support, &mut binder.scope(support))? };
             binder.searched_library = None;
             if and_or {
                 // "Search your library and/or graveyard": which of them is the searcher's

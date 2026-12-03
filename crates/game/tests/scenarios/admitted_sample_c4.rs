@@ -128,7 +128,7 @@ fn r701_expanse_search_privacy_basic_filter_and_fail_to_find() {
         ability(&mut g, source, 0, "");
         cite!(["602.2b"]; assert!(!g.battlefield.contains(&source) && g.players[0].graveyard.len()==1));
         resolve(&mut g);
-        let Some(Decision::Choose { player: 0, choice: Choice::Search { cards, among, min, max } }) =
+        let Some(Decision::Choose { player: 0, choice: Choice::Search { cards, among, min, max, .. } }) =
             g.decision.clone()
         else {
             panic!("{:?}", g.decision)
@@ -368,7 +368,7 @@ fn r701_expanse_empty_library_and_tapped_cost_refusal() {
     g.untap(source);
     ability(&mut g, source, 0, "");
     resolve(&mut g);
-    if let Some(Decision::Choose { player: 0, choice: Choice::Search { cards, among, min, max } }) = g.decision.clone()
+    if let Some(Decision::Choose { player: 0, choice: Choice::Search { cards, among, min, max, .. } }) = g.decision.clone()
     {
         cite!(["701.23b","609.3"]; assert_eq!((cards,among,min,max),(vec![],vec![],0,0)));
         g.act(0, Move::Choose(Answer::Objects(vec![]))).unwrap();

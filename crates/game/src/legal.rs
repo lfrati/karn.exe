@@ -417,7 +417,7 @@ impl Game {
                 (player, Asked::Cast { cards })
             }
             Some(Decision::Choose { player, choice: Choice::Pay { cost, life, waterbend } }) => (player, Asked::Pay { cost, life, waterbend }),
-            Some(Decision::Choose { player, choice: Choice::Search { cards, among, min, max } }) =>
+            Some(Decision::Choose { player, choice: Choice::Search { cards, among, min, max, .. } }) =>
                 (player, Asked::Search { cards, among, min, max }),
             Some(Decision::Choose { player, choice: Choice::Select { among, min, max } }) => (player, Asked::Select { among, min, max }),
             Some(Decision::Choose { player, choice: Choice::Holders { verb, among } }) => (player, Asked::Holders { verb, among }),

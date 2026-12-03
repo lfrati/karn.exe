@@ -36,7 +36,7 @@ fn r702_124j_both_full_leveilleurs_target_another_player_for_private_named_searc
         enter(&mut g,index,1);
         cite!(["702.124j"]; refused("that decision is another player's"): g.act(0,Move::Choose(Answer::Yes)));
         g.act(1,Move::Choose(Answer::Yes)).unwrap();
-        cite!(["702.124j"]; assert_eq!(g.decision,Some(Decision::Choose{player:1,choice:Choice::Search{cards:vec![wanted,other],among:vec![wanted],min:0,max:1}})));
+        cite!(["702.124j"]; assert_eq!(g.decision,Some(Decision::Choose{player:1,choice:Choice::Search{cards:vec![wanted,other],among:vec![wanted],min:0,max:1,each:vec![]}})));
         for card in [wanted,other] {assert!(g.sees(1,card));assert!(!g.sees(0,card));assert!(!g.sees(2,card));}
         cite!(["701.23a"]; refused("a chosen card is not one the search can find, in the searched zone and matching its description (701.23a): choose between 0 and 1 distinct matching objects"): g.act(1,Move::Choose(Answer::Objects(vec![other]))));
         let clone=g.clone();

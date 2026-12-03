@@ -1220,6 +1220,7 @@ impl Game {
                 (Choice::Alternative { among, .. }, Answer::Alternative(index)) if among.iter().any(|option| option.index == *index) => {},
                 (Choice::Alternative { .. }, _) => return Err("choose one of the offered actions, or decline if optional (608.2d)".into()),
                 (Choice::Search { among, min, max, .. } | Choice::Select { among, min, max }, answer) => {
+                    let each: &[u32] = if let Choice::Search { each, .. } = &choice { each } else { &[] };
                     // each mistake named, as for the verb choices below; the count follows,
                     // in the words the tests of this refusal expect
                     let search = matches!(choice, Choice::Search { .. });
@@ -1239,6 +1240,9 @@ impl Game {
                     }
                     if !(*min..=*max).contains(&chosen.len()) {
                         return Err(format!("{} chosen (608.2d): {count}", chosen.len()).into());
+                    }
+                    if !crate::state::one_of_each(among, each, chosen) {
+                        return Err("each card found is one of a description no other card found is (701.23a)".into());
                     }
                 }
                 (Choice::Holders { verb, among }, answer) => {

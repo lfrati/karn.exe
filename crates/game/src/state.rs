@@ -483,7 +483,9 @@ pub enum Choice {
     Alternative { among: Vec<ActionOption>, optional: bool },
     /// Look at the whole library, choosing matching cards. A qualified hidden-zone
     /// search may find fewer, even none (701.23a–d); other players see neither list.
-    Search { cards: Vec<ObjId>, among: Vec<ObjId>, min: usize, max: usize },
+    /// `each`: of a search for one card of each of several descriptions ("a Forest card and a
+    /// Plains card"), the descriptions each card of `among` fits, one bit each; empty otherwise.
+    Search { cards: Vec<ObjId>, among: Vec<ObjId>, min: usize, max: usize, each: Vec<u32> },
     /// Select objects without targeting or revealing a hidden zone.
     Select { among: Vec<ObjId>, min: usize, max: usize },
     /// What an Aura entering without being cast will enchant (303.4f). This does not target.
@@ -2802,4 +2804,16 @@ impl Game {
         first.split(" // ").filter(|name| !name.is_empty())
             .any(|name| self.obj(second).chars.name.split(" // ").any(|other| name == other))
     }
+}
+
+/// Of a search for one card of each of several descriptions, can each chosen card be the one
+/// found for a description of its own (701.23a)? `each` holds the descriptions each card of
+/// `among` fits, one bit each.
+pub(crate) fn one_of_each(among: &[ObjId], each: &[u32], chosen: &[ObjId]) -> bool {
+    fn assign(among: &[ObjId], each: &[u32], chosen: &[ObjId], used: u32) -> bool {
+        let Some((card, rest)) = chosen.split_first() else { return true };
+        let bits = among.iter().position(|o| o == card).map_or(0, |i| each[i]) & !used;
+        (0..32).filter(|i| bits & (1 << i) != 0).any(|i| assign(among, each, rest, used | 1 << i))
+    }
+    each.is_empty() || assign(among, each, chosen, 0)
 }

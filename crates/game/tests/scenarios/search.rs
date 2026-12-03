@@ -29,7 +29,7 @@ fn cast(g: &mut Game, def: usize) {
 
 fn search(g: &Game) -> (Vec<ObjId>, Vec<ObjId>, usize, usize) {
     match &g.decision {
-        Some(Decision::Choose { player: 0, choice: Choice::Search { cards, among, min, max } }) =>
+        Some(Decision::Choose { player: 0, choice: Choice::Search { cards, among, min, max, .. } }) =>
             (cards.clone(), among.clone(), *min, *max),
         other => panic!("expected private library search: {other:?}"),
     }
