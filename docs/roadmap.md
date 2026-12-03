@@ -180,8 +180,10 @@ Cemetery Tampering, Widespread Thieving, Windbrisk Heights, Mosswort Bridge and 
 Hideaway. A trailing condition of what the card is ("if it's an instant spell with mana value 2
 or less") describes the spell it may be cast as (601.3e), a card exiled face down asked as it
 would be face up: Discover the Impossible; one of the players gates the offer: Howltooth
-Hollow. Still refused: "any number" (Izzet Chemister, Chandra
-Ablaze), a cast after an optional look (Galvanoth) and "during your next turn, you may play
+Hollow. "Cast any number of …" offers the cards again after each cast until
+its player declines, the rest staying where they are: Chandra Ablaze (from a graveyard),
+Izzet Chemister (the cards exiled with it, 607.2a), The Great Synthesis (spells from a hand). Still
+refused: a cast after an optional look (Galvanoth) and "during your next turn, you may play
 that card" (Galvanic Relay).
 
 #### Lane 2: deck closers (worktree `closers`)

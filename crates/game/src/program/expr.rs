@@ -1692,6 +1692,10 @@ impl Set {
             if zones.as_slice() == [Zone::Graveyard])
     }
 
+    /// "Cards exiled with this creature": only cards in exile an ability linked to this one
+    /// exiled (607.2a).
+    pub(crate) fn linked_exile(&self) -> bool { matches!(self.domain, Domain::LinkedExile(_)) }
+
     /// Whether this description explicitly names cards outside the battlefield.
     /// Layer discovery uses this domain fact to include recipients in those zones.
     pub(crate) fn off_battlefield_cards(&self) -> bool {

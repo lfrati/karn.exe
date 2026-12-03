@@ -2707,6 +2707,7 @@ impl Emit {
                 action::Place::Shared(zone) => *zone,
             })),
             Operand::Subject(expr::Subject::LinkedExile(_)) => Some(CastOrigin::Fixed(Zone::Exile)),
+            Operand::All(set) if set.linked_exile() => Some(CastOrigin::Fixed(Zone::Exile)),
             Operand::Targets(group) => {
                 let zones = &self.targets.get(*group)?.selector.set.zone.as_ref()?.zones.items;
                 match zones.as_slice() {
@@ -4498,11 +4499,17 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
         // independent of that cost.
         if let Action::Cast { play: false, what, free } = &act.action
             && let [s] = what.items.as_slice()
-            && matches!(s.quant, Quant::Indefinite(Count::Exactly(Amount::Const(1))) | Quant::Target(Count::Exactly(Amount::Const(1))))
+            && matches!(s.quant, Quant::Indefinite(Count::Exactly(Amount::Const(1)) | Count::AnyNumber) | Quant::Target(Count::Exactly(Amount::Const(1))))
             && matches!(s.set.domain, Domain::Spell | Domain::Card)
             && let Some(source) = described_cast_source(s)
         {
-            if !(clause.may || act.may) || !durations.is_empty() || !act.mods.is_empty() || !controller_only(clause.subject.as_ref())
+            // "Cast any number of red instant and/or sorcery cards from your graveyard without
+            // paying their mana costs": none of them, or one after another, each offered again
+            // with what is left (608.2g)
+            let any_number = matches!(s.quant, Quant::Indefinite(Count::AnyNumber));
+            let free = &(*free || any_number && act.mods == [ir::effect::Modifier::WithoutPayingManaCosts]);
+            let mods = act.mods.is_empty() || any_number && *free && act.mods == [ir::effect::Modifier::WithoutPayingManaCosts];
+            if !(clause.may || act.may || any_number) || !durations.is_empty() || !mods || !controller_only(clause.subject.as_ref())
                 || s.chooser.is_some() || s.random.is_some() || s.set.controller.is_some() || s.set.owner.is_some() || s.set.caster.is_some() {
                 return unsupported("program: a described cast other than its controller's own optional one");
             }
@@ -4550,7 +4557,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             binder.outcome = Some((player.clone(), cast, possible, e.instrs.len()));
             e.instrs.push(Instr::Cast { player, cards, offered,
                 costs: if *free { crate::permission::Costs::Free } else { crate::permission::Costs::Ordinary },
-                cast, possible, from: CastOrigin::Fixed(from), rider: None, haste: false, one: true, ceiling: None, fits, play: false });
+                cast, possible, from: CastOrigin::Fixed(from), rider: None, haste: false, one: !any_number, ceiling: None, fits, play: false });
             e.end_act(false, None);
             continue;
         }
@@ -4588,7 +4595,10 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 }
                 _ => None,
             };
-            if let Some(costs) = costs && (clause.may || act.may) && durations.is_empty() {
+            // "Cast any number of cards exiled with this creature": each of them offered, one
+            // cast after another, until its player declines (608.2g)
+            let any_number = matches!(what.items.as_slice(), [s] if matches!(s.quant, Quant::Indefinite(Count::AnyNumber)));
+            if let Some(costs) = costs && (clause.may || act.may || any_number) && durations.is_empty() {
                 let card_owner = matches!(clause.subject.as_ref(), Some(Subject::Selector(s))
                     if s.set == ObjectSet::of(Domain::Player) && s.chooser.is_none() && s.random.is_none()
                     && matches!(&s.quant, Quant::Definite(Ref::OwnerOf(of))
@@ -4621,6 +4631,10 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 let cards = match what.items.as_slice() {
                     [s] if matches!(s.quant, Quant::Definite(Ref::Anaphor(ir::Anaphor::Copy { .. } | ir::Anaphor::ThatCopy))) => {
                         vec![action::Operand::Reference(binder.copies.ok_or_else(|| crate::Unsupported("reference: no copy made before it".into()))?)]
+                    }
+                    [s] if any_number => {
+                        let all = ir::Objects { items: vec![Selector { quant: Quant::All, ..s.clone() }], conj: what.conj.clone() };
+                        e.objects(&all, support, &mut binder)?
                     }
                     _ => e.objects(what, support, &mut binder)?,
                 };
