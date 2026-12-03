@@ -723,6 +723,19 @@ impl Asks {
                 let ir::Condition::Controls { player, what, negated } = before.as_ref() else { unreachable!("matched") };
                 Asks::Controlled { players: Players::compile(player, support, &mut *bind)?, what: expr::Subject::compile(&what.items[0], &mut *bind)?, negated: *negated }
             }
+            // "When this creature dies, if it was a creature": of the object the event moved, as
+            // it last existed on the battlefield (608.2h, 603.10a), not the card it is now. What
+            // a target or another object was is still refused.
+            ir::Condition::Was(before) if matches!(before.as_ref(), ir::Condition::Is { what, pred: Predicate::A(set), .. }
+                if set.domain == ir::Domain::Permanent && set.zone.is_none() && set.controller.is_none() && set.owner.is_none()
+                    && set.caster.is_none() && !set.other
+                    && matches!(what.quant, Quant::Definite(Ref::This | Ref::Anaphor(ir::selector::Anaphor::It)))) => {
+                let Asks::Is { what, is, negated, .. } = Asks::compile(before, support, bind)? else { unreachable!("an Is condition compiles to one") };
+                if !matches!(what, Thing::Source | Thing::Named(expr::Subject::Input(_) | expr::Subject::MovedInput(_))) {
+                    return unsupported("past condition: only a moved card's characteristics are implemented");
+                }
+                Asks::Is { what, is, negated, past: true }
+            }
             ir::Condition::Was(before) if matches!(before.as_ref(), ir::Condition::Is { pred: Predicate::A(_), .. }) => {
                 let ir::Condition::Is { what, pred: Predicate::A(set), negated } = before.as_ref() else { unreachable!("matched") };
                 if set.domain != ir::Domain::Card || set.zone.is_some() || set.controller.is_some()
