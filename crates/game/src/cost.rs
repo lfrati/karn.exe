@@ -99,7 +99,7 @@ enum Objects { Source(Option<Candidates>), Choose { selection: Selection, among:
 pub(crate) fn announces_x(part: &CostPart) -> bool {
     let x = |cost: &ManaCost| cost.0.contains(&X);
     part.mana().is_some_and(x) || match part {
-        CostPart::Action(Action::PayLife(Amount::X)) | CostPart::Loyalty(Loyalty::Minus(Amount::X))
+        CostPart::Action(Action::PayLife(Amount::X) | Action::PayEnergy(Amount::X)) | CostPart::Loyalty(Loyalty::Minus(Amount::X))
             | CostPart::Action(Action::RemoveCounters { count: ir::CounterCount::Exactly(Amount::X), .. }) => true,
         CostPart::Action(Action::Waterbend(cost)) => x(cost),
         CostPart::Action(action) => crate::activate::object_payment(action)
