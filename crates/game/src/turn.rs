@@ -495,14 +495,13 @@ impl Game {
                 self.untap_step_day_night();
                 let untap: Vec<ObjId> =
                     self.battlefield.iter().copied().filter(|id| self.controller(*id) == self.active && !self.kept_tapped(*id)).collect();
-                // all at once: one event (502.3, 603.2c)
-                let from = self.log.end();
-                for id in untap {
-                    self.untap(id);
+                // "can't untap more than two permanents": which ones is theirs to choose
+                if let Some((among, count)) = self.untap_limit(self.active, &untap)? {
+                    self.procedures.push(crate::procedure::Procedure::UntapStep { untap, among: among.clone(), answer: None });
+                    self.decision = Some(Decision::Choose { player: self.active, choice: crate::state::Choice::Select { among, min: count, max: count } });
+                    return Ok(());
                 }
-                self.finish_simultaneous(from, crate::layers::Working::before(Vec::new()));
-                self.untap_step_passed();
-                return self.end_part();
+                return self.finish_untap_step(untap);
             }
             // the active player draws a card (504.1)
             Part::Draw if !self.players[self.active].lost => self.try_draw(self.active, 1)?,
@@ -522,6 +521,17 @@ impl Game {
         if self.decision.is_none() {
             self.settle()?;
         }        Ok(())
+    }
+
+    /// The untap step's permanents untap, all at once: one event (502.3, 603.2c).
+    pub(crate) fn finish_untap_step(&mut self, untap: Vec<ObjId>) -> crate::play::ActionResult<()> {
+        let from = self.log.end();
+        for id in untap {
+            self.untap(id);
+        }
+        self.finish_simultaneous(from, crate::layers::Working::before(Vec::new()));
+        self.untap_step_passed();
+        self.end_part()
     }
 
     /// The cleanup step. First the active player discards down to their maximum hand size

@@ -151,6 +151,9 @@ enum Cant {
     /// may draw each turn, those they drew this turn before the rule applied counted too
     /// (Narset, Parter of Veils rulings); a draw beyond it doesn't happen.
     Draw { limit: Option<u32> },
+    /// "can't untap more than two permanents during their untap steps": in their untap step,
+    /// the player untaps no more than `limit` of these, of their choice (502.3).
+    UntapInUntapStep { limit: u32, what: expr::Set },
 }
 
 impl Cant {
@@ -164,6 +167,10 @@ impl Cant {
             (EventAction::Deed(d), None) if !d.passive && matches!(d.verb, Verb::Cast | Verb::Draw)
                 && matches!(d.noun(Role::What).map(|w| &w.quant), Some(Quant::Indefinite(Count::AtLeast(_)))) =>
                 return unsupported("prohibition: casting more than some number, counted in no window"),
+            (EventAction::Deed(d), Some(Within::UntapStep)) if !d.passive && d.verb == Verb::Untap => match d.noun(Role::What).map(|w| &w.quant) {
+                Some(Quant::Indefinite(Count::AtLeast(Amount::Const(n)))) if *n >= 1 => Some(*n - 1),
+                _ => return unsupported("prohibition: untapping more than some number in the untap step, not a constant"),
+            },
             (_, None) => None,
             (_, Some(_)) => return unsupported("prohibition: a window of its own"),
         };
@@ -234,6 +241,18 @@ impl Cant {
                 Cant::Cast { from: set.as_ref().map(|s| expr::Set::compile(s, support, bind)).transpose()?,
                     except: from.is_some_and(|f| f.other_than), spell, own, limit }
             }
+            // "can't untap more than one land during their untap steps"
+            EventAction::Deed(d) if !d.passive && d.verb == Verb::Untap => {
+                let (Some(limit), [(Role::What, ir::event::Arg::Noun(what))]) = (limit, d.args.as_slice()) else {
+                    return unsupported("untap prohibition: other than a number of permanents in the untap step");
+                };
+                let set = &what.set;
+                if set.domain != Domain::Permanent || set.controller.is_some() || set.owner.is_some() || set.zone.is_some() || set.other
+                    || what.chooser.is_some() || what.random.is_some() {
+                    return unsupported("untap prohibition: permanents described other than by their qualities");
+                }
+                Cant::UntapInUntapStep { limit, what: expr::Set::compile(set, support, bind)? }
+            }
             // "can't draw more than one card each turn", "can't draw cards"
             EventAction::Deed(d) if !d.passive && d.verb == Verb::Draw => {
                 let [(Role::What, ir::event::Arg::Noun(what))] = d.args.as_slice() else { return unsupported("draw prohibition: other event roles") };
@@ -271,6 +290,7 @@ impl Cant {
                 if let Some(set) = from { out.extend(set.scalars()); }
                 if let Some(filter) = spell { filter.scalars(out); }
             }
+            Cant::UntapInUntapStep { what, .. } => out.extend(what.scalars()),
             Cant::BeTargeted(None) | Cant::Block { blocked: None, .. } | Cant::Happen(_) | Cant::ReceiveCounters(_) | Cant::Draw { .. } => {}
         }
     }
@@ -1303,6 +1323,30 @@ impl Game {
                     && limit.is_none_or(|n| self.cast_this_turn(&r, player, spell.as_ref()) >= n)
             })
         })
+    }
+
+    /// Of the permanents this player's untap step would untap, those an untap limit bounds
+    /// and how many of them they untap, of their choice (502.3); none: they all untap. Two
+    /// limits of one kind don't add together, the lower one applies (Static Orb ruling); a
+    /// limit that these permanents are within anyway changes nothing.
+    pub(crate) fn untap_limit(&self, player: PlayerId, untapping: &[ObjId]) -> crate::Res<Option<(Vec<ObjId>, usize)>> {
+        let mut binding: Option<(Vec<ObjId>, usize)> = None;
+        for r in self.in_force() {
+            for item in r.rule.cants() {
+                let Cant::UntapInUntapStep { limit, what } = item else { continue };
+                if !r.affects(self, Target::Player(player)) { continue; }
+                let limit = *limit as usize;
+                let among: Vec<ObjId> = untapping.iter().copied()
+                    .filter(|o| self.obj(*o).tapped && what.contains(self, &r.ctx, &r.locals, Target::Object(*o))).collect();
+                if among.len() <= limit { continue; }
+                binding = match binding {
+                    None => Some((among, limit)),
+                    Some((same, n)) if same == among => Some((same, n.min(limit))),
+                    Some(_) => return crate::unsupported("untap limits: two limits on different permanents in one untap step"),
+                };
+            }
+        }
+        Ok(binding)
     }
 
     /// How many more cards effects let this player draw this turn (121.1); none: no limit.

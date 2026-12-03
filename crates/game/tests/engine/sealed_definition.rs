@@ -35,7 +35,7 @@ fn what_was_compiled_answers_for_the_text_the_definition_holds() {
 
     // the same card with other text is another definition, compiled from that text: neither
     // the admission nor the compiled abilities of the first are carried to it
-    let refused = card("Tested", "{0}", "Artifact", "{T}: You gain 1 life.\nAs long as this artifact is untapped, players can't untap more than two permanents during their untap steps.");
+    let refused = card("Tested", "{0}", "Artifact", "{T}: You gain 1 life.\nAs long as this artifact is untapped, players can't untap more than two permanents each turn.");
     let rebuilt = card(refused.name(), "{0}", "Artifact", "{T}: You gain 1 life.\n{T}: Draw a card.");
     crate::support::refused(check(&refused).map_err(|e|e.0),"prohibition: a window of its own");
     assert_eq!(refused.abilities().len(), 2);

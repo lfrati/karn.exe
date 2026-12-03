@@ -2661,6 +2661,16 @@ impl Game {
                 Some(Procedure::RuleAction { .. }) => {
                     assert!(matches!(self.procedures.pop(), Some(Procedure::RuleAction { complete: true })));
                 }
+                Some(Procedure::UntapStep { .. }) => {
+                    let Some(Procedure::UntapStep { untap, among, answer: Some(Answer::Objects(chosen)) }) = self.procedures.pop() else {
+                        unreachable!("the untap step goes on once the permanents to untap are chosen");
+                    };
+                    let untap = untap.into_iter().filter(|o| !among.contains(o) || chosen.contains(o)).collect();
+                    self.finish_untap_step(untap).map_err(|error| match error {
+                        ActionError::Unsupported(reason) => reason,
+                        refused => crate::Unsupported(refused.to_string()),
+                    })?;
+                }
                 Some(Procedure::Land { .. }) => {
                     let Some(Procedure::Land { player, result: Some(result), reports, .. }) = self.procedures.pop() else {
                         unreachable!("land resumes after its child returns");

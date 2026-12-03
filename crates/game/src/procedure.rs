@@ -18,6 +18,9 @@ pub(crate) enum Procedure {
     /// it learns it was (305.2a, 608.2g).
     Land { player: crate::PlayerId, result: Option<crate::operation::Completed>, library_tops: Vec<Option<crate::ObjId>>, reports: bool },
     Returns { from: crate::event::Seq, complete: bool },
+    /// The untap step, waiting for the active player to choose which of `among` untap
+    /// (502.3): all of `untap` but those of `among` not chosen.
+    UntapStep { untap: Vec<crate::ObjId>, among: Vec<crate::ObjId>, answer: Option<crate::state::Answer> },
 }
 #[derive(Default)]
 pub(crate) struct Progress {
@@ -55,6 +58,7 @@ impl Game {
             Procedure::Resolution(at) => at.answer(answer),
             Procedure::Payment(payment) => payment.answer(answer),
             Procedure::AttackDeclaration(at) => at.answer = Some(answer),
+            Procedure::UntapStep { answer: answered, .. } => *answered = Some(answer),
             Procedure::StateBased(state) => state.answer(player, answer),
             _ => unreachable!("this procedure has no direct player decision"),
         }
@@ -79,6 +83,7 @@ impl Game {
             Procedure::RuleAction { complete } | Procedure::Cleanup { complete } | Procedure::Returns { complete, .. } => { assert!(!*complete); *complete = true; }
             Procedure::Payment(payment) => payment.operation_complete(result),
             Procedure::AttackDeclaration(_) => unreachable!("attack declaration does not call operations directly"),
+            Procedure::UntapStep { .. } => unreachable!("the untap step does not call operations"),
             Procedure::StateBased(_) => unreachable!("SBA batches do not directly call replacement operations"),
             Procedure::Operation(operation) => operation.child_complete(result),
         }
