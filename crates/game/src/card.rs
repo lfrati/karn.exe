@@ -121,6 +121,8 @@ pub struct CardDef {
     /// The restrictions and requirements its static abilities state, lowered once when this
     /// definition is loaded, each with the refusal of one the engine does not hold in force.
     pub(crate) restrictions: Vec<crate::program::registration::Registered<crate::program::registration::Restriction>>,
+    /// "Cast this spell only …": when it may begin to be cast (601.3), of which paragraph.
+    pub(crate) cast_limits: crate::Res<Vec<(usize, crate::announcement::Limit)>>,
     /// What its static abilities say their subjects are (611.3), lowered once in the same
     /// way, each with the refusal of one the engine does not apply.
     pub(crate) characteristics: Vec<crate::program::registration::Registered<crate::program::registration::Characteristic>>,
@@ -202,7 +204,7 @@ impl CardDef {
         let keyword_declarations = crate::keyword::declarations(&abilities);
         let keyword_abilities = crate::keyword::executable_in(&keyword_declarations);
         let opening = crate::start::compile(&abilities);
-        let mut def = CardDef { activation_timing: Vec::new(), activation_modifiers: Vec::new(), unused_permissions: Vec::new(), declaration_abilities, activation_keywords, companion: None, cast_permissions: Vec::new(), library_permissions: Vec::new(), opening, back: None, modal: false, alternative_spell: None, prepare_spell: None, overloaded: None, is_prepare_spell: false, front_mana_value: None, admission: Ok(()), costs: Default::default(), plot: None, suspend: None, keyword_declarations, keyword_abilities, keywords: Vec::new(), halves, name, cost, supertypes, types, subtypes, colors, text_colors, pt, loyalty, abilities, modes, programs: Vec::new(), links: crate::binding::Links::default(), functioning: Default::default(), cost_changes: Vec::new(), restrictions: Vec::new(), characteristics: Vec::new(), triggers: Vec::new(), trigger_modifiers: Vec::new(), replacements: Vec::new(), enchant: Ok(None), forms: Forms::default(), room: None, door: None };
+        let mut def = CardDef { activation_timing: Vec::new(), activation_modifiers: Vec::new(), unused_permissions: Vec::new(), declaration_abilities, activation_keywords, companion: None, cast_permissions: Vec::new(), library_permissions: Vec::new(), opening, back: None, modal: false, alternative_spell: None, prepare_spell: None, overloaded: None, is_prepare_spell: false, front_mana_value: None, admission: Ok(()), costs: Default::default(), plot: None, suspend: None, keyword_declarations, keyword_abilities, keywords: Vec::new(), halves, name, cost, supertypes, types, subtypes, colors, text_colors, pt, loyalty, abilities, modes, programs: Vec::new(), links: crate::binding::Links::default(), functioning: Default::default(), cost_changes: Vec::new(), restrictions: Vec::new(), cast_limits: Ok(Vec::new()), characteristics: Vec::new(), triggers: Vec::new(), trigger_modifiers: Vec::new(), replacements: Vec::new(), enchant: Ok(None), forms: Forms::default(), room: None, door: None };
         def.functioning = crate::functions::Functioning::compile(&def);
         def.links = crate::binding::compile(&def);
         def.keywords = crate::keyword::held(&def);
@@ -219,6 +221,7 @@ impl CardDef {
         def.activation_modifiers = crate::activate::modifiers(&def);
         def.activation_timing = crate::activate::timing::registrations(&def);
         def.restrictions = crate::program::registration::restrictions(&def);
+        def.cast_limits = crate::announcement::cast_limits(&def);
         def.characteristics = crate::program::registration::characteristics(&def);
         def.triggers = crate::trigger::templates(&def);
         def.trigger_modifiers = crate::trigger::modifiers(&def);

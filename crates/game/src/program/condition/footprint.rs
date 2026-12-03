@@ -45,6 +45,7 @@ impl Asks {
             Self::HadCounters { count, .. } => count.inputs() | I::at(D::Source,P::COUNTERS) | I::at(D::Context,P::HISTORY),
             Self::Entered { under, count, .. } | Self::Departed { under, count, .. } => under.as_ref().map_or(I::NONE,Players::inputs) | count.inputs() | I::at(D::Context,P::HISTORY | P::TURN),
             Self::LifeLost { players, count, .. } => players.inputs() | count.inputs() | I::at(D::Context,P::HISTORY | P::TURN),
+            Self::AttackedThisStep { players, .. } => players.inputs() | I::at(D::Context,P::HISTORY | P::TURN),
             Self::AttackedWith { players, those, count, .. } => players.inputs() | those.inputs().over_objects() | count.inputs() | I::at(D::Context,P::HISTORY | P::TURN),
             Self::CastBy { players, .. } => players.inputs() | I::at(D::Context,P::HISTORY | P::BINDINGS),
             Self::Coin { .. } | Self::CastFrom { .. } | Self::Kicked { .. } | Self::OptionalPaid { .. } | Self::CostPaid { .. } | Self::Gift { .. } | Self::Stored { .. } | Self::Outcome { .. } => I::at(D::Context,P::BINDINGS),

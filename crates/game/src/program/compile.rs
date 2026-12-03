@@ -1802,6 +1802,12 @@ fn text_steps<'a>(effect: &'a Effect, support: &Support<'_>) -> Res<Vec<TextStep
     for (i, sentence) in effect.0.iter().enumerate() {
         if folded == Some(i) { continue; }
         if let Some(change) = crate::announcement::activation_change(sentence, support) { change?; continue; }
+        // "Cast this spell only during combat.": when its card may be cast, not an instruction
+        // ([`crate::announcement::cast_limits`])
+        if let Sentence::CastRestrictions(_) = sentence {
+            if !matches!(support.ability(), Some(ir::Ability::Text(_))) { return unsupported("a casting restriction of an ability"); }
+            continue;
+        }
         if let Sentence::Restrictions(items) = sentence {
             if !matches!(support.ability(), Some(ir::Ability::Activated { .. })) { return unsupported("activation restriction on non-activated effect"); }
             let _ = items; // compiled into announcement metadata below

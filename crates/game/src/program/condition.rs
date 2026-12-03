@@ -331,6 +331,9 @@ enum Asks {
     /// declared as attackers this turn that `those` describes, as each was or last was.
     AttackedWith { players: Players, those: expr::Set, count: Quantity, negated: bool },
     LifeLost { players: Players, count: Quantity, negated: bool },
+    /// "if you've been attacked this step": creatures were declared as attacking that player
+    /// in this step (508.3b).
+    AttackedThisStep { players: Players, negated: bool },
     Happened { pattern: crate::trigger::Pattern, turn: crate::history::Turn, each: bool, times: Quantity, negated: bool },
     /// "this spell was cast from a graveyard", "… from your hand", "… from anywhere other
     /// than your hand": the zone the spell whose text this is was cast from (601.2a), one of
@@ -860,6 +863,30 @@ impl Asks {
                     .unwrap_or(Quantity::AtLeast(expr::Number::Const(1)));
                 Asks::LifeLost { players: Players::compile(subject,support,bind)?, count, negated:*negated }
             }
+            // "if you've been attacked this step"
+            ir::Condition::Happened { pattern, window: Some(ir::condition::Window::ThisStep), times: None, negated, .. }
+                if matches!(pattern.actions.as_slice(), [ir::EventAction::Deed(d)] if d.verb == ir::Verb::Attack && d.passive && d.args.is_empty()) => {
+                let [player] = pattern.subjects.as_slice() else { return unsupported("attacked this step: one player required"); };
+                if player.set.domain != ir::Domain::Player || *pattern != ir::event::EventPattern::new(pattern.subjects.clone(), pattern.actions.clone()) {
+                    return unsupported("attacked this step: qualified attack");
+                }
+                Asks::AttackedThisStep { players: Players::compile(player, support, bind)?, negated: *negated }
+            }
+            // "if it attacked this turn", "if that creature blocked this turn": of one object,
+            // whether it is one that did (508.1, 509.1)
+            ir::Condition::Happened { pattern, window: Some(ir::condition::Window::ThisTurn), times: None, negated, .. }
+                if matches!(pattern.subjects.as_slice(), [s] if matches!(s.quant, Quant::Definite(_)) && s.set.domain != ir::Domain::Player)
+                    && matches!(pattern.actions.as_slice(), [ir::EventAction::Attacks { alone: false, defender, with: None }] if defender.is_empty())
+                        | matches!(pattern.actions.as_slice(), [ir::EventAction::Blocks { blocked: None }])
+                    && *pattern == ir::event::EventPattern::new(pattern.subjects.clone(), pattern.actions.clone()) => {
+                let [what] = pattern.subjects.as_slice() else { unreachable!("matched") };
+                let did = ir::Atom::Did { action: Box::new(pattern.actions[0].clone()), when: ir::amount::When::ThisTurn, negated: false };
+                // only a permanent attacks or blocks (506.4)
+                let mut set = ir::ObjectSet::of(ir::Domain::Permanent);
+                set.filter = ir::Filter::All(vec![ir::Filter::Atom(did)]);
+                let is = ir::Condition::Is { what: Box::new(what.clone()), pred: ir::Predicate::A(set), negated: *negated };
+                return Self::compile(&is, support, bind);
+            }
             ir::Condition::Happened { pattern, window: Some(window @ (ir::condition::Window::ThisTurn | ir::condition::Window::LastTurn)), times, tense: _, negated } => {
                 if pattern.counted() { return unsupported("condition: whether the n-th of something happened this turn"); }
                 // what happened this turn is all noted ([`crate::history`]); of the turn
@@ -1094,6 +1121,8 @@ impl Asks {
                     && those.contains(game, &Ctx { was: Some(*o), then: Some((*o, seen)), ..ctx.clone() }, locals, Target::Object(*o))).count();
                 count.is(game, ctx, locals, with)
             })) != *negated,
+            Asks::AttackedThisStep { players, negated } => players.hold(players.players(game, ctx, locals).into_iter()
+                .map(|p| game.attacked_this_step(p))) != *negated,
             Asks::LifeLost { players, count, negated } => players.hold(players.players(game,ctx,locals).into_iter()
                 .map(|p|count.is(game,ctx,locals,game.life_lost_this_turn(p) as usize))) != *negated,
             Asks::Happened { pattern, turn, times: Quantity::AtLeast(expr::Number::Const(1)), negated, .. } =>
@@ -1171,6 +1200,7 @@ impl Asks {
             }
             Asks::Entered { under, count, .. } | Asks::Departed { under, count, .. } => { if let Some(players) = under { players.scalars(out); } count.scalars(out); },
             Asks::LifeLost { players, count, .. } => { players.scalars(out); count.scalars(out); },
+            Asks::AttackedThisStep { players, .. } => players.scalars(out),
             Asks::AttackedWith { players, those, count, .. } => { players.scalars(out); out.extend(those.scalars()); count.scalars(out); },
             Asks::Happened { times, .. } => times.scalars(out),
             Asks::CastFor { what, .. } => what.scalars(out),
@@ -1221,6 +1251,7 @@ impl Asks {
             }
             Asks::Entered { under, count, .. } | Asks::Departed { under, count, .. } => Reads::HISTORY | quantity(count) | under.as_ref().map_or(Reads::NONE, players),
             Asks::LifeLost { players: who, count, .. } => Reads::HISTORY | players(who) | quantity(count),
+            Asks::AttackedThisStep { players: who, .. } => Reads::HISTORY | players(who),
             Asks::Happened { .. } | Asks::AttackedWith { .. } => Reads::ALL,
             Asks::And(v) | Asks::Or(v) => v.iter().fold(Reads::NONE, |all, c| all | c.reads()),
         }

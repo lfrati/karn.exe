@@ -283,9 +283,10 @@ pub fn target_slots(game: &Game, ctx: Ctx<'static>, modes: &[usize]) -> Res<Vec<
 
 /// Activation timing is compiled metadata, not an instruction followed during resolution.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Limit { Sorcery, Lifetime, Once, Times(u32), If(crate::program::condition::Condition) }
+pub(crate) enum Limit { Sorcery, Lifetime, Once, Times(u32), If(crate::program::condition::Condition), Window(Window) }
 impl Limit {
     pub(crate) fn compile(r: &ir::Restriction, support: &crate::select::Support<'_>) -> Res<Self> {
+        if let Some(window) = Window::compile(r, support) { return window.map(Self::Window); }
         match r {
             ir::Restriction::Once => Ok(Self::Lifetime),
             ir::Restriction::Sorcery => Ok(Self::Sorcery), ir::Restriction::OnceEachTurn => Ok(Self::Once),
@@ -300,6 +301,127 @@ impl Limit {
             other => crate::unsupported(format!("activate only: {}", crate::select::name(other))),
         }
     }
+
+    /// Does this limit allow casting this card now (601.3)? Of a spell's own "cast this spell
+    /// only …", which holds however it is cast, by an effect too: a permission to cast it at
+    /// another time doesn't lift it.
+    pub(crate) fn allows_cast(&self, game: &Game, ctx: &Ctx) -> bool {
+        match self {
+            Self::Sorcery => game.sorcery_timing(ctx.controller),
+            Self::If(condition) => condition.evaluate(game, ctx, &crate::program::expr::NoLocals),
+            Self::Window(window) => window.holds(game, ctx),
+            Self::Lifetime | Self::Once | Self::Times(_) => true,
+        }
+    }
+}
+
+/// "Only during combat", "only before the combat damage step", "only during an opponent's
+/// upkeep": the parts of a turn in which it may be done, and of whose turns (601.3, 602.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Window { parts: Vec<ir::Part>, turn: Option<crate::program::condition::Condition> }
+impl Window {
+    /// The window a restriction says, when it says one.
+    fn compile(r: &ir::Restriction, support: &crate::select::Support<'_>) -> Option<Res<Self>> {
+        use ir::{Part, Restriction};
+        use ir::event::During;
+        const BEGINNING: [Part; 3] = [Part::Untap, Part::Upkeep, Part::Draw];
+        const COMBAT: [Part; 5] = [Part::BeginningOfCombat, Part::DeclareAttackers, Part::DeclareBlockers, Part::CombatDamage, Part::EndOfCombat];
+        let parts = |parts: &[Part]| Some(Ok(Self { parts: parts.to_vec(), turn: None }));
+        // "before attackers are declared": attackers are declared as the declare attackers
+        // step begins, before any player gets priority in it (508.1, 508.2); blockers, so as
+        // the declare blockers step begins (509.1, 509.2)
+        let declaration = |in_combat: bool, after: bool, blockers: bool| -> Vec<Part> {
+            let declared = if blockers { Part::DeclareBlockers } else { Part::DeclareAttackers };
+            Part::ORDER.into_iter().filter(|p| {
+                let before = Part::ORDER.iter().position(|q| q == p) < Part::ORDER.iter().position(|q| *q == declared);
+                (!in_combat || COMBAT.contains(p)) && before != after
+            }).collect()
+        };
+        match r {
+            // "only before the combat damage step": any part of the turn before it (510)
+            Restriction::BeforeCombatDamage => parts(&[BEGINNING.as_slice(), &[Part::PrecombatMain], &COMBAT[..3]].concat()),
+            // "only after combat": once the combat phase is over (506.1)
+            Restriction::AfterCombat => parts(&[Part::PostcombatMain, Part::End, Part::Cleanup]),
+            Restriction::AnyUpkeep => parts(&[Part::Upkeep]),
+            Restriction::Declaration { in_combat, after, blockers } => parts(&declaration(*in_combat, *after, *blockers)),
+            Restriction::During(during @ (During::Combat | During::Step(..))) => Some(Self::during(during, support)),
+            // "only during your turn, before attackers are declared": both at once
+            Restriction::DuringBefore { during, blockers } => Some((|| {
+                let before = declaration(false, false, *blockers);
+                let mut window = match during {
+                    During::Turn(whose) => Self { parts: Part::ORDER.to_vec(), turn: Some(Self::turn(whose, false, support)?) },
+                    During::NotTurn(whose) => Self { parts: Part::ORDER.to_vec(), turn: Some(Self::turn(whose, true, support)?) },
+                    other => Self::during(other, support)?,
+                };
+                window.parts.retain(|p| before.contains(p));
+                Ok(window)
+            })()),
+            _ => None,
+        }
+    }
+
+    /// "During combat", "during your upkeep", "during combat on an opponent's turn".
+    fn during(during: &ir::event::During, support: &crate::select::Support<'_>) -> Res<Self> {
+        use ir::Part;
+        use ir::event::{During, Step, StepOwner};
+        const COMBAT: [Part; 5] = [Part::BeginningOfCombat, Part::DeclareAttackers, Part::DeclareBlockers, Part::CombatDamage, Part::EndOfCombat];
+        let (step, owner) = match during {
+            During::Combat => return Ok(Self { parts: COMBAT.to_vec(), turn: None }),
+            During::Step(step, owner) => (step, owner),
+            other => return crate::unsupported(format!("only during: {}", crate::select::name(other))),
+        };
+        let parts: &[Part] = match step {
+            Step::Upkeep => &[Part::Upkeep],
+            Step::Draw => &[Part::Draw],
+            Step::FirstMain => &[Part::PrecombatMain],
+            Step::SecondMain => &[Part::PostcombatMain],
+            Step::Main => &[Part::PrecombatMain, Part::PostcombatMain],
+            // "during combat on your turn": the combat phase of those turns (506.1)
+            Step::Combat => &COMBAT,
+            Step::DeclareAttackers => &[Part::DeclareAttackers],
+            Step::DeclareBlockers => &[Part::DeclareBlockers],
+            Step::EndOfCombat => &[Part::EndOfCombat],
+            Step::End => &[Part::End],
+            Step::Cleanup => &[Part::Cleanup],
+            Step::Turn | Step::Untap => return crate::unsupported(format!("only during: {}", crate::select::name(step))),
+        };
+        let turn = match owner {
+            StepOwner::Player { who, next: false } => Some(Self::turn(who, false, support)?),
+            StepOwner::Each | StepOwner::The { next: false } | StepOwner::This => None,
+            other => return crate::unsupported(format!("only during: {}", crate::select::name(other))),
+        };
+        Ok(Self { parts: parts.to_vec(), turn })
+    }
+
+    /// Of this player's turns ("your", "an opponent's"), or, `negated`, of every other.
+    fn turn(whose: &ir::Selector, negated: bool, support: &crate::select::Support<'_>) -> Res<crate::program::condition::Condition> {
+        let turn = ir::Condition::Turn { whose: Box::new(whose.clone()), negated };
+        crate::program::condition::Condition::compile(&turn, support, &mut crate::program::expr::linked(support))
+    }
+
+    pub(crate) fn holds(&self, game: &Game, ctx: &Ctx) -> bool {
+        self.parts.contains(&game.part) && self.turn.as_ref().is_none_or(|c| c.evaluate(game, ctx, &crate::program::expr::NoLocals))
+    }
+}
+
+/// "Cast this spell only during combat.", "Cast this spell only if you control a snow land.":
+/// when its card may begin to be cast (601.3), with the paragraph of each, lowered once.
+pub(crate) fn cast_limits(def: &crate::card::CardDef) -> Res<Vec<(usize, Limit)>> {
+    let mut limits = Vec::new();
+    for (i, ability) in def.abilities.iter().enumerate() {
+        let ir::Ability::Text(effect) = ability else { continue };
+        for sentence in &effect.0 {
+            let ir::Sentence::CastRestrictions(restrictions) = sentence else { continue };
+            let support = crate::select::Support::definition(def, Some(crate::binding::AbilityKey::printed(i)));
+            for r in restrictions {
+                match Limit::compile(r, &support)? {
+                    Limit::Lifetime | Limit::Once | Limit::Times(_) => return crate::unsupported(format!("cast only: {}", crate::select::name(r))),
+                    limit => limits.push((i, limit)),
+                }
+            }
+        }
+    }
+    Ok(limits)
 }
 /// A self cost adjustment belongs to announcement, not to the resolving body (602.2b).
 #[derive(Debug, Clone, PartialEq, Eq)]

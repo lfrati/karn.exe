@@ -654,6 +654,8 @@ fn check_face_as(def: &CardDef, alternative: bool, r: &mut Refusals) -> Res<()> 
     r.part(|| format!("{}, its suspend action", def.name()));
     if let Some(suspend) = &def.suspend { r.need(suspend.clone())?; }
     if crate::keyword::replicate_count(def) > 1 { r.say("multiple replicate costs require separately identified announcements (702.56b)")?; }
+    r.part(|| format!("{}, when it may be cast", def.name()));
+    r.need(def.cast_limits.clone())?;
     r.part(|| format!("{}, its companion condition", def.name()));
     if let Some(companion) = &def.companion { r.need(companion.clone())?; }
     if crate::keyword::entwine_count(def) > 1 { r.say("multiple entwine costs require separately identified announcements (702.42)")?; }
@@ -802,6 +804,8 @@ fn check_face_as(def: &CardDef, alternative: bool, r: &mut Refusals) -> Res<()> 
             // how it is cast, which functions on the stack (113.6d): checked with its casting costs
             a if crate::functions::casting_cost(a).is_some() || crate::functions::optional_cost(a).is_some() || crate::functions::alternative_cost(a).is_some()
                 || crate::functions::casting_zone(a).is_some() => {},
+            // "Cast this spell only during combat.": checked with when it may be cast
+            Ability::Text(ir::Effect(sentences)) if !sentences.is_empty() && sentences.iter().all(|s| matches!(s, Sentence::CastRestrictions(_))) => {},
             // of a modal ability each mode, which may be chosen alone or with others (700.2)
             Ability::Triggered { trigger, .. } => {
                 r.trigger(def, i, def.trigger_ok(i).expect("a triggered ability"))?;
@@ -2027,6 +2031,13 @@ impl Game {
         // creature or a legendary planeswalker (205.4e)
         if !self.legendary_cast_allowed(player, def) {
             return Err("a legendary instant or sorcery is cast only by a player who controls a legendary creature or planeswalker (205.4e)".into());
+        }
+        // "Cast this spell only during combat.": however it is cast (601.3)
+        if let Ok(limits) = &def.cast_limits && !limits.is_empty() {
+            let ctx = Ctx { casting: Some((card, cast_as)), x, ..Ctx::for_spell(player, card) };
+            if !limits.iter().all(|(i, limit)| limit.allows_cast(self, &ctx.clone().with_ability(*i))) {
+                return Err("that spell can't be cast now: its own text says when it may be (601.3)".into());
+            }
         }
         // the cost it is cast for (601.2b, 601.2f): its mana cost, its flashback cost from a
         // graveyard, an alternative cost its card prints, or one an effect offers it for

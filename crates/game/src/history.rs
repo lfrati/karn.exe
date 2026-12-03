@@ -189,6 +189,9 @@ pub(crate) struct ThisTurn {
     /// attacked this turn", "target creature that blocked this turn" (509.1). A creature put
     /// onto the battlefield attacking or blocking never attacked or blocked (508.4, 509.4).
     attacked: Vec<crate::event::Target>,
+    /// The players creatures were declared as attacking in the current step (508.3b): "only
+    /// if you've been attacked this step". Forgotten as each step begins.
+    step_attacked: Vec<crate::PlayerId>,
     blocked: Vec<ObjId>,
     /// Each creature tapped to pay a saddle (true) or crew (false) cost this turn, and the
     /// permanent it saddled or crewed: "creature that saddled it this turn" (702.171c,
@@ -345,7 +348,8 @@ impl Game {
             self.turn_history_mut().damaged.push((*source, *to, *combat));
         }
         match event {
-            Event::Attacked { attacker, .. } => {
+            Event::Attacked { attacker, target } => {
+                if let crate::event::Target::Player(p) = target && !self.this_turn.step_attacked.contains(p) { self.turn_history_mut().step_attacked.push(*p); }
                 let controller = self.controller(*attacker);
                 // as it was declared: what it is since does not change what it attacked as (608.2i)
                 let seen = (!self.this_turn.declared.iter().any(|(_, o, _)| o == attacker)).then(|| self.seen(*attacker, None));
@@ -530,7 +534,10 @@ impl Game {
     }
 
     /// A step or phase begins: each draw step, an extra one too, counts its own draws.
-    pub(crate) fn forget_step(&mut self) { self.this_turn.draw_step = 0; }
+    pub(crate) fn forget_step(&mut self) { self.this_turn.draw_step = 0; self.this_turn.step_attacked.clear(); }
+
+    /// Were creatures declared as attacking this player in the current step (508.3b)?
+    pub(crate) fn attacked_this_step(&self, player: crate::PlayerId) -> bool { self.this_turn.step_attacked.contains(&player) }
 
     /// A type at entry is a historical fact, unaffected by later control/type changes.
     pub(crate) fn entered_this_turn(&self, player: Option<crate::PlayerId>, kind: ir::CardType) -> usize {
@@ -592,6 +599,7 @@ impl Game {
         self.this_turn.life_lost.clear();
         self.this_turn.damaged.clear();
         self.this_turn.attacked.clear();
+        self.this_turn.step_attacked.clear();
         self.this_turn.blocked.clear();
         self.this_turn.discarded.clear();
         self.this_turn.draw_step = 0;

@@ -391,6 +391,9 @@ impl Game {
             crate::announcement::Limit::Sorcery if !self.sorcery_timing(player) => {
                 Err("that ability is activated only as a sorcery: in a main phase of your own turn with the stack empty (602.5d)".into())
             }
+            crate::announcement::Limit::Window(window) if !window.holds(self, &self.ability_ctx(player, source, index)) => {
+                Err("that ability can't be activated now: its own text says when it may be (602.5)".into())
+            }
             crate::announcement::Limit::If(condition) if !condition.evaluate(self, &self.ability_ctx(player, source, index), &crate::program::expr::NoLocals) => {
                 // a level bar is activated only from the level before it (716.2a)
                 match self.abilities(source).get(index).and_then(|a| crate::class::bar_level(a)) {
