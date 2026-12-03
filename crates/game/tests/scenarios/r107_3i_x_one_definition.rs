@@ -95,4 +95,3 @@ fn r107_3i_emergent_woodwurm_offers_permanents_of_mana_value_x_or_less() {
     cite!(["107.3i"]; assert_eq!(offered, Some(vec!["Grizzly Bears".to_string(), "Hill Giant".to_string(), "Island".to_string()])));
     cite!(["107.3c"]; assert_eq!(names(&t, &t.g.battlefield), ["Emergent Woodwurm", "Hill Giant"]));
 }
-

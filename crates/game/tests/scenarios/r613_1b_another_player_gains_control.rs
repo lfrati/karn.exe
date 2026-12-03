@@ -94,6 +94,6 @@ fn combat(t: &mut T, attacker: game::ObjId) {
 #[test]
 fn r613_1b_the_player_with_the_most_life_is_refused() {
     // Uncited (admission): refused rather than given to the wrong player.
-    assert_eq!(game::play::check(&crate::support::oracle("Ghazbán Ogre")).err().map(|u| u.0).as_deref(),
-        Some("gain control: a different player or a repeated quantity"));
+    crate::support::refused(game::play::check(&crate::support::oracle_read("Ghazbán Ogre")).map_err(|u| u.0),
+        "gain control: a different player or a repeated quantity");
 }
