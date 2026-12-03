@@ -41,7 +41,7 @@ fn r107_3a_skullmane_baku_removes_x_ki_counters_for_minus_x() {
 
     let (mut t, baku, giant) = board();
     t.g.players[0].pool = mana_pool("C");
-    cite!(["118.3"]; refused("counter"): t.g.act(0, Move::WithX(4, Box::new(paid("C", Move::Activate { source: baku, ability: 1, targets: vec![vec![Target::Object(giant)]], paying: vec![] })))));
+    cite!(["118.3"]; refused("Skullmane Baku can't have 4 ki counters removed to pay this cost"): t.g.act(0, Move::WithX(4, Box::new(paid("C", Move::Activate { source: baku, ability: 1, targets: vec![vec![Target::Object(giant)]], paying: vec![] })))));
     cite!(["118.3"]; assert_eq!(t.g.counters(baku).get("ki").copied(), Some(3)));
 }
 

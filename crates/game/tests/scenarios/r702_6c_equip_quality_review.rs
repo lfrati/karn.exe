@@ -53,7 +53,7 @@ fn r613_1f_puresteel_paladins_equip_0_lasts_while_metalcraft_holds() {
     t.mana(1, "{1}{R}").cast(1, "Shatter", vec![Tgt::Object(thopter)], mana_pool("CR")).unwrap();
     t.g.act(1, Move::Pass).unwrap();
     let paladin = t.find_in_battlefield("Puresteel Paladin");
-    cite!(["602.5d", "702.6a"]; refused("sorcery"): equip(&mut t, 0, splitter, 1, paladin, ""));
+    cite!(["602.5d", "702.6a"]; refused("that ability is activated only as a sorcery: in a main phase of your own turn with the stack empty"): equip(&mut t, 0, splitter, 1, paladin, ""));
     t.resolve();
     t.expect().rules(["701.8a"]).zone(0, Zone::Graveyard, &["Ornithopter"]).check();
     cite!(["613.1f", "611.3a"]; assert_eq!(activated(&t, splitter).len(), 1, "two artifacts: no equip {{0}}"));

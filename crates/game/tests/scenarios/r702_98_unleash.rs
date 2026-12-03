@@ -40,7 +40,7 @@ fn r702_98a_with_the_counter_it_cannot_block() {
     let cackler = cackler(&mut t, true);
     t.expect().rules(["702.98a", "614.1c"]).counters("Rakdos Cackler", "+1/+1", 1).pt("Rakdos Cackler", 2, 2).check();
     let bears = to_blockers(&mut t);
-    cite!(["702.98a", "509.1b"]; refused("can't block"): t.g.act(0, Move::Block(vec![(cackler, bears)])));
+    cite!(["702.98a", "509.1b"]; refused("Rakdos Cackler can't block Grizzly Bears: Rakdos Cackler says it can't, or not that way"): t.g.act(0, Move::Block(vec![(cackler, bears)])));
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn r702_98a_any_counter_keeps_it_from_blocking() {
     t.resolve();
     t.expect().rules(["702.77a"]).counters("Rakdos Cackler", "+1/+1", 1).check();
     let bears = to_blockers(&mut t);
-    cite!(["702.98a", "509.1b"]; refused("can't block"): t.g.act(0, Move::Block(vec![(cackler, bears)])));
+    cite!(["702.98a", "509.1b"]; refused("Rakdos Cackler can't block Grizzly Bears: Rakdos Cackler says it can't, or not that way"): t.g.act(0, Move::Block(vec![(cackler, bears)])));
 }
 
 #[test]

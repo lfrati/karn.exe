@@ -185,7 +185,7 @@ fn r700_2_quandrix_commands_fourth_mode_shuffles_from_its_target_players_graveya
     t.mana(0, "{1}{G}{U}");
     cite!(["601.2c", "115.1"]; refused("an illegal target, Hill Giant"): t.g.act(0, cast(&[2, 3], vec![vec![bears], vec![Target::Player(1)], vec![angel, giant]])));
     // up to three: a fourth card is one too many (115.1, 601.2c)
-    cite!(["601.2c"]; refused("target"): t.g.act(0, cast(&[2, 3], vec![vec![bears], vec![Target::Player(1)], vec![angel, bolt, forest, island]])));
+    cite!(["601.2c"]; refused("wrong number of targets: 4 chosen, it takes 0 to 3"): t.g.act(0, cast(&[2, 3], vec![vec![bears], vec![Target::Player(1)], vec![angel, bolt, forest, island]])));
     cite!(["700.2a", "601.2c"]; ok: t.g.act(0, cast(&[2, 3], vec![vec![bears], vec![Target::Player(1)], vec![angel, bolt, forest]])));
     t.resolve();
     t.expect().rules(["700.2a", "701.24a", "122.1a"])

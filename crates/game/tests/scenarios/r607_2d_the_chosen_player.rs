@@ -27,7 +27,7 @@ fn r702_16b_true_name_nemesis_cant_be_targeted_by_the_chosen_players_spells() {
     t.g.act(0, Move::Pass).unwrap();
     t.mana(1, "{R}");
     let bolt = t.cast(1, "Lightning Bolt", vec!["True-Name Nemesis".into()], mana_pool("R")).map(|_| ());
-    cite!(["702.16b"]; refused("protection"): bolt);
+    cite!(["702.16b"]; refused("an illegal target, True-Name Nemesis: it has protection from that"): bolt);
 }
 
 // Rules: 607.2d, 702.16b

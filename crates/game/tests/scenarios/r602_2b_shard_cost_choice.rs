@@ -61,7 +61,7 @@ fn r601_2b_granite_shard_refuses_the_cost_not_chosen() {
     let mut g = game(&["Granite Shard"]);
     let shard = g.put(0, 0, Zone::Battlefield);
     g.players[0].pool.colors[3] = 1;
-    cite!(["601.2h"]; refused("pay"): g.clone().act(0, activate(0, "R", shard, Target::Player(1))));
+    cite!(["601.2h"]; refused("the supplied mana does not pay that cost, all of it and no more"): g.clone().act(0, activate(0, "R", shard, Target::Player(1))));
     cite!(["601.2h"]; ok: g.act(0, activate(1, "R", shard, Target::Player(1))));
 }
 

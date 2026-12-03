@@ -149,7 +149,7 @@ fn r608_2b_bonfire_at_a_planeswalker_gone_does_nothing() {
 #[test]
 fn r702_11_bonfire_cant_target_a_hexproof_player() {
     let mut t = Board::new(2).fill(5).at(Part::PrecombatMain).battlefield(1, &["Leyline of Sanctity"]).hand(0, &["Bonfire of the Damned"]).build();
-    cite!(["702.11", "115.1"]; refused("hexproof"): bonfire(&mut t, Target::Player(1)));
+    cite!(["702.11", "115.1"]; refused("an illegal target, that player: that player has hexproof"): bonfire(&mut t, Target::Player(1)));
 }
 
 // Rules: 115.4, 120.3

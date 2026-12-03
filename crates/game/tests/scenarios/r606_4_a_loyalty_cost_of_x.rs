@@ -40,7 +40,7 @@ fn r606_4_chandra_nalaar_minus_x_deals_x_damage() {
     let mut t = board();
     let chandra = walker(&mut t, "Chandra Nalaar", 6);
     let giant = t.find_in_battlefield("Hill Giant");
-    cite!(["118.3"]; refused("loyalty"): t.g.act(0, Move::WithX(7, Box::new(Move::Activate { source: chandra, ability: 1, targets: vec![vec![Target::Object(giant)]], paying: vec![] }))));
+    cite!(["118.3"]; refused("Chandra Nalaar can't have 7 loyalty counters removed to pay this cost"): t.g.act(0, Move::WithX(7, Box::new(Move::Activate { source: chandra, ability: 1, targets: vec![vec![Target::Object(giant)]], paying: vec![] }))));
     cite!(["118.3"]; assert_eq!(loyalty(&t, chandra), 6));
 }
 
@@ -89,5 +89,5 @@ fn r606_4_sorin_minus_x_targets_a_card_of_mana_value_x() {
 
     let (mut t, sorin) = board();
     let giant = t.find_in(0, Zone::Graveyard, "Hill Giant");
-    cite!(["601.2c"]; refused("target"): t.g.act(0, Move::WithX(2, Box::new(Move::Activate { source: sorin, ability: 2, targets: vec![vec![Target::Object(giant)]], paying: vec![] }))));
+    cite!(["601.2c"]; refused("an illegal target, Hill Giant: its mana value is 4, and the target says mana value 2"): t.g.act(0, Move::WithX(2, Box::new(Move::Activate { source: sorin, ability: 2, targets: vec![vec![Target::Object(giant)]], paying: vec![] }))));
 }

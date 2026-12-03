@@ -65,7 +65,7 @@ fn r702_37f_warbreak_trumpeter_makes_x_goblins_only_for_its_morph_cost() {
     let mut t = board();
     let trumpeter = face_down(&mut t, "Warbreak Trumpeter");
     t.mana(0, "{4}{R}");
-    cite!(["107.3d"]; refused("pay"): t.g.act(0, paid("CCCCR", Move::WithX(3, Box::new(Move::TurnFaceUp(trumpeter, Way::Morph))))));
+    cite!(["107.3d"]; refused("the supplied mana does not pay that cost, all of it and no more"): t.g.act(0, paid("CCCCR", Move::WithX(3, Box::new(Move::TurnFaceUp(trumpeter, Way::Morph))))));
     t.g.act(0, paid("CCCCR", Move::WithX(2, Box::new(Move::TurnFaceUp(trumpeter, Way::Morph))))).unwrap();
     t.resolve();
     cite!(["702.37f"]; assert_eq!(goblins_besides(&t, trumpeter), 2));
@@ -99,7 +99,7 @@ fn r702_168e_aurelias_vindicator_exiles_up_to_x_of_its_disguise_cost() {
     cite!(["702.168d"]; assert!(!t.g.face_down(vindicator)));
     let Some((0, Asked::Targets { .. })) = t.g.asked() else { panic!("expected the targets of its trigger, got {:?}", t.g.decision) };
     let mut both = t.g.clone();
-    cite!(["702.168e"]; refused("target"): both.act(0, Move::ChooseTargets(vec![vec![Target::Object(bears), Target::Object(giant)]])));
+    cite!(["702.168e"]; refused("wrong number of targets: 2 chosen, it takes 0 to 1"): both.act(0, Move::ChooseTargets(vec![vec![Target::Object(bears), Target::Object(giant)]])));
     t.g.act(0, Move::ChooseTargets(vec![vec![Target::Object(bears)]])).unwrap();
     t.resolve();
     cite!(["702.168e"]; assert!(!t.g.battlefield.contains(&bears) && t.g.battlefield.contains(&giant)));

@@ -104,7 +104,7 @@ fn r702_16_figure_of_fable_becomes_a_7_8_avatar_with_protection_from_each_oppone
     own.act(0, paid("R", Move::Cast { card: mine, targets: vec![vec![Target::Object(figure)]] })).unwrap();
     g.act(0, Move::Pass).unwrap();
     assert_eq!(g.priority, 1);
-    cite!(["702.16b"]; refused("target"): g.act(1, paid("R", Move::Cast { card: theirs, targets: vec![vec![Target::Object(figure)]] })));
+    cite!(["702.16b"]; refused("an illegal target, Figure of Fable: it has protection from that"): g.act(1, paid("R", Move::Cast { card: theirs, targets: vec![vec![Target::Object(figure)]] })));
 }
 
 #[test]

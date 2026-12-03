@@ -49,7 +49,7 @@ fn attackers(t: &T) -> bool { matches!(t.g.decision, Some(Decision::Attackers { 
 fn r602_5d_encore_only_as_a_sorcery() {
     let mut t = Board::new(2).fill(10).graveyard(0, &["Coastline Marauders"]).build();
     t.to_no_combat(0, Part::BeginningOfCombat);
-    cite!(["702.141a", "602.5d"]; refused("sorcery"): encore(&mut t, "Coastline Marauders", "{4}{R}{R}", "CCCCRR"));
+    cite!(["702.141a", "602.5d"]; refused("that ability is activated only as a sorcery: in a main phase of your own turn with the stack empty"): encore(&mut t, "Coastline Marauders", "{4}{R}{R}", "CCCCRR"));
     let mut t = Board::new(2).fill(10).graveyard(0, &["Coastline Marauders"]).build();
     t.to_no_combat(0, Part::PrecombatMain);
     cite!(["702.141a", "602.5d"]; ok: encore(&mut t, "Coastline Marauders", "{4}{R}{R}", "CCCCRR"));

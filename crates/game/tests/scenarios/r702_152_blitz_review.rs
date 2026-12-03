@@ -149,7 +149,7 @@ fn r707_2_jaxis_s_token_copy_has_haste_and_draws_when_it_is_sacrificed() {
     let mountain = t.find_in(0, Zone::Hand, "Mountain");
     t.mana(0, "{R}");
     let activate = |target| paid("R", Move::Activate { source: jaxis, ability: 0, targets: vec![vec![Target::Object(target)]], paying: vec![vec![mountain]] });
-    cite!(["115.1"]; refused("another"): t.g.clone().act(0, activate(jaxis)));
+    cite!(["115.1"]; refused("an illegal target, Jaxis, the Troublemaker: it is the object whose ability this is, and the target says \"another\""): t.g.clone().act(0, activate(jaxis)));
     t.g.act(0, activate(requisitioner)).unwrap();
     resolve_all(&mut t, None);
     let token = *named(&t, "Riveteers Requisitioner").iter().find(|o| **o != requisitioner).expect("the token");

@@ -33,7 +33,7 @@ fn r701_17a_tato_farmer_returns_only_a_land_card_milled_this_turn() {
     let ability = g.abilities(farmer).iter().position(|a| matches!(&**a, Ability::Activated { .. })).unwrap();
     let activate = |t| Move::Activate { source: farmer, ability, targets: vec![vec![Target::Object(t)]], paying: vec![] };
     // a land card not milled is no target
-    cite!(["701.17a", "115.1"]; refused("target"): g.clone().act(0, activate(buried)));
+    cite!(["701.17a", "115.1"]; refused("an illegal target, Buried Land: it doesn't match the target's description"): g.clone().act(0, activate(buried)));
     g.act(0, activate(milled)).unwrap();
     while !g.stack.is_empty() { g.act(g.priority, Move::Pass).unwrap(); }
     let land = *g.battlefield.iter().find(|o| g.obj(**o).chars.name == "Milled Land").expect("put onto the battlefield");

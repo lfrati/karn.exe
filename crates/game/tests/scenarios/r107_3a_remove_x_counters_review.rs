@@ -49,7 +49,7 @@ fn r107_3a_a_storage_land_adds_x_mana_in_any_combination() {
     cite!(["605.3a"]; assert!(t.g.stack.is_empty()));
     cite!(["106.1b"]; assert_eq!(t.g.players[0].pool, mana_pool("UB")));
     let (mut t, o) = board();
-    cite!(["118.3"]; refused("counter"): t.g.act(0, reef(4, vec![u.clone(), u.clone(), b.clone(), b.clone()], o)));
+    cite!(["118.3"]; refused("Dreadship Reef can't have 4 storage counters removed to pay this cost"): t.g.act(0, reef(4, vec![u.clone(), u.clone(), b.clone(), b.clone()], o)));
     cite!(["118.3"]; assert_eq!(count(&t, o, "storage"), 3));
 }
 

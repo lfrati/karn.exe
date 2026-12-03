@@ -33,12 +33,12 @@ fn abolished(name: &str) {
     while !g.stack.is_empty() { g.act(g.priority, Move::Pass).unwrap(); }
     g.act(0, Move::Pass).unwrap();
     assert_eq!(g.priority, 1);
-    cite!(["602.5", "611.3a"]; case: "an artifact"; refused("prohibits"): activate(&mut g, 1, relic));
-    cite!(["602.5", "611.3a"]; case: "a creature"; refused("prohibits"): activate(&mut g, 1, elf));
-    cite!(["602.5", "605.3a"]; case: "a creature's mana ability"; refused("prohibits"): activate(&mut g, 1, mystic));
+    cite!(["602.5", "611.3a"]; case: "an artifact"; refused("an effect prohibits activating that ability"): activate(&mut g, 1, relic));
+    cite!(["602.5", "611.3a"]; case: "a creature"; refused("an effect prohibits activating that ability"): activate(&mut g, 1, elf));
+    cite!(["602.5", "605.3a"]; case: "a creature's mana ability"; refused("an effect prohibits activating that ability"): activate(&mut g, 1, mystic));
     let card = g.put(1, 4, Zone::Hand);
     g.players[1].pool = mana_pool("R");
-    cite!(["601.3", "611.3a"]; case: "a spell"; refused("prohibit"): g.act(1, paid("R", Move::Cast { card, targets: vec![vec![Target::Player(0)]] })));
+    cite!(["601.3", "611.3a"]; case: "a spell"; refused("an effect prohibits casting that spell"): g.act(1, paid("R", Move::Cast { card, targets: vec![vec![Target::Player(0)]] })));
     cite!(["602.5"]; case: "a land"; assert!(activate(&mut g, 1, spring).is_ok()));
     while !g.stack.is_empty() { g.act(g.priority, Move::Pass).unwrap(); }
     // the opponent's own turn

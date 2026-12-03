@@ -60,7 +60,7 @@ fn r608_2b_toils_of_night_and_day_skips_a_target_gone() {
     let (bears, drake) = (t.find_in_battlefield("Grizzly Bears"), t.find_in_battlefield("Wind Drake"));
     let toils = t.find_in(0, Zone::Hand, "Toils of Night and Day");
     t.mana(0, "{2}{U}");
-    cite!(["115.3"]; refused("another"): t.g.clone().act(0, paid("CCU", Move::Cast { card: toils, targets: vec![vec![Target::Object(bears)], vec![Target::Object(bears)]] })));
+    cite!(["115.3"]; refused("another target must differ from the preceding targets"): t.g.clone().act(0, paid("CCU", Move::Cast { card: toils, targets: vec![vec![Target::Object(bears)], vec![Target::Object(bears)]] })));
     t.g.act(0, paid("CCU", Move::Cast { card: toils, targets: vec![vec![Target::Object(bears)], vec![Target::Object(drake)]] })).unwrap();
     t.mana(0, "{R}").cast(0, "Shock", vec![Tgt::Object(bears)], mana_pool("R")).unwrap();
     cite!(["608.2b"]; assert_eq!(offered(&mut t), vec![vec![drake], vec![drake]]));
@@ -115,7 +115,7 @@ fn r115_1_hyperion_blacksmith_targets_only_an_opponents_artifact() {
     let ring = |t: &T, p: usize| t.g.battlefield.iter().copied().find(|o| t.g.obj(*o).chars.name == "Sol Ring" && t.g.controller(*o) == p).unwrap();
     let (mine, theirs) = (ring(&t, 0), ring(&t, 1));
     let activate = |on: ObjId| Move::Activate { source: smith, ability: 0, targets: vec![vec![Target::Object(on)]], paying: vec![] };
-    cite!(["115.1"]; refused("an opponent"): t.g.clone().act(0, activate(mine)));
+    cite!(["115.1"]; refused("an illegal target, Sol Ring: the target is one an opponent controls, and you control it"): t.g.clone().act(0, activate(mine)));
     t.g.act(0, activate(theirs)).unwrap();
     assert_eq!(offered(&mut t), vec![vec![theirs], vec![theirs]]);
     choose(&mut t, TAP);
