@@ -303,15 +303,14 @@ fn r708_5_only_its_controller_sees_the_face_down_spell() {
 fn r702_37_morph_costs_the_engine_does_not_pay_are_refused_by_name() {
     for (text, why) in [
         ("Morph—Pay 5 life.", "Morph: a cost that is not mana"),
-        ("Morph {X}{X}{R}", "Morph: X in its cost"),
-        ("Megamorph {X}{G}", "Megamorph: X in its cost"),
-        ("Disguise {X}{3}{W}", "Disguise: X in its cost"),
     ] {
         let d = CardDef::new("Probe", "{4}", "Creature — Beast", text, Some((3, 3))).unwrap();
         let refused = game::play::check(&d).expect_err(text).0;
         assert!(refused.starts_with(why), "{text}: {refused}");
     }
-    for text in ["Flying\nMorph {2}{U}", "Megamorph {2}{G}", "Morph {2}\nWhen this creature is turned face up, you gain 2 life."] {
+    // X in the cost is chosen as it is turned face up (107.3d, 702.37f; see r702_37f_morph_x)
+    for text in ["Flying\nMorph {2}{U}", "Megamorph {2}{G}", "Morph {2}\nWhen this creature is turned face up, you gain 2 life.",
+        "Morph {X}{X}{R}", "Megamorph {X}{G}", "Disguise {X}{3}{W}"] {
         let d = CardDef::new("Probe", "{4}", "Creature — Beast", text, Some((3, 3))).unwrap();
         game::play::check(&d).unwrap_or_else(|e| panic!("{text}: {}", e.0));
     }

@@ -760,6 +760,13 @@ impl CardDef {
 
     /// A permanent card with {X} in its mana cost: the spell it is cast as chooses X, which
     /// the permanent's enters abilities read (107.3m).
+    /// "Morph {X}{B}{B}", "Disguise {X}{3}{W}": the X chosen as the permanent is turned face up
+    /// that way is the X its other abilities read (702.37f, 702.168e).
+    pub(crate) fn face_down_x(&self) -> bool {
+        self.keyword_declarations.iter().any(|i| matches!(i.item.keyword.name(), "Morph" | "Megamorph" | "Disguise")
+            && matches!(&i.item.param, ir::token::KeywordParam::Mana(cost) if cost.0.contains(&crate::cost::X)))
+    }
+
     pub(crate) fn permanent_x(&self) -> bool {
         !(self.is(CardType::Instant) || self.is(CardType::Sorcery)) && self.cost.as_ref().is_some_and(|cost| cost.0.contains(&crate::cost::X))
     }

@@ -268,7 +268,8 @@ impl<'a> Support<'a> {
             Some(ir::Ability::Text(_)) => def.spell_x(),
             _ => false,
         };
-        let spell_x = matches!(row, Some(ir::Ability::Triggered { trigger, .. }) if own_entry(trigger)) && def.permanent_x()
+        let spell_x = (matches!(row, Some(ir::Ability::Triggered { trigger, .. }) if own_entry(trigger)) && def.permanent_x()
+                || matches!(row, Some(ir::Ability::Triggered { .. })) && def.face_down_x())
             && ability.clone().is_some_and(|key| !matches!(key.origin, crate::binding::Origin::Given { .. } | crate::binding::Origin::Rule(_)));
         Self { linked_exile_writers: Default::default(), lowering: Default::default(), def: Some(def), ability, x_available, spell_x, event: None }
     }

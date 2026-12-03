@@ -377,7 +377,11 @@ impl Game {
             self.show_face_down(controller, &[o], true);
             return TurnedUp::Revealed;
         }
-        if !announced { self.show_face_down(controller, &[o], false); }
+        if !announced {
+            self.show_face_down(controller, &[o], false);
+            // turned up by an effect, no X was chosen for it (702.37f, 702.168e)
+            if matches!(down.by, Concealment::Morph | Concealment::Disguised) { self.obj_mut(o).spell_x = None; }
+        }
         self.flip_up(o);
         self.event_log_mut().push(Event::TurnedFaceUp { object: o });
         TurnedUp::Turned
@@ -405,7 +409,7 @@ impl Game {
 
     /// What turning this face-down permanent face up this way costs (116.2b), and whether
     /// that cost is a megamorph cost (702.37b).
-    fn turn_face_up_terms(&self, player: PlayerId, o: ObjId, way: Way) -> crate::play::ActionResult<(Plan, bool)> {
+    fn turn_face_up_terms(&self, player: PlayerId, o: ObjId, way: Way, x: Option<u32>) -> crate::play::ActionResult<(Plan, bool)> {
         let object = self.get_object(o).ok_or("no such object")?;
         if object.zone != Zone::Battlefield { return Err("only a permanent is turned face up (116.2b)".into()); }
         let Face::Down(down) = object.face else { return Err("that permanent is face up (116.2b)".into()) };
@@ -427,7 +431,8 @@ impl Game {
                 .map(|(_, cost, megamorph)| (cost.clone(), megamorph))
                 .ok_or_else(|| format!("that permanent would have no such cost if it were face up ({rule})"))?;
             let underlying = self.underlying(o).ok_or("nothing defines that permanent face up")?;
-            let plan = Plan::compile(&ir::Cost(vec![ir::CostPart::Mana(cost)]), &crate::select::Support::definition(underlying, None))?;
+            // "Morph {X}{B}{B}": X is chosen immediately before the cost is paid (107.3d)
+            let plan = Plan::compile(&ir::Cost(vec![ir::CostPart::Mana(cost)]), &crate::select::Support::definition(underlying, None))?.announced(x)?;
             return Ok((plan, megamorph));
         }
         let (_, card) = self.physical_card(o).ok_or("no card represents that permanent")?;
@@ -435,6 +440,7 @@ impl Game {
         let cost = card.cost().ok_or("a card with no mana cost can't be turned face up for it (701.40b, 701.58b)")?;
         let plan = Plan::compile(&ir::Cost(vec![ir::CostPart::Mana(cost.clone())]), &crate::select::Support::definition(card, None))?;
         if !plan.phyrexian().is_empty() { return Err(crate::Unsupported("turning face up for a Phyrexian mana cost is not supported".into()).into()); }
+        if x.is_some() { return Err("only a morph or disguise cost has an X announced as it is turned face up (107.3d)".into()); }
         let plan = if plan.x() > 0 { plan.announced(Some(0))? } else { plan };
         Ok((plan, false))
     }
@@ -450,9 +456,13 @@ impl Game {
         way: Way,
         steps: &[crate::legal::Step],
         with: Option<&crate::state::Pool>,
+        x: Option<u32>,
     ) -> crate::play::ActionResult<()> {
         let mut proposed = self.clone();
-        let (cost, megamorph) = proposed.turn_face_up_terms(player, o, way)?;
+        let (cost, megamorph) = proposed.turn_face_up_terms(player, o, way, x)?;
+        // the X its other abilities read is the one chosen for this special action (702.37f,
+        // 702.168e); none is chosen for a cost without X
+        proposed.obj_mut(o).spell_x = x;
         proposed.show_face_down(player, &[o], false);
         let library_tops = proposed.library_tops();
         proposed.procedures.push(crate::procedure::Procedure::Payment(

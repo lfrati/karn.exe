@@ -450,7 +450,6 @@ pub(crate) fn declare(item: &KeywordInstance) -> Res<Declared> {
             let KeywordParam::Mana(cost) = &item.param else {
                 return unsupported(format!("{}: a cost that is not mana (702.37a, 702.168a)", item.keyword.name()));
             };
-            if cost.0.contains(&crate::cost::X) { return unsupported(format!("{}: X in its cost (702.37f, 702.168e)", item.keyword.name())); }
             let megamorph = item.keyword.name() == "Megamorph";
             let by = if item.keyword.name() == "Disguise" { crate::face::Concealment::Disguised } else { crate::face::Concealment::Morph };
             // It functions in any zone from which the card could be played, and its effect

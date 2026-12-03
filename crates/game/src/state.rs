@@ -222,7 +222,9 @@ pub struct Object {
     pub x: Option<u32>,
     /// Of a permanent a resolving spell became: the X announced for that spell, which its
     /// own enters-the-battlefield triggered abilities and replacement effects read; the
-    /// permanent's own X stays 0 (107.3m).
+    /// permanent's own X stays 0 (107.3m). Of a permanent turned face up for a morph or
+    /// disguise cost with X: the X chosen for that special action, which its other abilities
+    /// read (702.37f, 702.168e).
     pub spell_x: Option<u32>,
     /// Of a spell, and of the permanent it becomes: how many times its controller declared
     /// they would pay its kicker cost as they cast it (601.2b, 702.33d).

@@ -1534,7 +1534,7 @@ impl Game {
             Move::Plot(card) => self.plot(player,card,&[],None)?,
             Move::Foretell(card) => self.foretell(player,card,&[],None)?,
             Move::Suspend(card) => self.suspend(player,card,&[],None)?,
-            Move::TurnFaceUp(permanent, way) => self.turn_face_up_action(player,permanent,way,&[],None)?,
+            Move::TurnFaceUp(permanent, way) => self.turn_face_up_action(player,permanent,way,&[],None,None)?,
             Move::Unlock { room, half } => self.unlock_action(player,room,half,&[],None)?,
             Move::Companion => self.take_companion(player,&[],None)?,
             Move::PlayLand(card) => self.play_land(player, card, None)?,
@@ -1551,7 +1551,7 @@ impl Game {
                     Move::Foretell(card) if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && squad == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.foretell(player,card,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
                     Move::Suspend(card) if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && squad == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.suspend(player,card,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
                     Move::Unlock { room, half } if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && squad == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.unlock_action(player,room,half,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
-                    Move::TurnFaceUp(permanent, way) if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && x.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && squad == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.turn_face_up_action(player,permanent,way,plan.as_deref().unwrap_or(&[]),with.as_ref())?,
+                    Move::TurnFaceUp(permanent, way) if adding.is_empty() && modes.is_empty() && cast_as.is_none() && paying.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && squad == 0 && life.is_empty() && chose.is_empty() && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() && division.is_empty() => self.turn_face_up_action(player,permanent,way,plan.as_deref().unwrap_or(&[]),with.as_ref(),x)?,
                     Move::Activate { source, ability, targets, paying: chosen } if cast_as.is_none() && paying.is_none() && kicks == 0 && !buyback && !entwine && replicate == 0 && squad == 0 && cost.is_none() && route.is_none() && substitutions.is_empty() && gift.is_none() => {
                         self.activate_plan(player, source, ability, &modes, targets, &division, chosen, with.as_ref(), &adding, plan.as_deref().unwrap_or(&[]), x, &life, &chose, branches.as_deref(), order.as_deref())?
                     }
