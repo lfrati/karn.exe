@@ -41,6 +41,8 @@ fn close_branch(instrs: &mut [Instr], at: usize, inner: &Binder, outer: &mut Bin
     outer.unrecorded_graveyard |= inner.unrecorded_graveyard;
     let end = instrs.len();
     let produced: Vec<_> = instrs[at + 1..end].iter().flat_map(Instr::skipped_result).collect();
+    let asked_here = |slot| instrs[at + 1..end].iter().any(|i| matches!(i, Instr::Gate { out, .. } if *out == slot));
+    let searched_here = inner.searched_library.filter(|slot| inner.searched_library != outer.searched_library && asked_here(*slot));
     let Instr::Branch { end: target, skipped_values, .. } = &mut instrs[at] else { unreachable!("a block begins with its branch") };
     *target = end;
     let produced_here = |slot| produced.iter().any(|(out, _)| *out == slot);
@@ -69,6 +71,12 @@ fn close_branch(instrs: &mut [Instr], at: usize, inner: &Binder, outer: &mut Bin
     outer.exiled_now.extend(inner.exiled_now.iter().filter(|slot| produced_here(**slot)).copied());
     outer.participles.extend(inner.participles.iter().filter(|(_, slot)| produced_here(*slot)).copied());
     skipped_values.extend(produced);
+    // "You may search your library and/or graveyard …. If you search your library this way":
+    // a declined search searched no library
+    if let Some(slot) = searched_here {
+        skipped_values.push((slot, Value::Consent(false)));
+        outer.searched_library = Some(slot);
+    }
     // A skipped conditional payment did not begin. Export its explicit false
     // outcome on this path; the taken path produces the same typed values.
     if inner.outcome != outer.outcome {
@@ -255,6 +263,9 @@ struct Binder {
     created_single: Option<Slot>,
     created_groups: Vec<Slot>,
     searched: Option<Slot>,
+    /// Whether the searcher of "your library and/or graveyard" searched their library: what
+    /// "if you search your library this way" asks (701.23a).
+    searched_library: Option<Slot>,
     /// A fixed searched group has a common source zone only for a single-zone search.
     searched_zone: Option<Zone>,
     found_waiting: bool,
@@ -1426,6 +1437,14 @@ fn searched_zones(zone: &ir::selector::ZoneSpec) -> Option<(&Selector, Vec<Zone>
     }).collect::<Option<Vec<_>>>()?;
     let alone = |z: Zone| zones.iter().filter(|x| **x == z).count() == 1;
     (zones.contains(&Zone::Library) && zones.iter().all(|z| alone(*z))).then_some((owner, zones))
+}
+
+/// "You search your library": the controller's search of their own library, nothing more said.
+fn searched_your_library(pattern: &ir::EventPattern) -> bool {
+    *pattern == ir::event::EventPattern::new(pattern.subjects.clone(), pattern.actions.clone())
+        && matches!(pattern.subjects.as_slice(), [s] if crate::select::is_you(s))
+        && matches!(pattern.actions.as_slice(), [ir::EventAction::Searches { zone }] if zone.zones.items == [ir::Zone::Library] && zone.slice.is_none()
+            && zone.owner.as_deref().is_some_and(crate::select::is_you))
 }
 
 fn done_by_its_player(clause: &Clause) -> bool {
@@ -3766,8 +3785,10 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             }
             TextStep::EndMay => {
                 optional_groups -= 1;
-                let (at, mut outer, _) = branches.pop().expect("optional scope");
+                let (at, mut outer, consent) = branches.pop().expect("optional scope");
                 close_branch(&mut e.instrs, at, &binder, &mut outer);
+                // "you may search your library …": whether it was searched is what was answered
+                if binder.searched_library == Some(consent) { outer.searched_library = Some(consent); }
                 outer.subjects = binder.subjects.clone();
                 binder = outer;
                 continue;
@@ -3834,7 +3855,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 let mut kinds = prefix.kinds;
                 let mut scope = binder.clone();
                 scope.sentences = base + effect.0.len(); scope.clause = None; scope.outcome = None;
-                scope.turn = None; scope.created_turn = None; scope.condition_amount = None; scope.searched = None; scope.found_waiting = false;
+                scope.turn = None; scope.created_turn = None; scope.condition_amount = None; scope.searched = None; scope.searched_library = None; scope.found_waiting = false;
                 // "that card" is the one it triggered for
                 if let Some((each, set)) = &each {
                     if kinds.len() <= each.member { kinds.resize(each.member + 1, None); }
@@ -3903,6 +3924,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 captured_scope.condition_amount = None;
                 captured_scope.created_turn = None; // future-turn anchors cannot escape into a later resolution
                 captured_scope.searched = None;
+                captured_scope.searched_library = None;
                 captured_scope.found_waiting = false;
                 captured_scope.later = true;
                 // The following optional new-target sentence modifies the delayed copy,
@@ -3938,7 +3960,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 // Like other delayed bodies, this is a new future resolution.
                 // Unrepresented future-turn anchors cannot escape into it.
                 scope.turn = None; scope.created_turn = None; scope.condition_amount = None;
-                scope.searched = None; scope.found_waiting = false;
+                scope.searched = None; scope.searched_library = None; scope.found_waiting = false;
                 let body = Effect(std::iter::once(rest.clone()).chain(more.iter().cloned()).collect());
                 let program = said(lower_scoped(&body, support, scope, prefix.kinds)?, whole, more);
                 e.instrs.push(Instr::Delayed { pattern, subjects: Vec::new(), program, lasts: crate::state::Lasts::Indefinite, once: true });
@@ -4045,6 +4067,11 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     // than the library has can't be paid (701.17b): nothing is milled
                     if let Instr::Action { action: action::Action::Mill { .. }, attempt: Some(attempt), .. } = &mut e.instrs[*instruction] { attempt.cost = true; }
                     condition::Condition::outcome(*paid, *possible, *outcome)
+                } else if let ir::Condition::Happened { pattern, window: Some(ir::condition::Window::ThisWay), times: None, negated, .. } = c
+                    && searched_your_library(pattern) {
+                    // "If you search your library this way, shuffle": whether its searcher chose to
+                    let slot = binder.searched_library.ok_or_else(|| crate::Unsupported("search this way: no preceding search of a library and/or another zone".into()))?;
+                    condition::Condition::stored(slot, !*negated)
                 } else if let ir::Condition::Won {player, won, contest: Some(ir::condition::Contest::Flip)} = c {
                     if !crate::select::is_you(player) { return unsupported("coin outcome: only the flipping controller's result is implemented"); }
                     let slot = binder.coin.ok_or_else(|| crate::Unsupported("coin outcome: no preceding local flip producer".into()))?;
@@ -4391,7 +4418,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             let mut scope = binder.clone();
             scope.sentences = base + effect.0.len(); scope.clause = None; scope.outcome = None;
             scope.turn = None; scope.created_turn = None; scope.condition_amount = None;
-            scope.searched = None; scope.found_waiting = false;
+            scope.searched = None; scope.searched_library = None; scope.found_waiting = false;
             let more = std::mem::take(&mut follows);
             let effect = Effect(std::iter::once(Sentence::Do(ir::effect::Body { first: body, rest: Vec::new() })).chain(more.iter().cloned()).collect());
             // its text is the instruction with the step it is done at
@@ -5526,7 +5553,24 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             };
             if binder.searched.is_some() { return unsupported("search: combined searches before one shuffle (701.23h)"); }
             let [selector] = what.items.as_slice() else { return unsupported("search: several separate descriptions"); };
-            let action = search::Action::compile(selector, zones, support, &mut binder.scope(support))?;
+            let and_or = zone.zones.conj == ir::Conj::AndOr && zones.len() > 1 && zones.contains(&Zone::Library);
+            let library_only = zones == [Zone::Library];
+            let mut action = search::Action::compile(selector, zones, support, &mut binder.scope(support))?;
+            binder.searched_library = None;
+            if and_or {
+                // "Search your library and/or graveyard": which of them is the searcher's
+                // choice; searching the library is what may be shuffled for (701.23a)
+                if binder.each_does || whose.is_some() { return unsupported("search and/or: only of the searcher's own zones"); }
+                let consent = e.slot();
+                e.instrs.push(Instr::Gate { who: by, probe: None, out: consent, possible: None });
+                action = action.library_if(consent);
+                binder.searched_library = Some(consent);
+            } else if library_only && whose.is_none() && !binder.each_does && binder.actor.is_none() {
+                // "You may search your library for …. If you search your library this way":
+                // whether its searcher chose to, as the "you may" it is said under asked
+                binder.searched_library = optional_branch.and_then(|at| match &e.instrs[at - 1] { Instr::Gate { out, .. } => Some(*out), _ => None })
+                    .or_else(|| (optional_groups > 0 && (clause.may || act.may)).then(|| branches.last().map(|(_, _, consent): &(usize, Binder, Slot)| *consent)).flatten());
+            }
             let out = e.slot();
             binder.result = Some((out, selector.set.clone(), action.max_bound()));
             binder.searched = Some(out);

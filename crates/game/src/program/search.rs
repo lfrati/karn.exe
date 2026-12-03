@@ -7,7 +7,7 @@ use crate::select::Support;
 use crate::state::{Answer, Choice, Decision, Game, ObjId, PlayerId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Action { set: expr::Cards, min: expr::Amount, max: expr::Amount, bound: u32, qualified: bool, zones: Vec<crate::Zone> }
+pub struct Action { set: expr::Cards, min: expr::Amount, max: expr::Amount, bound: u32, qualified: bool, zones: Vec<crate::Zone>, library: Option<usize> }
 impl Action {
     /// `zones`: the zones of each player searched, in the order the text names them.
     pub(super) fn compile(s: &ir::Selector, zones: Vec<crate::Zone>, support: &Support<'_>, bind: &mut dyn expr::Binding) -> Res<Self> {
@@ -20,14 +20,19 @@ impl Action {
             _ => return unsupported("search: cardinality not lowered"),
         };
         let bound = match count { ir::Count::Exactly(ir::Amount::Const(n)) | ir::Count::UpTo(ir::Amount::Const(n)) => *n, _ => u32::MAX };
-        Ok(Self { set: expr::Cards::compile(&s.set, support, bind)?, min, max, bound, qualified: s.set.filter != ir::Filter::All(Vec::new()), zones })
+        Ok(Self { set: expr::Cards::compile(&s.set, support, bind)?, min, max, bound, qualified: s.set.filter != ir::Filter::All(Vec::new()), zones, library: None })
     }
+    /// "Search your library and/or graveyard": the library among the zones is searched only
+    /// if the searcher said so, in this slot (701.23a); the others are searched anyway, which
+    /// finds nothing it would not let them leave unfound.
+    pub(super) fn library_if(mut self, consent: usize) -> Self { self.library = Some(consent); self }
     pub(super) fn max_bound(&self) -> u32 { self.bound }
     pub(super) fn source_zone(&self) -> Option<crate::Zone> {
         match self.zones.as_slice() { [zone] => Some(*zone), _ => None }
     }
     pub(super) fn scalars(&self) -> Vec<crate::binding::Scalar> {
-        self.set.scalars().into_iter().chain(self.min.scalars()).chain(self.max.scalars()).collect()
+        self.set.scalars().into_iter().chain(self.min.scalars()).chain(self.max.scalars())
+            .chain(self.library.map(|slot| crate::binding::Scalar::Local { slot, kind: crate::binding::Kind::Consent })).collect()
     }
     /// These searches, one after another: each of a searcher and the player whose zones
     /// they search.
@@ -38,11 +43,12 @@ impl Action {
     /// says so; the rest are not seen and can't be found (701.23).
     fn choice(&self, game: &Game, frame: &Frame, searcher: PlayerId, whose: PlayerId) -> Choice {
         let p = &game.players[whose];
+        let searched = self.library.is_none_or(|slot| matches!(expr::Locals::local(frame, slot), Some(crate::binding::Value::Consent(true))));
         let library: Vec<ObjId> = match game.searched_top(searcher) {
             Some(n) => game.top_cards(whose, n as usize),
             None => p.library.clone(),
         };
-        let cards: Vec<_> = self.zones.iter().flat_map(|z| match z {
+        let cards: Vec<_> = self.zones.iter().filter(|z| searched || **z != crate::Zone::Library).flat_map(|z| match z {
             crate::Zone::Graveyard => p.graveyard.clone(),
             crate::Zone::Hand => p.hand.clone(),
             _ => library.clone(),
