@@ -67,7 +67,15 @@ pub fn read(a: &Ability) -> Option<Statement<'_>> {
     if !rest.is_empty() || (first.may && !permission_clause) || first.also {
         return None;
     }
-    let mut subject = first.subject.as_ref()?.clone();
+    // "Play with the top card of your library revealed.": "play" is to play the game
+    // (701.18c), said to the controller
+    let playing = || std::iter::once(&first.first).chain(first.rest.iter().map(|(_, a)| a))
+        .all(|a| matches!(&a.action, Action::Static(s) if matches!(**s, ir::StaticAct::PlayWithRevealed(_))));
+    let mut subject = match &first.subject {
+        Some(subject) => subject.clone(),
+        None if playing() => Subject::Selector(ir::Selector::you()),
+        None => return None,
+    };
     // A singular pronoun in a statement can name the explicit subject of its condition.
     // Keep this binding definition-local, before the layers execute it (201.5).
     if matches!(&subject,Subject::Selector(s) if s.quant==ir::Quant::Definite(ir::Ref::Anaphor(ir::selector::Anaphor::It))) {

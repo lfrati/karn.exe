@@ -335,7 +335,7 @@ impl Restriction {
                 let rule = if casting {
                     Rule::compile(action, support, &mut expr::ActorBinding { parent: &mut linked(support) })?
                 } else { Rule::compile(action, support, &mut linked(support))? };
-                rule.validate_entry_subject(Some(&subject))?;
+                rule.validate_subject(Some(&subject))?;
                 // "its controller's next untap step" is how long a resolved effect lasts, not
                 // something a static ability says
                 if matches!(action, Action::DoesntUntap { next: true, .. }) {

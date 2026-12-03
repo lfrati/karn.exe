@@ -129,14 +129,15 @@ impl Game {
             // only a player allowed to look at it, until it leaves exile (406.3)
             Some(Zone::Exile) if obj.hidden.is_some() => obj.hidden.as_ref().is_some_and(|h| h.lookers.contains(&viewer)),
             Some(Zone::Battlefield | Zone::PhasedOut | Zone::Stack | Zone::Graveyard | Zone::Exile | Zone::Command) => true,
-            Some(Zone::Hand) => obj.owner == viewer,
+            // or by every player, while its owner plays with it revealed (701.18c)
+            Some(Zone::Hand) => obj.owner == viewer || self.plays_revealed(obj.owner, crate::restrict::Revealed::Hand),
             // its owner's own sideboard, which no other player sees (400.11a), but for the
             // companion revealed as the game began (103.2b)
             Some(Zone::Outside) => obj.owner == viewer || self.companion_card(obj.owner) == Some(o),
             Some(Zone::Library | Zone::Gone) | None => false,
         };
         by_zone
-            || (obj.zone == Zone::Library && self.continuous_top_look(viewer, o))
+            || (obj.zone == Zone::Library && (self.continuous_top_look(viewer, o) || self.revealed_top(o)))
             || self.reveal_granted(o)
             || self.resolving().is_some_and(|r| r.program_frame().is_some_and(|f| f.shown_to(self, viewer, o)))
             || matches!(&self.decision, Some(Decision::Choose { player, choice: Choice::Arrange { cards, .. } | Choice::Search { cards, .. } })

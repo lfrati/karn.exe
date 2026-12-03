@@ -188,6 +188,15 @@ impl Game {
             && self.top_access_finished(player, card)
             && self.top_grants(player).iter().any(|(_, _, g)| matches!(g, Grant::Look))
     }
+    /// Is this card the top card of a library its owner plays with revealed, every player
+    /// seeing it (401.5)? A new top card is not revealed until the spell, ability or special
+    /// action that changed it is done.
+    pub(crate) fn revealed_top(&self, card: ObjId) -> bool {
+        let owner = self.obj(card).owner;
+        self.library_top(owner) == Some(card)
+            && self.top_access_finished(owner, card)
+            && self.plays_revealed(owner, crate::restrict::Revealed::LibraryTop)
+    }
     pub(crate) fn top_cast_sources(&self, player: PlayerId, card: ObjId) -> Vec<(usize, crate::cast_permission::Use)> {
         if self.library_top(player) != Some(card) {
             return Vec::new();

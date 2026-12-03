@@ -276,9 +276,42 @@ impl Cant {
     }
 }
 
+/// What a player plays with revealed (701.18c): their hand, or the top card of their library
+/// (401.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Revealed { Hand, LibraryTop }
+
+impl Revealed {
+    /// "the top card of your library", "your hand", "their hands": which, and whether it was
+    /// said "your", the zone of the ability's controller rather than of each player the
+    /// statement is about.
+    fn compile(what: &ir::Selector) -> Res<(Revealed, bool)> {
+        let mut set = what.set.clone();
+        let Some(zone) = set.zone.take() else { return unsupported("played revealed: not a zone's cards") };
+        if set != ObjectSet::of(Domain::Card) || what.chooser.is_some() || what.random.is_some() {
+            return unsupported("played revealed: a described card");
+        }
+        let yours = match zone.owner.as_deref().map(|o| &o.quant) {
+            Some(Quant::Definite(ir::Ref::You)) => true,
+            Some(Quant::Definite(ir::Ref::Anaphor(ir::selector::Anaphor::They))) => false,
+            _ => return unsupported("played revealed: a zone of someone other than the players said"),
+        };
+        let shown = match (zone.zones.items.as_slice(), &zone.slice, &what.quant) {
+            ([ir::Zone::Hand], None, Quant::The | Quant::All) => Revealed::Hand,
+            ([ir::Zone::Library], Some(ir::selector::Slice::Top(Amount::Const(1))), Quant::The) => Revealed::LibraryTop,
+            _ => return unsupported("played revealed: only a hand or the top card of a library"),
+        };
+        Ok((shown, yours))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Says {
     NoMaximumHandSize,
+    /// "Play with the top card of your library revealed.", "Your opponents play with their
+    /// hands revealed." (701.18c, 401.5): every player may see it; `yours`, said of the
+    /// controller's own.
+    PlaysRevealed { what: Revealed, yours: bool },
     /// All unspent mana of this color, independent of its producing source (106.4).
     KeepMana(ir::Color),
     CastOnlyAsSorcery,
@@ -397,12 +430,17 @@ impl Rule {
             Ok((clause.subject.clone().unwrap(), Self(Says::AttackPayment { defender: Noun::compile(recipient, support, bind)?, cost: cost.clone() })))
         })())
     }
-    /// Source-zone entry restrictions are checked before proposals and replacements.
-    /// Prospective-permanent/own-entry rules require the 614.17d view, not this hook.
-    pub(crate) fn validate_entry_subject(&self, subject: Option<&Subject>) -> Res<()> {
+    /// Whether the rule can be said of this subject. Source-zone entry restrictions are
+    /// checked before proposals and replacements; prospective-permanent/own-entry rules
+    /// require the 614.17d view, not this hook. "Your" hand or library played revealed is the
+    /// controller's, said of the controller.
+    pub(crate) fn validate_subject(&self, subject: Option<&Subject>) -> Res<()> {
         if self.cants().contains(&Cant::Happen(Happening::Enters))
             && !matches!(subject, Some(Subject::Described(set)) if set.source_zone_cards()) {
             return unsupported("entry prohibition: only cards described in their source zones");
+        }
+        if matches!(self.0, Says::PlaysRevealed { yours: true, .. }) && !matches!(subject, Some(Subject::Controller)) {
+            return unsupported("played revealed: your zone, said of other players");
         }
         Ok(())
     }
@@ -487,6 +525,7 @@ impl Rule {
             Action::Static(s) => match s.as_ref() {
                 StaticAct::CanBlockOnly(set) => Says::Cant(vec![Cant::Block { blocked: Some(Noun::In(expr::Set::compile(set, support, bind)?)), except: true }]),
                 StaticAct::NoMaximumHandSize => Says::NoMaximumHandSize,
+                StaticAct::PlayWithRevealed(what) => { let (what, yours) = Revealed::compile(what)?; Says::PlaysRevealed { what, yours } }
                 StaticAct::DamageLifeFloor { floor: Amount::Const(n) } => Says::DamageLifeFloor(i64::from(*n)),
                 StaticAct::DamageLifeFloor { .. } => return unsupported("life floor: a number that is not a constant"),
                 StaticAct::Can { .. } => Says::AttacksAsThoughNot(attacks_as_though_not(s).ok_or_else(|| crate::Unsupported("as though: only attacking as though it didn't have defender".into()))?),
@@ -836,7 +875,7 @@ fn attacks_as_though_not(s: &StaticAct) -> Option<ir::Keyword> {
 pub(crate) fn rule(a: &Action) -> bool {
     matches!(a, Action::Static(s) if matches!(**s, StaticAct::DamageLifeFloor { .. })) ||
     matches!(a, Action::Static(s) if attacks_as_though_not(s).is_some()) ||
-    matches!(a, Action::Cant(_) | Action::DoesntUntap { .. } | Action::KeepMana { mana: ir::mana::Pooled::Unspent(Some(_)), phases: true }) || matches!(a, Action::Static(s) if matches!(**s, StaticAct::CastOnly { .. } | StaticAct::CastAsThoughFlash { .. } | StaticAct::NoMaximumHandSize | StaticAct::IfAble { .. } | StaticAct::CanBlockAdditional { .. } | StaticAct::CanBlockOnly(_) | StaticAct::SaddlesAndCrews(_) | StaticAct::CrewsAsThoughGreater(_)))
+    matches!(a, Action::Cant(_) | Action::DoesntUntap { .. } | Action::KeepMana { mana: ir::mana::Pooled::Unspent(Some(_)), phases: true }) || matches!(a, Action::Static(s) if matches!(**s, StaticAct::CastOnly { .. } | StaticAct::CastAsThoughFlash { .. } | StaticAct::NoMaximumHandSize | StaticAct::PlayWithRevealed(_) | StaticAct::IfAble { .. } | StaticAct::CanBlockAdditional { .. } | StaticAct::CanBlockOnly(_) | StaticAct::SaddlesAndCrews(_) | StaticAct::CrewsAsThoughGreater(_)))
 }
 
 /// How long an act that is a rule lasts, when the engine keeps it: "this turn", "until end of
@@ -1156,6 +1195,12 @@ impl Game {
         let Some(floor) = floor else { return amount };
         let above = (i64::from(self.players[player].life) - floor).max(0);
         u32::try_from(above).map_or(amount, |above| amount.min(above))
+    }
+
+    /// Does this player play with their hand, or the top card of their library, revealed
+    /// (701.18c, 401.5)?
+    pub(crate) fn plays_revealed(&self, player: PlayerId, shown: Revealed) -> bool {
+        self.in_force().iter().any(|r| matches!(r.rule.0, Says::PlaysRevealed { what, .. } if what == shown) && r.affects(self, Target::Player(player)))
     }
 
     /// The effective hand-size rule is queried before cleanup discards (402.2, 514.1).

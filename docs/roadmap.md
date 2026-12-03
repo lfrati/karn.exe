@@ -201,6 +201,16 @@ Ox of Agonas, Phoenix of Ash, Chainweb Aracnir, Underworld Charger, Charred Grav
 Underworld Rage-Hound, Voracious Typhon and Loathsome Chimera. Still refused: escaping with an
 ability (Skyway Robber) or a choice of counters (Tizerus Charger).
 
+"Play with the top card of your library revealed", "Your opponents play with their hands
+revealed" (701.18c, 401.5): a rule in force on the players it is said of, by which every player
+sees that hand or top card. A new top card is not revealed until the spell, ability or land
+play that changed it is done, and each card drawn of several is revealed as it is drawn:
+Courser of Kruphix, Future Sight, Magus of the Future, Goblin Spy, Garruk's Horde, Telepathy,
+Seer's Vision, Revelation and Wandering Eye. Not done: a card that stops being revealed and is
+revealed again is not made a new object (401.6). Still refused for their other abilities:
+Oracle of Mul Daya, Conspicuous Snoop, Melek, Enduring Renewal, Vampire Nocturnus; "the top card
+of their libraries" does not parse.
+
 #### Lane 2: deck closers (worktree `closers`)
 
 Mechanisms in the program and binding owner (`crates/game/src/program.rs` and `program/`),

@@ -5207,7 +5207,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             }
             let said = inside.as_ref().map_or(&act.action, |(action, _)| action);
             let rule = crate::restrict::Rule::compile(chosen.as_ref().unwrap_or(said), support, &mut binder.scope(support))?;
-            rule.validate_entry_subject(None)?;
+            rule.validate_subject(None)?;
             let lifetime = if during.is_some() { crate::restrict::Lifetime::during_next_turn(&mods, said)? }
                 else { crate::restrict::Lifetime::compile(&mods, said)? };
             e.instrs.push(Instr::Register { subject, rule, lifetime, during });

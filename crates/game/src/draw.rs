@@ -266,6 +266,9 @@ impl Game {
     fn commit_draw(&mut self, player: PlayerId) -> Option<(crate::ObjId, u32)> {
         match self.top_cards(player, 1).first().copied() {
             Some(top) => {
+                // drawn from a library played with its top card revealed: revealed as it is
+                // drawn, each of several drawn in turn (401.5)
+                if self.revealed_top(top) { self.disclose(crate::observation::Kind::Revealed, player, &[top]); }
                 if let Some(card) = self.move_to(top, Zone::Hand, player) {
                     let (ordinal, in_draw_step) = self.note_draw(player);
                     self.log.push(Event::Drew { player, card, ordinal, in_draw_step });
