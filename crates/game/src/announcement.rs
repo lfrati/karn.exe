@@ -318,7 +318,12 @@ impl Limit {
 /// "Only during combat", "only before the combat damage step", "only during an opponent's
 /// upkeep": the parts of a turn in which it may be done, and of whose turns (601.3, 602.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Window { parts: Vec<ir::Part>, turn: Option<crate::program::condition::Condition> }
+pub(crate) struct Window { parts: Vec<ir::Part>, turn: Option<crate::program::condition::Condition>,
+    /// "before attackers/blockers are declared", not said of combat: before that step of the
+    /// turn's first combat phase (Some(true) for blockers); in a later combat phase it is too
+    /// late (the rulings of Fire Bowman and Rapid Fire). "During combat before blockers are
+    /// declared" is of each combat phase (the ruling of Panic).
+    first: Option<bool> }
 impl Window {
     /// The window a restriction says, when it says one.
     fn compile(r: &ir::Restriction, support: &crate::select::Support<'_>) -> Option<Res<Self>> {
@@ -326,7 +331,7 @@ impl Window {
         use ir::event::During;
         const BEGINNING: [Part; 3] = [Part::Untap, Part::Upkeep, Part::Draw];
         const COMBAT: [Part; 5] = [Part::BeginningOfCombat, Part::DeclareAttackers, Part::DeclareBlockers, Part::CombatDamage, Part::EndOfCombat];
-        let parts = |parts: &[Part]| Some(Ok(Self { parts: parts.to_vec(), turn: None }));
+        let parts = |parts: &[Part]| Some(Ok(Self { parts: parts.to_vec(), turn: None, first: None }));
         // "before attackers are declared": attackers are declared as the declare attackers
         // step begins, before any player gets priority in it (508.1, 508.2); blockers, so as
         // the declare blockers step begins (509.1, 509.2)
@@ -343,17 +348,19 @@ impl Window {
             // "only after combat": once the combat phase is over (506.1)
             Restriction::AfterCombat => parts(&[Part::PostcombatMain, Part::End, Part::Cleanup]),
             Restriction::AnyUpkeep => parts(&[Part::Upkeep]),
-            Restriction::Declaration { in_combat, after, blockers } => parts(&declaration(*in_combat, *after, *blockers)),
+            Restriction::Declaration { in_combat, after, blockers } => Some(Ok(Self { parts: declaration(*in_combat, *after, *blockers), turn: None,
+                first: (!*in_combat && !*after).then_some(*blockers) })),
             Restriction::During(during @ (During::Combat | During::Step(..))) => Some(Self::during(during, support)),
             // "only during your turn, before attackers are declared": both at once
             Restriction::DuringBefore { during, blockers } => Some((|| {
                 let before = declaration(false, false, *blockers);
                 let mut window = match during {
-                    During::Turn(whose) => Self { parts: Part::ORDER.to_vec(), turn: Some(Self::turn(whose, false, support)?) },
-                    During::NotTurn(whose) => Self { parts: Part::ORDER.to_vec(), turn: Some(Self::turn(whose, true, support)?) },
+                    During::Turn(whose) => Self { parts: Part::ORDER.to_vec(), turn: Some(Self::turn(whose, false, support)?), first: None },
+                    During::NotTurn(whose) => Self { parts: Part::ORDER.to_vec(), turn: Some(Self::turn(whose, true, support)?), first: None },
                     other => Self::during(other, support)?,
                 };
                 window.parts.retain(|p| before.contains(p));
+                if !matches!(during, During::Combat | During::Step(ir::event::Step::Combat, _)) { window.first = Some(*blockers); }
                 Ok(window)
             })()),
             _ => None,
@@ -366,7 +373,7 @@ impl Window {
         use ir::event::{During, Step, StepOwner};
         const COMBAT: [Part; 5] = [Part::BeginningOfCombat, Part::DeclareAttackers, Part::DeclareBlockers, Part::CombatDamage, Part::EndOfCombat];
         let (step, owner) = match during {
-            During::Combat => return Ok(Self { parts: COMBAT.to_vec(), turn: None }),
+            During::Combat => return Ok(Self { parts: COMBAT.to_vec(), turn: None, first: None }),
             During::Step(step, owner) => (step, owner),
             other => return crate::unsupported(format!("only during: {}", crate::select::name(other))),
         };
@@ -390,7 +397,7 @@ impl Window {
             StepOwner::Each | StepOwner::The { next: false } | StepOwner::This => None,
             other => return crate::unsupported(format!("only during: {}", crate::select::name(other))),
         };
-        Ok(Self { parts: parts.to_vec(), turn })
+        Ok(Self { parts: parts.to_vec(), turn, first: None })
     }
 
     /// Of this player's turns ("your", "an opponent's"), or, `negated`, of every other.
@@ -400,7 +407,8 @@ impl Window {
     }
 
     pub(crate) fn holds(&self, game: &Game, ctx: &Ctx) -> bool {
-        self.parts.contains(&game.part) && self.turn.as_ref().is_none_or(|c| c.evaluate(game, ctx, &crate::program::expr::NoLocals))
+        self.parts.contains(&game.part) && self.first.is_none_or(|blockers| !game.declaration_begun(blockers))
+            && self.turn.as_ref().is_none_or(|c| c.evaluate(game, ctx, &crate::program::expr::NoLocals))
     }
 }
 

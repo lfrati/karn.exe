@@ -207,6 +207,10 @@ pub(crate) struct ThisTurn {
     archive: Archive,
     /// The active player's completed draws in the current draw step.
     draw_step: u32,
+    /// The declare attackers and declare blockers steps begun or passed this turn, of any combat phase:
+    /// "before attackers are declared" is before the first (the rulings of Fire Bowman and
+    /// Rapid Fire).
+    declarations_begun: (bool, bool),
     /// How many times each object became the target of a spell or ability each player
     /// controls: "for the first time each turn" (Valiant).
     targeted: Vec<(crate::event::Target, crate::PlayerId, u32)>,
@@ -534,7 +538,23 @@ impl Game {
     }
 
     /// A step or phase begins: each draw step, an extra one too, counts its own draws.
-    pub(crate) fn forget_step(&mut self) { self.this_turn.draw_step = 0; self.this_turn.step_attacked.clear(); }
+    pub(crate) fn forget_step(&mut self) {
+        self.this_turn.draw_step = 0;
+        self.this_turn.step_attacked.clear();
+        match self.part {
+            ir::Part::DeclareAttackers => self.this_turn.declarations_begun.0 = true,
+            // a combat phase without attackers skips its declare blockers step (508.8): once
+            // it ends, that step of the first combat phase is past too
+            ir::Part::DeclareBlockers | ir::Part::EndOfCombat => self.this_turn.declarations_begun.1 = true,
+            _ => {}
+        }
+    }
+
+    /// Has the declare blockers (or attackers) step of this turn's first combat phase begun, or
+    /// been passed by?
+    pub(crate) fn declaration_begun(&self, blockers: bool) -> bool {
+        if blockers { self.this_turn.declarations_begun.1 } else { self.this_turn.declarations_begun.0 }
+    }
 
     /// Were creatures declared as attacking this player in the current step (508.3b)?
     pub(crate) fn attacked_this_step(&self, player: crate::PlayerId) -> bool { self.this_turn.step_attacked.contains(&player) }
@@ -603,6 +623,7 @@ impl Game {
         self.this_turn.blocked.clear();
         self.this_turn.discarded.clear();
         self.this_turn.draw_step = 0;
+        self.this_turn.declarations_begun = (false, false);
         self.this_turn.targeted.clear();
         self.this_turn.archive.0.clear();
         let ended = std::mem::take(&mut self.this_turn.now);
