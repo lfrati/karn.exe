@@ -21,7 +21,7 @@ use crate::{Game, ObjId};
 /// creature and has none of its creature types (702.103b, 205.1a). Its supertypes stay.
 pub(crate) fn types() -> &'static Types {
     static TYPES: std::sync::OnceLock<Types> = std::sync::OnceLock::new();
-    TYPES.get_or_init(|| Types { types: vec![ir::CardType::Enchantment], subtypes: vec![ir::Subtype::aura()], every_creature_type: false, keeps: false })
+    TYPES.get_or_init(|| Types { types: vec![ir::CardType::Enchantment], subtypes: vec![ir::Subtype::aura()], supertypes: Vec::new(), every_creature_type: false, keeps: false })
 }
 
 /// The enchant creature ability a bestowed object gains: what its Aura spell targets and what

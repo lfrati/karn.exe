@@ -157,6 +157,8 @@ pub(crate) fn facts(game: &Game, e: &Event) -> Vec<Fact> {
         Event::ManaAdded { .. } => Vec::new(), // mana-production triggers need 605.1b
         // nothing asks about a speed changing
         Event::SpeedChanged { .. } => Vec::new(),
+        // "whenever the Ring tempts you" is not read yet
+        Event::RingTempted { .. } => Vec::new(),
         Event::TappedForMana { object, player } => vec![Fact {
             last_known: (game.obj(*object).zone != Zone::Battlefield).then_some(*object),
             ..Fact::new(Verb::TapForMana, Some(P(*player)), what(O(*object)))
@@ -429,6 +431,7 @@ impl Noun {
                 && of.chooser.is_none() && of.random.is_none() => Ok(Noun::AttachedController),
             Quant::Definite(Ref::Anaphor(ir::Anaphor::TheParticiple { what: Verb::Choose, plural: false })) if s.set == ir::ObjectSet::of(ir::Domain::Player) =>
                 { use expr::Binding; linked(support).scalar(&ir::reference::UnresolvedRef::choice(ir::reference::Kind::Player)).map(|chosen| Noun::Chosen(expr::Subject::Chosen(chosen))) }
+            Quant::The if crate::select::one_by_designation(s) => expr::Set::compile(&s.set, support, &mut linked(support)).map(Noun::Described),
             Quant::Indefinite(Count::Exactly(Amount::Const(1))) | Quant::Each | Quant::All => {
                 if s.set.domain == ir::Domain::Card && s.set.zone.is_none() {
                     return expr::Cards::compile(&s.set, support, &mut linked(support)).map(Noun::Card);

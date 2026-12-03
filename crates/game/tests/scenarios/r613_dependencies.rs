@@ -109,7 +109,7 @@ fn r208_3_partial_view_does_not_give_a_noncreature_printed_power() {
     let effect = game.battlefield[1];
     assert!(has(&game, effect, "flying"));
     game.continuous.push(Continuous { producer:None, change: Change::Types(Types { types: vec![CardType::Artifact],
-        subtypes: vec![], every_creature_type: false, keeps: false }), affected: vec![subject],
+        subtypes: vec![], supertypes: vec![], every_creature_type: false, keeps: false }), affected: vec![subject],
         stamp: 10, part: 0, lifetime: game::layers::Lifetime::Forever });
     cite!(["208.3"]; assert_eq!(game.seen(subject, None).pt, None));
     cite!(["208.3"]; assert!(!has(&game, effect, "flying")));

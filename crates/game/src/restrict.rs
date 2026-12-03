@@ -185,11 +185,13 @@ impl Cant {
             (_, Some(_)) => return unsupported("prohibition: a window of its own"),
         };
         // "by more than one creature": a number of blockers rather than one of them
+        // "by creatures with greater power" than the creature that can't be blocked
+        let comparing = support.clone().comparing();
         let blockers = |s: &Selector, bind: Bind<'_>| match &s.quant {
             Quant::Indefinite(Count::AtLeast(Amount::Const(n))) if s.chooser.is_none() && s.random.is_none() => {
-                Ok(Blockers::AtLeast(*n as usize, expr::Set::compile(&s.set, support, bind)?))
+                Ok(Blockers::AtLeast(*n as usize, expr::Set::compile(&s.set, &comparing, bind)?))
             }
-            _ => Noun::compile(s, support, bind).map(Blockers::One),
+            _ => Noun::compile(s, &comparing, bind).map(Blockers::One),
         };
         Ok(match &item.event {
             EventAction::BecomesTarget { of: None } => Cant::BeTargeted(None),
@@ -1600,12 +1602,14 @@ impl Game {
             return Some(format!("{a} has landwalk, and the defending player controls a land of that kind (702.14c, 509.1b)"));
         }
         // how many of the creatures blocking it the description names, and how many it asks for
+        // compared with the attacker: "by creatures with greater power"
         let named = |r: &InForce, by: &Blockers| -> (usize, usize) {
+            let ctx = Ctx { compared: Some(attacker), ..r.ctx.clone() };
             match by {
                 Blockers::AtLeast(n, set) => {
-                    (all_blocking_it.iter().filter(|b| set.contains(self, &r.ctx, &r.locals, Target::Object(**b))).count(), *n)
+                    (all_blocking_it.iter().filter(|b| set.contains(self, &ctx, &r.locals, Target::Object(**b))).count(), *n)
                 }
-                Blockers::One(noun) => (noun.is(self, &r.ctx, &r.locals, Target::Object(blocker)) as usize, 1),
+                Blockers::One(noun) => (noun.is(self, &ctx, &r.locals, Target::Object(blocker)) as usize, 1),
             }
         };
         let restricting = self.in_force().into_iter().find(|r| {

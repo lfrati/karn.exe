@@ -4081,6 +4081,25 @@ fn possessed_commander(player_sg: &P<Selector>) -> P<Selector> {
     )
 }
 
+/// "your Ring-bearer", "that player's Ring-bearer": the creature a player controls that is their
+/// Ring-bearer (701.54e).
+fn possessed_ring_bearer(player_sg: &P<Selector>) -> P<Selector> {
+    let a_player = Selector::new(Quant::Indefinite(Count::Exactly(Amount::Const(1))), ObjectSet::of(Domain::Player));
+    let set = |controller: Selector| {
+        let mut set = ObjectSet::of(Domain::Permanent);
+        set.filter = Filter::All(vec![Filter::Atom(Atom::Status(Status::RingBearer))]);
+        set.controller = Some(Relation { who: Box::new(controller), negated: false, past: false });
+        set
+    };
+    zone_owner(player_sg).skip(&lit("Ring-bearer")).map(
+        move |p| (p != a_player).then(|| Selector::new(Quant::The, set(p))),
+        move |s: &Selector| {
+            let who = s.set.controller.as_ref()?.who.as_ref().clone();
+            (*s == Selector::new(Quant::The, set(who.clone()))).then_some(who)
+        },
+    )
+}
+
 fn slice_set(set: &ObjectSet) -> ObjectSet {
     let mut s = ObjectSet::of(Domain::Card);
     s.zone = set.zone.clone();
@@ -4517,6 +4536,7 @@ fn build() -> Selectors {
         vec![
             whole_zone(&player_sg_any),
             possessed_commander(&player_sg_any),
+            possessed_ring_bearer(&player_sg_any),
             whole_zones(&player_pl),
         ],
     );
@@ -4557,7 +4577,7 @@ fn build() -> Selectors {
     let (you, you2) = (Selector::you(), Selector::you());
     let third_person = special.map(move |s| (s != you).then_some(s), move |s| (*s != you2).then(|| s.clone()));
     // "your commander" as a subject: "whenever your commander attacks"
-    let singular = alt("singular selector", vec![sg, third_person, either, possessed_commander(&player_sg_any)]);
+    let singular = alt("singular selector", vec![sg, third_person, either, possessed_commander(&player_sg_any), possessed_ring_bearer(&player_sg_any)]);
     any_sel.define(selector.clone());
     // "~ from your graveyard", "it from your hand": a definite card in a zone
     let definite = alt(

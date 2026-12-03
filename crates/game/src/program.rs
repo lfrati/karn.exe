@@ -281,6 +281,9 @@ pub enum Instr {
     Mana { players: action::Operand, production: mana::Production },
     /// Choose counter holders, then run one result-free placement child (701.34a).
     Proliferate { by: Who },
+    /// "the Ring tempts you" (701.54): `by` gets the Ring if they have none and chooses a
+    /// creature they control as their Ring-bearer.
+    RingTempts { by: Who },
     /// "For each opponent, you may …": `by` chooses, at once, those of these players it is
     /// done for, in `out` in the order offered.
     ChooseSome { among: Slot, by: Who, verb: Verb, out: Slot },
@@ -837,7 +840,7 @@ impl Program {
                         make(&mut kinds, *out, result.kind())?;
                     }
                 }
-                Instr::Proliferate { by } => who(&kinds, *by)?,
+                Instr::Proliferate { by } | Instr::RingTempts { by } => who(&kinds, *by)?,
                 Instr::ChooseSome { among, by, out, .. } => {
                     need(&kinds, *among, Kind::Subjects)?;
                     who(&kinds, *by)?;
@@ -866,7 +869,7 @@ impl Program {
                     need(&kinds, *consent, Kind::Consent)?;
                     let end = pc.checked_add(*count + 1).ok_or_else(|| crate::Unsupported("branch overflow".into()))?;
                     let skipped = instrs.get(pc + 1..end).ok_or_else(|| crate::Unsupported("branch past program".into()))?;
-                    if skipped.iter().any(|i| !matches!(i, Instr::Action { .. } | Instr::ExchangeControl { .. } | Instr::ChangeTargets { .. } | Instr::Proliferate { .. } | Instr::Choice { .. } | Instr::Connive { .. } | Instr::Explore { .. } | Instr::Endure { .. } | Instr::Arrange { .. } | Instr::Place { .. } | Instr::Shuffle { .. } | Instr::Observe { .. } | Instr::Gather { .. } | Instr::Mana { .. } | Instr::Capture { .. } | Instr::Input { .. } | Instr::Register { .. } | Instr::Continuous { .. } | Instr::Copy { .. } | Instr::ControlTurn { .. } | Instr::ExtraTurns { .. } | Instr::RuleDuringCreatedTurns { .. } | Instr::SkipTurns { .. } | Instr::Skip { .. } | Instr::AddPhases { .. } | Instr::SetX(_)
+                    if skipped.iter().any(|i| !matches!(i, Instr::Action { .. } | Instr::ExchangeControl { .. } | Instr::ChangeTargets { .. } | Instr::Proliferate { .. } | Instr::RingTempts { .. } | Instr::Choice { .. } | Instr::Connive { .. } | Instr::Explore { .. } | Instr::Endure { .. } | Instr::Arrange { .. } | Instr::Place { .. } | Instr::Shuffle { .. } | Instr::Observe { .. } | Instr::Gather { .. } | Instr::Mana { .. } | Instr::Capture { .. } | Instr::Input { .. } | Instr::Register { .. } | Instr::Continuous { .. } | Instr::Copy { .. } | Instr::ControlTurn { .. } | Instr::ExtraTurns { .. } | Instr::RuleDuringCreatedTurns { .. } | Instr::SkipTurns { .. } | Instr::Skip { .. } | Instr::AddPhases { .. } | Instr::SetX(_)
                         // a manifest or a manifest dread: the cards it takes, looks at, chooses and puts
                         | Instr::TakeTop { .. } | Instr::Subjects { .. } | Instr::Show { .. } | Instr::Select { gate: None, .. } | Instr::Remainder { .. } | Instr::Move { .. } | Instr::MoveTogether { .. })) {
                         return unsupported("optional block contains an unsupported instruction");
@@ -1011,6 +1014,7 @@ impl fmt::Display for Instr {
             Instr::Register { subject, rule, lifetime, during: None } => write!(f, "keep {subject:?}: {rule:?}; {lifetime:?}"),
             Instr::Register { subject, rule, lifetime, during: Some(player) } => write!(f, "keep {subject:?}: {rule:?}; {lifetime:?} of {player:?}"),
             Instr::Proliferate { by } => write!(f, "{by:?} proliferate"),
+            Instr::RingTempts { by } => write!(f, "the Ring tempts {by:?}"),
             Instr::ChooseSome { among, by, verb, out } => write!(f, "s{out} = {by:?} chooses some of s{among} to {verb:?} for"),
             Instr::Connive { objects } => write!(f,"{objects:?} connive"),
             Instr::Explore { objects } => write!(f,"{objects:?} explore"),

@@ -53,6 +53,11 @@ impl ControlAcquisitions {
         if let Some((_, before)) = self.last.iter_mut().find(|(who, _)| *who == player) { *before = at; }
         else { self.last.push((player, at)); }
     }
+    /// Has a player other than this one gained control of it since then? Unknown history is
+    /// read as no.
+    pub(crate) fn others_since(&self, player: crate::PlayerId, from: crate::event::Seq) -> bool {
+        self.last.iter().any(|(who, at)| *who != player && *at > from)
+    }
     fn since(&self, player: crate::PlayerId, from: crate::event::Seq) -> Option<bool> {
         self.last.iter().find(|(who, _)| *who == player).map(|(_, at)| *at >= from)
             .or_else(|| self.complete.then_some(false))

@@ -561,6 +561,8 @@ pub(crate) enum Atom {
     Saddled,
     /// Paired with another creature by soulbond (702.95b).
     Paired,
+    /// A player's Ring-bearer, under that player's control (701.54e).
+    RingBearer,
     Commander,
     /// A face-down permanent (708.2), or what was one as it last existed.
     FaceDown,
@@ -571,6 +573,9 @@ pub(crate) enum Atom {
     /// Inverse unqualified attachment relation (301.5a, 303.4b).
     Attached(ir::selector::Attachment),
     Stat { stat: Stat, cmp: Cmp, value: Number },
+    /// "with greater power": `stat` compared with that of the object the question names
+    /// ([`Ctx::compared`]).
+    Compared { stat: Stat, cmp: Cmp },
     /// Ties stay eligible; the instruction determines who chooses and how many.
     Most {stat:Stat,least:bool,among:Box<Set>},
     /// An activated ability on the stack, or a triggered one.
@@ -643,10 +648,13 @@ impl Filter {
             Filter::Atom(Atom::Saddled) => Reads::HISTORY,
             // a pair is a relation between identities, as an attachment is
             Filter::Atom(Atom::Paired) => Reads::NONE,
+            // a designation the Ring tempting a player gave it (701.54a)
+            Filter::Atom(Atom::RingBearer) => Reads::HISTORY,
             Filter::Atom(Atom::EnteredThisTurn | Atom::LostLifeThisTurn | Atom::DealtDamageBy(_) | Atom::TappedFor { .. } | Atom::Damage { .. } | Atom::FoughtThisTurn { .. }) => Reads::HISTORY,
             // an event pattern describes its objects as they were: it may read anything
             Filter::Atom(Atom::HappenedTo(_)) => Reads::ALL,
             Filter::Atom(Atom::Stat { value, .. }) => value.reads(),
+            Filter::Atom(Atom::Compared { .. }) => Reads::NONE,
             Filter::Atom(Atom::Most{among,..}) => among.reads(),
             Filter::Atom(Atom::Targets(sets)) => Reads::each(sets, Set::reads),
             Filter::Atom(Atom::In(set) | Atom::SourceIn(set)) => set.reads(),
@@ -723,6 +731,7 @@ impl Filter {
                 ir::Atom::Status(Status::Token) => Atom::Token,
                 ir::Atom::Status(Status::Saddled) => Atom::Saddled,
                 ir::Atom::Status(Status::Paired) => Atom::Paired,
+                ir::Atom::Status(Status::RingBearer) => Atom::RingBearer,
                 ir::Atom::Status(Status::Suspended) => Atom::Suspended,
                 ir::Atom::Status(Status::Commander) => Atom::Commander,
                 ir::Atom::Status(Status::FaceDown) => Atom::FaceDown,
@@ -732,6 +741,7 @@ impl Filter {
                     bind.singular_read(&attacker)?;
                     Atom::Blocking(attacker)
                 },
+                ir::Atom::Compared { stat, cmp } if support.compares() => Atom::Compared { stat: Stat::compile(*stat, "description")?, cmp: *cmp },
                 ir::Atom::Stat { stat, cmp, value } => {
                     Atom::Stat { stat: Stat::compile(*stat, "description")?, cmp: *cmp, value: Number::compile(value, support, bind)? }
                 }
@@ -1103,6 +1113,7 @@ impl Atom {
             Atom::PutWithSource => "put onto the battlefield with this".into(),
             Atom::Saddled => "saddled".into(),
             Atom::Paired => "paired".into(),
+            Atom::RingBearer => "a Ring-bearer".into(),
             Atom::PreparedSpell => "a prepare spell".into(),
             Atom::Commander => "a commander".into(),
             Atom::Suspended => "suspended".into(),
@@ -1243,6 +1254,7 @@ impl Atom {
             Atom::Saddled => o.saddled && (o.zone == Zone::Battlefield || (o.zone == Zone::Gone && o.left == Some(Zone::Battlefield))),
             // only a creature on the battlefield is paired (702.95b, e)
             Atom::Paired => game.partner(o.id).is_some(),
+            Atom::RingBearer => game.is_ring_bearer(o.id),
             // a face-down spell or permanent, or one as it last existed there (708.2); what an
             // event turned face up or one that entered this turn, as the event happened (708.8,
             // 608.2i)
@@ -1263,6 +1275,16 @@ impl Atom {
             Atom::Attached(_) | Atom::Is(_) | Atom::In(_) | Atom::SourceIn(_) => unreachable!("tested before object lookup"),
             Atom::Combat(s) => crate::combat::status(game, o.id, *s).unwrap_or(false),
             Atom::Blocking(attacker) => attacker.objects(game, ctx, locals).any(|attacker| game.combat.blocks(o.id, attacker)),
+            Atom::Compared { stat, cmp } => {
+                let Some(want) = ctx.compared.and_then(|c| stat.of(game, ctx, c)) else { return false };
+                stat.of(game, ctx, o.id).is_some_and(|have| match cmp {
+                    Cmp::Eq => have == want,
+                    Cmp::Le => have <= want,
+                    Cmp::Ge => have >= want,
+                    Cmp::Lt => have < want,
+                    Cmp::Gt => have > want,
+                })
+            }
             Atom::Stat { stat, cmp, value } => {
                 let want = value.evaluate(game, ctx, locals);
                 stat.of(game, ctx, o.id).is_some_and(|have| match cmp {
@@ -2388,6 +2410,7 @@ impl Number {
                 Filter::All(parts) | Filter::Any(parts) => parts.iter().any(filter),
                 Filter::Not(inner) => filter(inner),
                 Filter::Atom(Atom::Stat { stat, value, .. }) => *stat != Stat::ManaValue || value.reads_pt(),
+                Filter::Atom(Atom::Compared { .. }) => true,
                 Filter::Atom(Atom::Most{stat,among,..})=> *stat!=Stat::ManaValue || set(among),
                 Filter::Atom(Atom::Targets(sets)) => sets.iter().any(set),
                 Filter::Atom(Atom::In(s) | Atom::SourceIn(s)) => set(s),
@@ -2395,7 +2418,7 @@ impl Number {
                 Filter::Atom(Atom::HappenedTo(_)) => true,
                 Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::InManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)
                     | Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored
-                    | Atom::Opponent | Atom::MostLife { .. } | Atom::Keyword(_) | Atom::Tapped(_) | Atom::Token | Atom::PutWithSource | Atom::Saddled | Atom::Paired | Atom::Commander | Atom::Suspended | Atom::FaceDown
+                    | Atom::Opponent | Atom::MostLife { .. } | Atom::Keyword(_) | Atom::Tapped(_) | Atom::Token | Atom::PutWithSource | Atom::Saddled | Atom::Paired | Atom::RingBearer | Atom::Commander | Atom::Suspended | Atom::FaceDown
                     | Atom::Combat(_) | Atom::Blocking(_) | Atom::Attached(_) | Atom::Ability { .. } | Atom::Chosen(_) | Atom::SameName(_) | Atom::SharesCreatureType(_) | Atom::SharesColor(_)
                     | Atom::TargetCount(_) | Atom::Named(_) | Atom::EnteredThisTurn | Atom::LostLifeThisTurn | Atom::DealtDamageBy(_) | Atom::TappedFor { .. } | Atom::Damage { .. } | Atom::FoughtThisTurn { .. } | Atom::Counters { .. } | Atom::Level { .. } | Atom::Entered(_) | Atom::InSubjects(_) | Atom::DamagedThisWay { .. } | Atom::PutThere { .. }) => false,
             }

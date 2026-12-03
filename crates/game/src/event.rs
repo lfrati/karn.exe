@@ -160,6 +160,9 @@ pub enum Event {
     /// began, and nothing triggered at its beginning.
     Skipped { player: PlayerId, what: crate::turn::Occurrence, skip: crate::turn::SkipId },
     MonarchChanged { player: Option<PlayerId>, previous: Option<PlayerId> },
+    /// The Ring tempted this player, who chose this creature as their Ring-bearer, if they
+    /// had one to choose (701.54a, 701.54d).
+    RingTempted { player: PlayerId, bearer: Option<ObjId> },
     /// It became day or night (731.1); `was` is what it had been, if anything.
     DayNight { now: crate::day_night::Time, was: Option<crate::day_night::Time> },
     /// A player's speed became this (702.179a, 702.179d).
@@ -188,6 +191,7 @@ impl Event {
             Event::Saddles { .. } => Verb::Saddle,
             Event::MonarchChanged { player: Some(_), .. } => Verb::BecomeMonarch,
             Event::MonarchChanged { player: None, .. } => return None,
+            Event::RingTempted { .. } => return None,
             Event::DayNight { .. } => return None,
             Event::Milled { .. } => Verb::Mill,
             Event::Revealed { .. } => Verb::Reveal,
@@ -316,6 +320,7 @@ impl crate::retention::Trace for Event {
             Self::Created { token } => token.trace(visit),
             Self::SpellCopied { original, copy, .. } | Self::AbilityCopied { original, copy, .. } => { original.trace(visit); copy.trace(visit); },
             Self::EmblemCreated { object } => object.trace(visit),
+            Self::RingTempted { bearer, .. } => bearer.trace(visit),
             Self::CoinFlipped { source, .. } => source.trace(visit),
             Self::Cast { spell, .. } | Self::Resolved { spell } | Self::Fizzled { spell } => spell.trace(visit),
             Self::LandPlayed { land, .. } => land.trace(visit),

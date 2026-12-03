@@ -5854,6 +5854,12 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             e.end_act(false, optional_branch);
             continue;
         }
+        if act.action == Action::Keyword(ir::KeywordAction::RingTemptsYou) {
+            if optional || each.is_some() || binder.each.is_some() || clause.subject.is_some() { return unsupported("the Ring tempts you: optional, scaled or per-player forms"); }
+            e.instrs.push(Instr::RingTempts { by: Who::Controller });
+            e.end_act(false, optional_branch);
+            continue;
+        }
         if act.action==Action::Keyword(ir::KeywordAction::Connive) {
             if optional || each.is_some() || binder.each.is_some() {return unsupported("connive: optional, scaled or per-player forms");}
             let objects=e.clause_subject(clause,support,&mut binder)?;

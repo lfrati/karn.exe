@@ -191,7 +191,7 @@ impl Change {
                     _ => Vec::new(),
                 };
                 let keeps = *keeps || subtypes.is_empty();
-                layers::Change::Types(layers::Types { types: Vec::new(), subtypes, every_creature_type: false, keeps })
+                layers::Change::Types(layers::Types { types: Vec::new(), subtypes, supertypes: Vec::new(), every_creature_type: false, keeps })
             }
         }
     }

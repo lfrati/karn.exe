@@ -809,6 +809,8 @@ pub struct Player {
     pub lost: bool,
     /// None until a rule or effect sets it (702.179b); at most 4.
     pub speed: Option<u8>,
+    /// None until the Ring first tempts this player (701.54c).
+    pub ring: Option<crate::ring::Ring>,
     /// The cards this player owns outside the game (400.11a): their sideboard, hidden from
     /// the other players, in the order it was submitted.
     pub outside: Vec<ObjId>,
@@ -1182,6 +1184,7 @@ impl Game {
             upkeeps: crate::history::Upkeeps::default(),
             drew_from_empty: false,
             speed: None,
+            ring: None,
             outside: Vec::new(),
             lost: false,
         };

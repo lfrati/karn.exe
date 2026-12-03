@@ -13,7 +13,7 @@ fn r613_1_an_unrelated_static_does_not_change_fixed_effect_queries(){
     let land=g.put(0,0,Zone::Battlefield);let other=g.put(1,0,Zone::Battlefield);
     for _ in 0..60{g.put(0,0,Zone::Library);g.put(1,0,Zone::Library);}
     for stamp in 1..=4 {
-        g.continuous.push(Continuous{producer:None,change:Change::Types(Types{types:vec![CardType::Creature],subtypes:vec![Subtype::from_name("Elf").unwrap()],every_creature_type:true,keeps:true}),affected:vec![land],stamp,part:0,lifetime:Lifetime::Forever});
+        g.continuous.push(Continuous{producer:None,change:Change::Types(Types{types:vec![CardType::Creature],subtypes:vec![Subtype::from_name("Elf").unwrap()],supertypes:vec![],every_creature_type:true,keeps:true}),affected:vec![land],stamp,part:0,lifetime:Lifetime::Forever});
         g.continuous.push(Continuous{producer:None,change:Change::BasePt(2,2),affected:vec![land],stamp,part:1,lifetime:Lifetime::Forever});
     }
     g.put_counters(land,"+1/+1",2);
@@ -46,7 +46,7 @@ fn r613_4a_multiple_definitions_read_earlier_types_and_current_membership_in_eve
     let opponent=g.put(1,0,Zone::Battlefield);let bear=g.put(0,1,Zone::Battlefield);
     g.put(0,2,Zone::Battlefield);
     for o in [rat,library,hand,opponent]{cite!(["604.3"]; assert_eq!(g.power(o),Some(1)));}
-    g.continuous.push(Continuous{producer:None,change:Change::Types(Types{types:vec![],subtypes:vec![Subtype::from_name("Rat").unwrap()],every_creature_type:false,keeps:true}),affected:vec![bear],stamp:99,part:0,lifetime:Lifetime::Forever});
+    g.continuous.push(Continuous{producer:None,change:Change::Types(Types{types:vec![],subtypes:vec![Subtype::from_name("Rat").unwrap()],supertypes:vec![],every_creature_type:false,keeps:true}),affected:vec![bear],stamp:99,part:0,lifetime:Lifetime::Forever});
     // Layer four changes the counted set; layer seven's later conditional pump sees
     // the computed definition. Hidden cards have the definition but not the pump.
     cite!(["613.1d","613.4a"]; assert_eq!((g.power(rat),g.power(library),g.power(hand),g.power(opponent)),(Some(3),Some(2),Some(2),Some(1))));

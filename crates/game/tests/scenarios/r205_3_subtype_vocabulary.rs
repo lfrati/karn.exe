@@ -11,7 +11,7 @@ fn r205_3_repeated_full_mutavault_keeps_each_subtype_once_and_later_type_effects
     game::play::check(&def).unwrap();
     let mut g=Game::new(vec![def],2,20);let vault=g.put(0,0,Zone::Battlefield);
     let plains=Subtype::from_name("Plains").unwrap();
-    g.continuous.push(Continuous { producer:None, change:Change::Types(Types {types:vec![CardType::Land],subtypes:vec![plains],every_creature_type:false,keeps:true}),affected:vec![vault],stamp:0,part:0,lifetime:Lifetime::Forever });
+    g.continuous.push(Continuous { producer:None, change:Change::Types(Types {types:vec![CardType::Land],subtypes:vec![plains],supertypes:vec![],every_creature_type:false,keeps:true}),affected:vec![vault],stamp:0,part:0,lifetime:Lifetime::Forever });
     let expected:Vec<_>=std::iter::once(plains).chain(Subtype::of_kind(SubtypeKind::Creature).iter().copied()).collect();
     g.players[0].pool.colorless=8;
     for _ in 0..8 {
@@ -22,7 +22,7 @@ fn r205_3_repeated_full_mutavault_keeps_each_subtype_once_and_later_type_effects
     assert_eq!(g.seen(vault,None),g.clone().seen(vault,None));
     let stamp=g.continuous.iter().map(|e|e.stamp).max().unwrap()+1;
     let frog=Subtype::from_name("Frog").unwrap();
-    g.continuous.push(Continuous { producer:None, change:Change::Types(Types {types:vec![CardType::Creature],subtypes:vec![frog],every_creature_type:false,keeps:false}),affected:vec![vault],stamp,part:0,lifetime:Lifetime::Forever });
+    g.continuous.push(Continuous { producer:None, change:Change::Types(Types {types:vec![CardType::Creature],subtypes:vec![frog],supertypes:vec![],every_creature_type:false,keeps:false}),affected:vec![vault],stamp,part:0,lifetime:Lifetime::Forever });
     cite!(["205.1a","613.7"]; assert_eq!(g.seen(vault,None).subtypes,vec![frog]));
     cite!(["205.1a"]; assert_eq!(g.seen(vault,None).types,vec![CardType::Creature]));
     g.continuous.pop();

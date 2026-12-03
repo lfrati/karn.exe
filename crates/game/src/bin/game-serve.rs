@@ -789,6 +789,7 @@ fn event(g: &Game, viewer: Option<usize>, e: &Event) -> Value {
         Event::BecameTarget { object, of, .. } => ("became_target", json!({ "object": target(object), "of": o(of) })),
         Event::Countered { object } => ("countered", json!({ "object": o(object) })),
         Event::MonarchChanged { player, previous } => ("monarch",json!({"player":player.map(pid),"previous":previous.map(pid)})),
+        Event::RingTempted { player, bearer } => ("ring_tempted", json!({ "player": pid(*player), "bearer": bearer.as_ref().map(o) })),
         Event::DayNight { now, was } => ("day_night", json!({ "now": now.name(), "was": was.map(|t| t.name()) })),
         Event::SpeedChanged { player, speed, previous } => ("speed", json!({ "player": pid(*player), "speed": speed, "previous": previous })),
         Event::Plotted { player, card } => ("plotted",json!({"player":pid(*player),"card":o(card)})),

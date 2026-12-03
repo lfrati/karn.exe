@@ -216,6 +216,24 @@ revealed again is not made a new object (401.6). Still refused for their other a
 Oracle of Mul Daya, Conspicuous Snoop, Melek, Enduring Renewal, Vampire Nocturnus; "the top card
 of their libraries" does not parse.
 
+"The Ring tempts you" (701.54): the player gets the emblem named The Ring if they have none and
+chooses a creature they control as their Ring-bearer, which stays one while they control it.
+The emblem's text is the Ring's abilities up to how many times it has tempted them, read as any
+other text ("your Ring-bearer" is a designation the selector reads). With it, a supertype an
+effect gives is gained, keeping the others (205.4b), and "can't be blocked by creatures with
+greater power" compares with the creature that can't be blocked: Samwise the Stouthearted,
+Uruk-hai Berserker, Horses of the Bruinen, Fiery Inscription, Relentless Rohirrim, Bilbo,
+Retired Burglar, Witch-king of Angmar, Inherited Envelope, Soothing of Sméagol, Birthday Escape,
+Rohirrim Lancer, Sam's Desperate Rescue, Bombadil's Song, Ranger's Firebrand, Now for Wrath, Now
+for Ruin!, Enraged Huorn, Claim the Precious, Mirrormere Guardian, Slip On the Ring, Dreadful as
+the Storm, Took Reaper, The Black Breath, Gollum, Patient Plotter, Stalwarts of Osgiliath,
+Boromir, Warden of the Tower, War of the Last Alliance; Prehistoric Pet, Ant-Man, Elusive
+Avenger, Tadeas, Juniper Ascendant; Genju of the Realm, Cacophony Unleashed, Glittering Frost,
+Super-Soldier Serum, Origin of Spider-Man, Leyline of Singularity and On Serra's Wings. Not
+done: "whenever the Ring tempts you" and "chooses a creature as your Ring-bearer" triggers
+(Nazgûl, Sméagol, Helpful Guide, Sauron, the Dark Lord); The Ring Goes South, Ringsight and
+Scroll of Isildur stay refused for their other parts.
+
 #### Lane 2: deck closers (worktree `closers`)
 
 Mechanisms in the program and binding owner (`crates/game/src/program.rs` and `program/`),

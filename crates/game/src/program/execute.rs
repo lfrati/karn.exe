@@ -193,6 +193,23 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
                 }
             }
         }
+        Instr::RingTempts { by } => {
+            let Some(player) = f.actor(*by).filter(|p| !game.players[*p].lost) else { return Ok(()); };
+            // the Ring before the choice (701.54c); getting it again on resuming is nothing
+            game.ring_emblem(player);
+            let among = game.ring_bearer_candidates(player);
+            let chosen = match among.as_slice() {
+                [] => None,
+                [only] => Some(*only),
+                _ => {
+                    let Answer::Objects(chosen) = f.ask(player, Choice::Select { among: among.clone(), min: 1, max: 1 })? else {
+                        unreachable!("play validates selection answers before dispatch")
+                    };
+                    chosen.first().copied()
+                }
+            };
+            game.ring_tempts(player, chosen);
+        }
         Instr::ChooseSome { among, by, verb, out } => {
             let among = match f.slot(*among) { Some(Value::Subjects(among)) => among.clone(), _ => unreachable!("Program::new checked that the slot holds subjects") };
             let chosen = match f.actor(*by).filter(|p| !game.players[*p].lost) {

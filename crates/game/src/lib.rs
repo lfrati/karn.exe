@@ -122,6 +122,7 @@ pub use cost::{Branch, BranchSelection, ForagePayment, HybridHalf, SelectedBranc
 mod cost_change;
 
 mod monarch;
+pub mod ring;
 mod speed;
 mod cast_permission;
 mod library_top;

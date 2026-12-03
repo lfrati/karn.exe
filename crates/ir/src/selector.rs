@@ -559,6 +559,9 @@ pub enum Status {
     Kicked,
     /// Paired with another creature by soulbond (702.95b); "unpaired" is not being so.
     Paired,
+    /// "your Ring-bearer": the creature its controller chose as the Ring tempted them, while
+    /// that player controls it (701.54a, 701.54e).
+    RingBearer,
 }
 
 /// Whether a number is even or odd, or which of the two an earlier "choose odd or even" chose.

@@ -187,6 +187,8 @@ pub enum Change {
 pub struct Types {
     pub types: Vec<CardType>,
     pub subtypes: Vec<Subtype>,
+    /// Supertypes it gains, keeping the others it has (205.4b): "is legendary".
+    pub supertypes: Vec<ir::Supertype>,
     /// "with all creature types": every creature type (205.3m).
     pub every_creature_type: bool,
     /// The prior card types, subtypes and supertypes are kept: "in addition to its other
@@ -278,6 +280,7 @@ impl Types {
         if self.every_creature_type && creature_kind {
             new_subtypes.extend_from_slice(Subtype::of_kind(SubtypeKind::Creature));
         }
+        add(&mut seen.supertypes, &self.supertypes);
         if self.keeps {
             add(&mut seen.types, &self.types);
             add(&mut seen.subtypes, &new_subtypes);
@@ -944,11 +947,12 @@ pub(crate) fn becoming(c: &Characteristics, support: &Support<'_>) -> Res<Vec<Ch
         Keeps::OtherTypes | Keeps::OtherCreatureTypes | Keeps::OtherLandTypes | Keeps::OtherColorsAndTypes | Keeps::StillA(_) => true,
         Keeps::OtherColors => false,
     };
-    // supertypes, names and kept subtypes are not run. What follows "with" may list several
-    // things ("base power and toughness 8/8, flying, and first strike", "vigilance and all
-    // creature types"): each is the change of its own layer, all with one timestamp (613.7).
-    if !c.supertypes.is_empty() || c.name.is_some() {
-        return unsupported("becomes: supertypes or a name");
+    // names and kept subtypes are not run; a supertype is gained, keeping the others
+    // (205.4b). What follows "with" may list several things ("base power and toughness 8/8,
+    // flying, and first strike", "vigilance and all creature types"): each is the change of
+    // its own layer, all with one timestamp (613.7).
+    if c.name.is_some() {
+        return unsupported("becomes: a name");
     }
     if matches!(&c.keeps, Keeps::StillA(k) if !k.subtypes.is_empty()) {
         return unsupported("becomes: still a subtype");
@@ -964,8 +968,8 @@ pub(crate) fn becoming(c: &Characteristics, support: &Support<'_>) -> Res<Vec<Ch
         }
     }
     let mut out = Vec::new();
-    if !c.types.is_empty() || !c.subtypes.is_empty() || every_creature_type {
-        out.push(Change::Types(Types { types: c.types.clone(), subtypes: c.subtypes.clone(), every_creature_type, keeps }));
+    if !c.types.is_empty() || !c.subtypes.is_empty() || !c.supertypes.is_empty() || every_creature_type {
+        out.push(Change::Types(Types { types: c.types.clone(), subtypes: c.subtypes.clone(), supertypes: c.supertypes.clone(), every_creature_type, keeps }));
     }
     if let Some(colors) = &c.colors {
         out.push(Change::Colors { colors: colors.clone(), added: matches!(c.keeps, Keeps::OtherColors | Keeps::OtherColorsAndTypes) });

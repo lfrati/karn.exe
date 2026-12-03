@@ -51,6 +51,9 @@ pub struct Ctx<'a> {
     /// entered this turn as it entered, what attacked as it was declared (608.2i). Not the
     /// object's last-known information, which [`Ctx::was`] asks for.
     pub then: Option<(ObjId, &'a crate::layers::Seen)>,
+    /// The object a description compares with when it names none: the creature that "can't
+    /// be blocked by creatures with greater power" (208.1).
+    pub compared: Option<ObjId>,
 }
 
 impl<'a> Ctx<'a> {
@@ -164,7 +167,7 @@ impl<'a> Ctx<'a> {
     }
 
     pub(crate) fn rule(controller: PlayerId, key: crate::binding::AbilityKey) -> Ctx<'a> {
-        Ctx { link_generation: None, view: None, controller, source: None, ability: Some(key.clone()), effect: Some(key.index), was: None, layer: None, x: None, casting: None, casting_x: None, targeting_spell: false, face_then: None, then: None }
+        Ctx { link_generation: None, view: None, controller, source: None, ability: Some(key.clone()), effect: Some(key.index), was: None, layer: None, x: None, casting: None, casting_x: None, targeting_spell: false, face_then: None, then: None, compared: None }
     }
 
     pub(crate) fn definition<'g>(&'g self, game: &'g Game) -> Option<&'g crate::CardDef> {
@@ -176,13 +179,20 @@ impl<'a> Ctx<'a> {
     }
 
     pub fn new(controller: PlayerId, source: ObjId) -> Ctx<'a> {
-        Ctx { link_generation: None, view: None, controller, source: Some(source), ability: None, effect: None, was: None, layer: None, x: None, casting: None, casting_x: None, targeting_spell: false, face_then: None, then: None }
+        Ctx { link_generation: None, view: None, controller, source: Some(source), ability: None, effect: None, was: None, layer: None, x: None, casting: None, casting_x: None, targeting_spell: false, face_then: None, then: None, compared: None }
     }
 }
 
 /// The name of an enum value's variant, for saying what is not supported.
 pub(crate) fn name<T: std::fmt::Debug>(x: &T) -> String {
     format!("{x:?}").chars().take_while(|c| c.is_alphanumeric()).collect()
+}
+
+/// "your Ring-bearer": a designation a player gives at most one permanent (701.54a), so the
+/// one the selector names is whatever fits its description.
+pub(crate) fn one_by_designation(s: &ir::Selector) -> bool {
+    s.quant == Quant::The && s.chooser.is_none() && s.random.is_none()
+        && matches!(&s.set.filter, ir::Filter::All(v) if v.contains(&ir::Filter::Atom(ir::Atom::Status(ir::Status::RingBearer))))
 }
 
 pub(crate) fn is_you(who: &ir::Selector) -> bool {
@@ -233,6 +243,9 @@ pub(crate) struct Support<'a> {
     /// The event a delayed triggered ability made by this text watches for, while that
     /// ability's own instructions are lowered: "it" there is of that event (603.7c).
     event: Option<&'a ir::EventPattern>,
+    /// A description here is asked with an object to compare with ([`Ctx::compared`]): "with
+    /// greater power" may be read.
+    compared: bool,
 }
 
 /// "When this enters": a triggered ability of this permanent's own entry, triggering on
@@ -271,7 +284,7 @@ impl<'a> Support<'a> {
         let spell_x = (matches!(row, Some(ir::Ability::Triggered { trigger, .. }) if own_entry(trigger)) && def.permanent_x()
                 || matches!(row, Some(ir::Ability::Triggered { .. })) && def.face_down_x())
             && ability.clone().is_some_and(|key| !matches!(key.origin, crate::binding::Origin::Given { .. } | crate::binding::Origin::Rule(_)));
-        Self { linked_exile_writers: Default::default(), lowering: Default::default(), def: Some(def), ability, x_available, spell_x, event: None }
+        Self { linked_exile_writers: Default::default(), lowering: Default::default(), def: Some(def), ability, x_available, spell_x, event: None, compared: false }
     }
 
     pub(crate) fn runtime(game: &'a Game, ctx: &'a Ctx) -> Self {
@@ -280,7 +293,7 @@ impl<'a> Support<'a> {
             None => ctx.definition(game),
         };
         let spell_x = def.is_some_and(|def| Self::definition(def, ctx.ability.clone()).spell_x);
-        Self { linked_exile_writers: Default::default(), lowering: Default::default(), def, ability: ctx.ability.clone(), x_available: ctx.x.is_some(), spell_x, event: None }
+        Self { linked_exile_writers: Default::default(), lowering: Default::default(), def, ability: ctx.ability.clone(), x_available: ctx.x.is_some(), spell_x, event: None, compared: false }
     }
 
     /// The same definition, for the instructions of a delayed triggered ability that
@@ -290,6 +303,13 @@ impl<'a> Support<'a> {
         self
     }
     pub(crate) fn event(&self) -> Option<&'a ir::EventPattern> { self.event }
+
+    /// The same definition, for a description asked with an object to compare with.
+    pub(crate) fn comparing(mut self) -> Self {
+        self.compared = true;
+        self
+    }
+    pub(crate) fn compares(&self) -> bool { self.compared }
 
     /// The linked keyword instance whose trigger offers this exact cost: its printed row
     /// (702.35a, 702.94a), separately from the generated trigger's index.
@@ -623,10 +643,11 @@ mod support_tests {
 
 impl crate::retention::Trace for Ctx<'_> {
     fn trace(&self, visit: &mut dyn FnMut(ObjId)) {
-        let Self { source, was, casting, view, controller: _, ability: _, link_generation: _, effect: _, layer: _, x: _, casting_x: _, targeting_spell: _, face_then, then } = self;
+        let Self { source, was, casting, view, controller: _, ability: _, link_generation: _, effect: _, layer: _, x: _, casting_x: _, targeting_spell: _, face_then, then, compared } = self;
         assert!(view.is_none() && then.is_none(), "query-local views cannot be retained");
         source.trace(visit);
         was.trace(visit);
+        compared.trace(visit);
         if let Some((object, _)) = face_then { object.trace(visit); }
         if let Some((object, _)) = casting { object.trace(visit); }
     }

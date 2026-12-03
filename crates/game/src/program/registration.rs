@@ -55,6 +55,9 @@ impl Subject {
             ir::Subject::Selector(s) if matches!(s.quant, Quant::Each | Quant::All) && s.chooser.is_none() && s.random.is_none() => {
                 expr::Set::compile(&s.set, support, bind).map(Subject::Described)
             }
+            ir::Subject::Selector(s) if crate::select::one_by_designation(s) => {
+                expr::Set::compile(&s.set, support, bind).map(Subject::Described)
+            }
             ir::Subject::Set(set) => expr::Set::compile(set, support, bind).map(Subject::Described),
             other => unsupported(format!("subject of a static ability: {}", name(other))),
         }
@@ -501,7 +504,7 @@ impl Characteristic {
         let mut definitions = Vec::new();
         if crate::keyword::has_changeling(a) {
             definitions.push(Change::DefineTypes(crate::layers::Types {
-                types: Vec::new(), subtypes: Vec::new(), every_creature_type: true, keeps: false,
+                types: Vec::new(), subtypes: Vec::new(), supertypes: Vec::new(), every_creature_type: true, keeps: false,
             }));
         }
         if crate::keyword::has_devoid(a) { definitions.push(Change::DefineColors(Vec::new())); }

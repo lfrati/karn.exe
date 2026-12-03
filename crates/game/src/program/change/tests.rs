@@ -88,7 +88,7 @@ fn r613_what_the_text_says_outright_is_the_layers_own_change() {
         ..Characteristics::default()
     };
     let changes = now(&game, &ctx, &Action::Becomes(Becoming::Is(becomes.clone())));
-    let types = layers::Types { types: vec![CardType::Creature], subtypes: Vec::new(), every_creature_type: false, keeps: true };
+    let types = layers::Types { types: vec![CardType::Creature], subtypes: Vec::new(), supertypes: Vec::new(), every_creature_type: false, keeps: true };
     // "It's still a land." keeps the prior types of a becoming that did not say so
     let replaces = Action::Becomes(Becoming::Is(Characteristics { keeps: Keeps::Nothing, ..becomes }));
     let replaced = compile(&game, source, &replaces).unwrap();
@@ -109,7 +109,7 @@ fn what_the_engine_does_not_apply_is_refused_as_the_text_is_lowered() {
     assert_eq!(refused(Action::Becomes(Becoming::Colors { colors: Color::ALL.to_vec(), added: false })), "becomes: all colors");
     assert_eq!(refused(Action::Gains(vec![Granted::Quoted("{T}: Add {G}.".into())])), "gains: Quoted");
     let named = Characteristics { name: Some("Bear".into()), ..Characteristics::default() };
-    assert_eq!(refused(Action::Becomes(Becoming::Is(named))), "becomes: supertypes or a name");
+    assert_eq!(refused(Action::Becomes(Becoming::Is(named))), "becomes: a name");
     assert_eq!(refused(Action::LosesChoice(Vec::new())), "change: LosesChoice");
 
     // an X is read only where the text says what X is (107.3c)
