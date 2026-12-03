@@ -102,6 +102,9 @@ pub struct Action {
     of: Of,
     count: Count,
     chooser: Chooser,
+    /// "Any opponent may sacrifice a creature": offered to each of the players in turn order
+    /// until one of them does it (101.4); the others are not asked after.
+    first: bool,
 }
 
 impl Action {
@@ -109,12 +112,12 @@ impl Action {
         let Some(first) = actions.first() else { return crate::unsupported("empty coordinated choice"); };
         if actions.iter().any(|a| (a.verb != first.verb && !matches!((a.verb,first.verb), (Verb::CollectEvidence,Verb::Exile))) || a.players != first.players) { return crate::unsupported("coordinated choices must share their action and actors"); }
         if actions.len() == 1 { return Ok(actions.into_iter().next().unwrap()); }
-        Ok(Action { verb: first.verb, players: first.players.clone(), of: Of::Together(actions), count: Count::All, chooser: Chooser::Actor })
+        Ok(Action { verb: first.verb, players: first.players.clone(), of: Of::Together(actions), count: Count::All, chooser: Chooser::Actor, first: false })
     }
     pub(super) fn alternatives(actions: Vec<Action>) -> crate::Res<Action> {
         let Some(first) = actions.first() else { return crate::unsupported("no alternative actions"); };
         if actions.iter().any(|a| a.players != first.players) { return crate::unsupported("alternative actions by different players"); }
-        Ok(Action { verb: first.verb, players: first.players.clone(), of: Of::Alternatives(actions), count: Count::All, chooser: Chooser::Actor })
+        Ok(Action { verb: first.verb, players: first.players.clone(), of: Of::Alternatives(actions), count: Count::All, chooser: Chooser::Actor, first: false })
     }
     pub(super) fn payment_ok(&self) -> crate::Res<()> {
         if let Of::Alternatives(actions) = &self.of { return actions.iter().try_for_each(Action::payment_ok); }
@@ -129,62 +132,69 @@ impl Action {
     }
 
     pub fn discard(players: Operand, cards: expr::Cards, count: Count) -> Action {
-        Action { verb: Verb::Discard, players, of: Of::Cards(cards), count, chooser: Chooser::Actor }
+        Action { verb: Verb::Discard, players, of: Of::Cards(cards), count, chooser: Chooser::Actor, first: false }
     }
 
     pub fn discard_named(players: Operand, objects: Vec<Operand>) -> Action {
-        Action { verb: Verb::Discard, players, of: Of::Named(objects), count: Count::All, chooser: Chooser::Actor }
+        Action { verb: Verb::Discard, players, of: Of::Named(objects), count: Count::All, chooser: Chooser::Actor, first: false }
     }
 
     pub fn sacrifice_named(players: Operand, objects: Vec<Operand>) -> Action {
-        Action { verb: Verb::Sacrifice, players, of: Of::Named(objects), count: Count::All, chooser: Chooser::Actor }
+        Action { verb: Verb::Sacrifice, players, of: Of::Named(objects), count: Count::All, chooser: Chooser::Actor, first: false }
     }
 
     pub fn sacrifice(players: Operand, permanents: expr::Set, count: Count) -> Action {
-        Action { verb: Verb::Sacrifice, players, of: Of::Permanents(permanents), count, chooser: Chooser::Actor }
+        Action { verb: Verb::Sacrifice, players, of: Of::Permanents(permanents), count, chooser: Chooser::Actor, first: false }
     }
 
     /// "Choose an Army creature you control": of the permanents each player controls.
     pub fn choose(players: Operand, permanents: expr::Set, count: Count) -> Action {
-        Action { verb: Verb::Choose, players, of: Of::Permanents(permanents), count, chooser: Chooser::Actor }
+        Action { verb: Verb::Choose, players, of: Of::Permanents(permanents), count, chooser: Chooser::Actor, first: false }
     }
 
     /// "Sacrifice this creature."
     pub fn sacrifice_source(players: Operand) -> Action {
-        Action { verb: Verb::Sacrifice, players, of: Of::Source, count: Count::Exactly(expr::Amount::constant(1)), chooser: Chooser::Actor }
+        Action { verb: Verb::Sacrifice, players, of: Of::Source, count: Count::Exactly(expr::Amount::constant(1)), chooser: Chooser::Actor, first: false }
     }
 
     /// "Exile it": the player exiles every object named.
     pub fn exile_selected(players: Operand, objects: expr::Set, count: Count) -> Action {
-        Action { verb: Verb::Exile, players, of: Of::Objects(objects), count, chooser: Chooser::Actor }
+        Action { verb: Verb::Exile, players, of: Of::Objects(objects), count, chooser: Chooser::Actor, first: false }
     }
 
     pub fn collect_evidence(players: Operand, objects: expr::Set, minimum: expr::Amount) -> Action {
-        Action { verb: Verb::CollectEvidence, players, of: Of::Objects(objects), count: Count::ManaValueAtLeast(minimum), chooser: Chooser::Actor }
+        Action { verb: Verb::CollectEvidence, players, of: Of::Objects(objects), count: Count::ManaValueAtLeast(minimum), chooser: Chooser::Actor, first: false }
     }
 
     pub fn exile(players: Operand, objects: Vec<Operand>) -> Action {
-        Action { verb: Verb::Exile, players, of: Of::Named(objects), count: Count::All, chooser: Chooser::Actor }
+        Action { verb: Verb::Exile, players, of: Of::Named(objects), count: Count::All, chooser: Chooser::Actor, first: false }
     }
 
     /// "Return a land you control to its owner's hand", of the permanents the set describes.
     pub fn return_selected(players: Operand, permanents: expr::Set, count: Count) -> Action {
-        Action { verb: Verb::Return, players, of: Of::Objects(permanents), count, chooser: Chooser::Actor }
+        Action { verb: Verb::Return, players, of: Of::Objects(permanents), count, chooser: Chooser::Actor, first: false }
     }
 
     /// "Tap an untapped creature you control", of the permanents the set describes.
     pub fn tap_selected(players: Operand, permanents: expr::Set, count: Count) -> Action {
-        Action { verb: Verb::Tap, players, of: Of::Objects(permanents), count, chooser: Chooser::Actor }
+        Action { verb: Verb::Tap, players, of: Of::Objects(permanents), count, chooser: Chooser::Actor, first: false }
     }
 
     /// "Behold a Dragon": one Dragon card of the player's hand or Dragon permanent they
     /// control (701.4a).
     pub fn behold(players: Operand, cards: expr::Cards, permanents: expr::Set) -> Action {
-        Action { verb: Verb::Behold, players, of: Of::Either(cards, permanents), count: Count::Exactly(expr::Amount::constant(1)), chooser: Chooser::Actor }
+        Action { verb: Verb::Behold, players, of: Of::Either(cards, permanents), count: Count::Exactly(expr::Amount::constant(1)), chooser: Chooser::Actor, first: false }
     }
 
     pub fn chosen_by(self, chooser: Chooser) -> Action {
         Action { chooser, ..self }
+    }
+    /// Done by the first of its players, in turn order, who agrees to do it (101.4).
+    pub fn by_the_first_who_does(self) -> Action {
+        Action { first: true, ..self }
+    }
+    pub(crate) fn first(&self) -> bool {
+        self.first
     }
 
     pub fn verb(&self) -> Verb {
@@ -279,6 +289,8 @@ pub struct Pending {
     actual: Vec<ObjId>,
     waiting: bool,
     completed: Option<crate::operation::Completed>,
+    /// Done by the first who agrees to do it ([`Action::by_the_first_who_does`]).
+    first: bool,
 }
 
 impl Pending {
@@ -308,7 +320,7 @@ impl Pending {
                 parts.extend(pending.parts);
             }
             parts.sort_by_key(|p| (p.player + game.players.len() - game.active) % game.players.len());
-            return Self { alternatives: None, compound, verb: action.verb, parts, done: false, optional: false, payment: false, started: false, source: f.ctx.object_source(), controller: f.ctx.controller, ability: f.ctx.ability.clone(), generation: f.ctx.link_generation, transitions: Vec::new(), actual: Vec::new(), waiting: false, completed: None };
+            return Self { alternatives: None, compound, verb: action.verb, parts, done: false, optional: false, payment: false, started: false, source: f.ctx.object_source(), controller: f.ctx.controller, ability: f.ctx.ability.clone(), generation: f.ctx.link_generation, transitions: Vec::new(), actual: Vec::new(), waiting: false, completed: None, first: false };
         }
         let verb = if action.verb == Verb::CollectEvidence { ir::Verb::Exile } else { action.verb.said() };
         // "you" in the description is the controller of the effect, whoever acts (109.5);
@@ -372,7 +384,7 @@ impl Pending {
             } else { None };
             Part { player, verb: action.verb, selection, chooser, random, among, private_pool, count, chosen: None, consent: None }
         }).collect();
-        Pending { alternatives: None, compound: false, verb: action.verb, parts, done: false, optional: false, payment: false, started: false, source: f.ctx.object_source(), controller: f.ctx.controller, ability: f.ctx.ability.clone(), generation: f.ctx.link_generation, transitions: Vec::new(), actual: Vec::new(), waiting: false, completed: None }
+        Pending { alternatives: None, compound: false, verb: action.verb, parts, done: false, optional: false, payment: false, started: false, source: f.ctx.object_source(), controller: f.ctx.controller, ability: f.ctx.ability.clone(), generation: f.ctx.link_generation, transitions: Vec::new(), actual: Vec::new(), waiting: false, completed: None, first: action.first }
     }
 
     pub(super) fn offer(mut self, optional: bool, payment: bool) -> Self {
@@ -533,6 +545,10 @@ impl Pending {
             let consent = match answer { Answer::Yes => Some(true), Answer::No => Some(false), _ => None };
             part.consent = consent;
             if self.compound { for part in &mut self.parts { part.consent = consent; } }
+            // one who does it is the only one: the players after are not asked (101.4)
+            if self.first && consent == Some(true) {
+                for part in &mut self.parts { part.consent.get_or_insert(false); }
+            }
             return;
         }
         let Some(part) = self.parts.iter_mut().find(|part| part.open()) else { return };
