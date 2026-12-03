@@ -90,9 +90,11 @@ pub enum Layer {
     SetPt,
     /// Layer 7c: power and toughness changed without being set, and counters.
     ChangePt,
+    /// Layer 7d: power and toughness switched (613.4d).
+    SwitchPt,
 }
 
-const LAYERS: [Layer; 7] = [Layer::Control, Layer::Types, Layer::Colors, Layer::Abilities, Layer::DefinePt, Layer::SetPt, Layer::ChangePt];
+const LAYERS: [Layer; 8] = [Layer::Control, Layer::Types, Layer::Colors, Layer::Abilities, Layer::DefinePt, Layer::SetPt, Layer::ChangePt, Layer::SwitchPt];
 
 /// What a question reads of what an object is. Layers apply in order (613.1), so a question
 /// about a characteristic is settled once its layer has been applied: nothing a later layer
@@ -180,6 +182,9 @@ pub enum Change {
     DefinedPt(Option<i32>, Option<i32>),
     /// "gets +3/+3", "get -1/-1" (613.4c).
     Pt(i32, i32),
+    /// "Switch this creature's power and toughness" (613.4d): each becomes the other, as
+    /// every other effect and counter left them.
+    SwitchPt,
 }
 
 /// What a type-changing effect makes of an object's card types and subtypes (205.1).
@@ -208,7 +213,7 @@ impl Change {
             Self::Gains(_) | Self::Loses(_) => P::KEYWORDS,
             Self::Gives(_) | Self::Inherits(_) | Self::Inherited(_) => P::MEMBERSHIP,
             Self::LosesAll => P::ABILITIES,
-            Self::BasePt(..) | Self::DefinedPt(..) | Self::Pt(..) => P::PT,
+            Self::BasePt(..) | Self::DefinedPt(..) | Self::Pt(..) | Self::SwitchPt => P::PT,
         }
     }
 
@@ -246,6 +251,7 @@ impl Change {
             Change::BasePt(..) => Layer::SetPt,
             Change::DefinedPt(..) => Layer::DefinePt,
             Change::Pt(..) => Layer::ChangePt,
+            Change::SwitchPt => Layer::SwitchPt,
         }
     }
 }
@@ -385,7 +391,7 @@ enum Body<'a> {
 }
 /// Potential instances indexed by layer, independent of current applicability. In
 /// particular a grant whose producing instance is absent still has an indexed reader.
-struct LayerCandidates { layers: [Vec<usize>; 7], registered: usize }
+struct LayerCandidates { layers: [Vec<usize>; 8], registered: usize }
 impl LayerCandidates {
     fn new() -> Self { Self { layers: std::array::from_fn(|_|Vec::new()), registered: 0 } }
     fn extend(&mut self, effects: &[Effect]) {
@@ -599,6 +605,7 @@ impl Effect<'_> {
                     Change::BasePt(p, t) => seen.pt = Some((*p, *t)),
                     Change::DefinedPt(p, t) => seen.pt = seen.pt.map(|(a,b)| (p.unwrap_or(a), t.unwrap_or(b))),
                     Change::Pt(p, t) => seen.pt = seen.pt.map(|(a, b)| (a + p, b + t)),
+                    Change::SwitchPt => seen.pt = seen.pt.map(|(a, b)| (b, a)),
                 }
             }
         }
@@ -830,7 +837,7 @@ impl Seen {
 pub(crate) fn changes(a: &Action) -> bool {
     matches!(a, Action::Gets { .. } | Action::Gains(_) | Action::SetStat { of: None, .. })
         || matches!(a, Action::Static(s) if matches!(**s, StaticAct::Has(_) | StaticAct::Loses(_) | StaticAct::IsNot(Becoming::Is(_)) | StaticAct::GetsAdditional { .. }))
-        || matches!(a, Action::Is(Becoming::Is(_) | Becoming::Colors { .. } | Becoming::ChosenType(_)) | Action::Becomes(Becoming::Is(_) | Becoming::Colors { .. }))
+        || matches!(a, Action::Is(Becoming::Is(_) | Becoming::Colors { .. } | Becoming::ChosenType(_)) | Action::Becomes(Becoming::Is(_) | Becoming::Colors { .. } | Becoming::ColorOfChoice))
 }
 
 /// The abilities granted, of those the engine gives their meaning: the keyword abilities,

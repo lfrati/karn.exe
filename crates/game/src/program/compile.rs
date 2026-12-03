@@ -1323,6 +1323,44 @@ fn controller_only(subject: Option<&Subject>) -> bool {
     }
 }
 
+/// "You may have Ally creatures you control get +1/+0 until end of turn" (Akoum Battlesinger),
+/// "you may have this artifact become a 2/2 Bird artifact creature with flying" (Glint Hawk
+/// Idol): the controller chooses whether, and the change is what "Ally creatures you control
+/// get +1/+0" would be, of the objects named. Each such clause is said of them instead, without
+/// the "have"; whether to do it stays the controller's choice, which the clauses this returns
+/// say.
+fn had_changes(effect: &mut Effect) -> Vec<(usize, usize)> {
+    fn had(clause: &mut Clause) -> bool {
+        let Action::Have { who, action } = &clause.first.action else { return false };
+        if !clause.rest.is_empty() || !controller_only(clause.subject.as_ref())
+            || who.set.possibilities().iter().any(|p| p.domain.sort == ir::Sort::Player)
+            || !(crate::layers::changes(action) || matches!(**action, Action::Becomes(ir::action::Becoming::CopyOf(_)))) {
+            return false;
+        }
+        let (who, action) = ((**who).clone(), (**action).clone());
+        clause.subject = Some(Subject::Selector(who));
+        clause.first.action = action;
+        true
+    }
+    let mut out = Vec::new();
+    for (at, said) in effect.0.iter_mut().enumerate() {
+        if let Some(body) = said_body_mut(said) {
+            for (index, clause) in std::iter::once(&mut body.first).chain(body.rest.iter_mut().map(|(_, c)| c)).enumerate() {
+                if had(clause) { out.push((at, index)); }
+            }
+        }
+    }
+    out
+}
+
+fn said_body_mut(said: &mut Sentence) -> Option<&mut ir::effect::Body> {
+    match said { Sentence::Led { rest, .. } => said_body_mut(rest), Sentence::Do(body) => Some(body), _ => None }
+}
+
+fn said_body(said: &Sentence) -> Option<&ir::effect::Body> {
+    match said { Sentence::Led { rest, .. } => said_body(rest), Sentence::Do(body) => Some(body), _ => None }
+}
+
 /// A single actor may make a payment. Multi-player optional payments need per-player
 /// outcomes rather than one consent bit; they are not admitted by this form.
 /// "Their" of a destination names a player the text supplies: the one the clause is said of,
@@ -3869,7 +3907,14 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
     }
     if expanded.0.len() == effect.0.len() { binder.paragraphs = support.paragraph_starts().into_iter().map(|start| binder.sentences + start).collect(); }
     if let Some(first) = expanded.0.first() && let Some(own) = conditioned_self(first) { expanded.to_mut().0[0] = own; }
+    let had_at = if expanded.0.iter().flat_map(sentence_acts).any(|a| matches!(a.action, Action::Have { .. })) {
+        had_changes(expanded.to_mut())
+    } else { Vec::new() };
     let effect: &Effect = &expanded;
+    let had: Vec<&Clause> = had_at.iter().filter_map(|&(at, index)| {
+        let body = said_body(&effect.0[at])?;
+        std::iter::once(&body.first).chain(body.rest.iter().map(|(_, c)| c)).nth(index)
+    }).collect();
     let non_generic = crate::mana::non_generic(effect);
     if crate::ability_limit::Limit::of(effect)?.is_some() && !matches!(support.ability(), Some(ir::Ability::Triggered { .. })) {
         return unsupported("turn limit on a non-triggered body");
@@ -4736,6 +4781,8 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
         if std::ptr::eq(act, &clause.first) && heads.iter().any(|h| std::ptr::eq(*h, clause)) { e.sentence_targets = e.targets.len(); }
         if skip_rider { skip_rider = false; continue; }
         binder.past_inputs.clear();
+        // "you may have it become …": said of what is had do it, the controller choosing
+        let had_by_you = had.iter().any(|h| std::ptr::eq(*h, clause));
         // "it loses "enchant creature card in a graveyard" and gains "enchant creature put onto
         // the battlefield with this Aura."" (Animate Dead, Dance of the Dead): the Aura's
         // enchant ability is replaced by one naming what this ability puts onto the battlefield
@@ -4828,6 +4875,13 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             e.instrs.push(Instr::Choose { kind: kind.into(), who: Who::Controller, out });
             binder.of_choice.push((chosen, Scalar::Local { slot: out, kind }));
         }
+        // "becomes the color of your choice": chosen as it resolves (608.2d), one of the five
+        // colors (105.1), and kept for as long as the effect lasts (608.2h)
+        if act.action == Action::Becomes(ir::action::Becoming::ColorOfChoice) {
+            let out = e.slot();
+            e.instrs.push(Instr::Choose { kind: Kind::Color.into(), who: Who::Controller, out });
+            binder.of_choice.push((ir::selector::Chosen::Color, Scalar::Local { slot: out, kind: Kind::Color }));
+        }
         // "then you may tap or untap another target permanent": another than each target the
         // text named before it (Toils of Night and Day)
         e.relative_targets = match act.action {
@@ -4839,6 +4893,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
         let extra_turn = matches!(act.action,Action::Keyword(ir::KeywordAction::ExtraTurn));
         if !after_turns.is_empty() && !extra_turn { return unsupported("after turn: only extra turns are scheduled at that boundary"); }
         let copying = matches!(act.action, Action::Becomes(ir::action::Becoming::CopyOf(_)));
+        let switching = matches!(act.action, Action::SwitchPt { .. });
         let prevention = matches!(act.action, Action::Prevent(_));
         let lasting = crate::layers::changes(&act.action) || matches!(act.action, Action::GainControl(_) | Action::ExchangeControl(_));
         let registration = Game::keeps(&act.action) || player_grant(clause.subject.as_ref(), &act.action);
@@ -5284,7 +5339,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             e.end_act(false, None);
             continue;
         }
-        if !prevention && !lasting && !copying && !registration && !until_source && !saddling && !durations.is_empty() { return unsupported("program: duration on a non-continuous instruction"); }
+        if !prevention && !lasting && !copying && !switching && !registration && !until_source && !saddling && !durations.is_empty() { return unsupported("program: duration on a non-continuous instruction"); }
         let mut x = None;
         let mut each = None;
         let mut unless = None;
@@ -5306,7 +5361,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     unless = Some((who.clone(), Unless::compile(&actions.items)?));
                 },
                 ir::effect::Modifier::Instead if replaces => {},
-                ir::effect::Modifier::Duration(d) if prevention || lasting || copying || registration || saddling || (until_source && crate::until::source_leaves(d)) => {},
+                ir::effect::Modifier::Duration(d) if prevention || lasting || copying || switching || registration || saddling || (until_source && crate::until::source_leaves(d)) => {},
                 ir::effect::Modifier::WhereX(n) if x.is_none() => x = Some(n),
                 // "investigate twice": the keyword action done that many times (701.16a)
                 ir::effect::Modifier::Times(Amount::Const(_)) if matches!(act.action, Action::Keyword(ir::KeywordAction::Investigate | ir::KeywordAction::ManifestDread)) => {},
@@ -5358,7 +5413,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
         // (608.2d), made where the Equipment is chosen
         let attach_choice = optional && matches!(&act.action, Action::Attach { what, .. } if what.items.iter().any(|s| matches!(s.quant, Quant::Indefinite(_))));
         let optional_branch = if optional && !matches!(act.action, Action::TapOrUntap(_)) && !flash_permission && !optional_top && !optional_choice && !attach_choice && !matches!(act.action, Action::Scry(_) | Action::Surveil(_)) && !ordinary_attempt && !result_move && !named_exile && !matches!(act.action, Action::Discard(_) | Action::Sacrifice(_) | Action::PayMana(_) | Action::PayLife(_) | Action::PayAnyAmount { .. } | Action::Numbered(ir::NumberedAction::CollectEvidence, _) | Action::OnObjects(ir::action::ObjectAction::Behold, _)) {
-            if !alone || !controller_only(clause.subject.as_ref()) {
+            if !alone || !(controller_only(clause.subject.as_ref()) || had_by_you) {
                 return unsupported("program: optional compound clause or other chooser not lowered");
             }
             let out = e.slot();
@@ -5517,6 +5572,22 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 change::Duration::SourceControlled | change::Duration::SourcePresent | change::Duration::UntilYourNextTurn => return unsupported("resolved copy: conditional duration"),
             };
             e.instrs.push(Instr::Copy { objects, from, turn });
+            e.end_act(false, optional_branch);
+            continue;
+        }
+        // "Switch target creature's power and toughness until end of turn": a change of what
+        // it names, applied after every other change to them (613.4d), of the objects fixed as
+        // it begins (611.2c)
+        if let Action::SwitchPt { of, .. } = &act.action {
+            if !controller_only(clause.subject.as_ref()) || each.is_some() {
+                return unsupported("switch power and toughness: by another player or repeated");
+            }
+            let operand = e.operand(of, support, &mut binder)?;
+            let out = e.slot();
+            e.instrs.push(Instr::Capture { operand, out });
+            let duration = change::Duration::compile(&duration_mods(clause, act, &durations))?;
+            e.instrs.push(Instr::Continuous { objects: vec![action::Operand::Reference(out)],
+                changes: vec![change::Change::Fixed(crate::layers::Change::SwitchPt)], each: None, duration });
             e.end_act(false, optional_branch);
             continue;
         }

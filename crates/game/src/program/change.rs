@@ -58,6 +58,9 @@ pub enum Change {
     /// "This land is the chosen type." (205.1, 305.7): the subtype chosen, set or, `keeps`,
     /// added. Nothing chosen changes nothing (607.5a).
     ChosenType { scalar: Scalar, keeps: bool },
+    /// "becomes the color of your choice" (105.3): the color chosen as the effect began
+    /// (608.2h), replacing its colors.
+    ChosenColor { scalar: Scalar },
 }
 
 impl Change {
@@ -81,7 +84,7 @@ impl Change {
         use super::footprint::{Domain as D, Inputs as I, Properties as P};
         match self {
             Self::Fixed(layers::Change::Inherits(set)) => set.inputs() | I::at(D::Objects, P::MEMBERSHIP),
-            Self::Fixed(_) | Self::DefineColors(_) | Self::DefineTypes(_) | Self::Gains(_) | Self::ChosenType { .. } => I::NONE,
+            Self::Fixed(_) | Self::DefineColors(_) | Self::DefineTypes(_) | Self::Gains(_) | Self::ChosenType { .. } | Self::ChosenColor { .. } => I::NONE,
             Self::Controller => I::at(D::Context,P::CONTROL),
             Self::DefinePt { power, toughness } => power.iter().chain(toughness).fold(I::NONE, |all,n|all | n.inputs()),
             Self::SetPt { power, toughness } => power.inputs() | toughness.inputs(),
@@ -94,7 +97,7 @@ impl Change {
             Self::Fixed(c) => c.writes(), Self::Controller => P::CONTROL,
             Self::Gains(_) => P::KEYWORDS,
             Self::DefineTypes(t) => P::TYPES | if t.sets_basic_land_type() { P::ABILITIES } else { P::NONE },
-            Self::DefineColors(_) => P::COLORS,
+            Self::DefineColors(_) | Self::ChosenColor { .. } => P::COLORS,
             // a basic land type sets its mana ability and removes others (305.7)
             Self::ChosenType { .. } => P::TYPES | P::ABILITIES,
             Self::DefinePt { .. } | Self::SetPt { .. } | Self::Pt { .. } => P::PT,
@@ -121,6 +124,7 @@ impl Change {
             Action::Is(Becoming::Is(c)) | Action::Becomes(Becoming::Is(c)) => fixed(becoming(c, support)?),
             Action::Becomes(Becoming::Colors { colors, .. }) if colors.as_slice() == Color::ALL => return unsupported("becomes: all colors"),
             Action::Is(Becoming::Colors { colors, added }) | Action::Becomes(Becoming::Colors { colors, added }) => fixed(vec![layers::Change::Colors { colors: colors.clone(), added: *added }]),
+            Action::Becomes(Becoming::ColorOfChoice) => vec![Change::ChosenColor { scalar: bind.of_choice(ir::selector::Chosen::Color)? }],
             Action::Is(Becoming::ChosenType(keeps)) => {
                 use ir::action::Keeps;
                 let keeps = match keeps {
@@ -168,6 +172,7 @@ impl Change {
             Change::Fixed(change) => change.layer(),
             Change::Gains(_) => layers::Layer::Abilities,
             Change::ChosenType { .. } => layers::Layer::Types,
+            Change::ChosenColor { .. } => layers::Layer::Colors,
             Change::Pt { .. } => layers::Layer::ChangePt,
             Change::DefinePt { .. } => layers::Layer::DefinePt,
             Change::SetPt { .. } => layers::Layer::SetPt,
@@ -193,6 +198,11 @@ impl Change {
                 let keeps = *keeps || subtypes.is_empty();
                 layers::Change::Types(layers::Types { types: Vec::new(), subtypes, supertypes: Vec::new(), every_creature_type: false, keeps })
             }
+            // nothing chosen changes nothing (607.5a)
+            Change::ChosenColor { scalar } => match expr::chosen(game, ctx, locals, scalar.clone()) {
+                Some(crate::binding::Value::Color(color)) => layers::Change::Colors { colors: vec![*color], added: false },
+                _ => layers::Change::Colors { colors: Vec::new(), added: true },
+            },
         }
     }
 
@@ -201,7 +211,7 @@ impl Change {
     pub(crate) fn reads(&self) -> expr::Reads {
         match self {
             Change::Fixed(layers::Change::Inherits(set)) => set.reads() | expr::Reads::ABILITIES,
-            Change::Fixed(_) | Change::Controller | Change::DefineColors(_) | Change::DefineTypes(_) | Change::Gains(_) | Change::ChosenType { .. } => expr::Reads::NONE,
+            Change::Fixed(_) | Change::Controller | Change::DefineColors(_) | Change::DefineTypes(_) | Change::Gains(_) | Change::ChosenType { .. } | Change::ChosenColor { .. } => expr::Reads::NONE,
             Change::DefinePt { power, toughness } => power.iter().chain(toughness).fold(expr::Reads::NONE, |all, n| all | n.reads()),
             Change::SetPt { power, toughness } => power.reads() | toughness.reads(),
             Change::Pt { power, toughness } => power.amount.reads() | toughness.amount.reads(),
@@ -213,7 +223,7 @@ impl Change {
         match self {
             Change::Fixed(_) | Change::Controller | Change::DefineColors(_) | Change::DefineTypes(_) => Vec::new(),
             Change::Gains(held) => held.iter().flat_map(crate::keyword::Held::scalars).collect(),
-            Change::ChosenType { scalar, .. } => vec![scalar.clone()],
+            Change::ChosenType { scalar, .. } | Change::ChosenColor { scalar } => vec![scalar.clone()],
             Change::DefinePt { power, toughness } => power.iter().chain(toughness).flat_map(expr::Amount::scalars).collect(),
             Change::SetPt { power, toughness } => power.scalars().into_iter().chain(toughness.scalars()).collect(),
             Change::Pt { power, toughness } => power.amount.scalars().into_iter().chain(toughness.amount.scalars()).collect(),
