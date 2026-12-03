@@ -45,6 +45,8 @@ pub(crate) struct Permission {
     /// When an effect's permission ends (611.2a): the adventure and plot permissions have no
     /// stated deadline and say [`Until::EndOfTurn`] without being ended by it.
     pub(crate) until: Until,
+    /// "and mana of any type can be spent to cast that spell" (118.14, 609.4b).
+    pub(crate) any_type: bool,
 }
 
 /// The deadline a resolved permission states (611.2a), for the player it is given to: "until
@@ -55,6 +57,9 @@ pub(crate) struct Permission {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Until {
     EndOfTurn,
+    /// "for as long as it remains exiled": no deadline; the card leaving exile is a new object
+    /// the permission does not follow (400.7).
+    Exiled,
     EndOfYourNextTurn { began: u32 },
     YourNext(ir::Part),
 }
@@ -68,6 +73,8 @@ pub enum Deadline {
     /// "after the current turn has ended for as long as it remains exiled": a warped card
     /// (702.185a).
     Warped,
+    /// "for as long as it remains exiled"
+    Exiled,
 }
 
 impl Deadline {
@@ -79,6 +86,14 @@ impl Deadline {
         use ir::event::{Step, StepOwner, Time};
         match duration {
             Duration::ThisTurn => Some(Deadline::EndOfTurn),
+            // "for as long as it remains exiled": of the card the permission is about, the one
+            // object it follows (400.7)
+            Duration::While(condition) => match &**condition {
+                ir::condition::Condition::Remains { what, pred: ir::condition::Predicate::In(zone) }
+                    if matches!(what.quant, ir::Quant::Definite(ir::Ref::Anaphor(_))) && what.chooser.is_none() && what.random.is_none()
+                    && zone.zones.items == [ir::Zone::Exile] && zone.owner.is_none() && zone.slice.is_none() => Some(Deadline::Exiled),
+                _ => None,
+            },
             Duration::Until(Time { end: true, step: Step::Turn, whose: StepOwner::This }) => Some(Deadline::EndOfTurn),
             Duration::Until(Time { end, step, whose: StepOwner::Player { who, next: true } }) if crate::select::is_you(who) => match (end, step) {
                 (true, Step::Turn) => Some(Deadline::EndOfYourNextTurn),
@@ -98,6 +113,7 @@ impl Deadline {
             Deadline::YourNext(part) => Until::YourNext(part),
             // it lasts while the card stays exiled: its window says when (702.185a)
             Deadline::Warped => Until::EndOfTurn,
+            Deadline::Exiled => Until::Exiled,
         }
     }
 }
@@ -179,14 +195,14 @@ impl Costs {
 impl Game {
     /// An effect lets this player play (or only cast) this exiled card until its deadline.
     pub(crate) fn permit(&mut self, player: PlayerId, object: ObjId, play: bool, until: Until) {
-        self.permissions.push(Permission { player, object, play, window: Window::Ordinary, costs: Costs::Ordinary, adventure: false, haste: false, zone: Zone::Exile, rider: None, ceiling: None, faces: None, until });
+        self.permissions.push(Permission { player, object, play, window: Window::Ordinary, costs: Costs::Ordinary, adventure: false, haste: false, zone: Zone::Exile, rider: None, ceiling: None, faces: None, until, any_type: false });
     }
 
     /// [`Game::permit_until`], of a card in this player's graveyard: "you may play lands and
     /// cast spells from your graveyard".
     pub(crate) fn permit_in_graveyard(&mut self, player: PlayerId, object: ObjId, play: bool, until: Deadline) {
         let until = until.from(self.turn);
-        self.permissions.push(Permission { player, object, play, window: Window::Ordinary, costs: Costs::Ordinary, adventure: false, haste: false, zone: Zone::Graveyard, rider: None, ceiling: None, faces: None, until });
+        self.permissions.push(Permission { player, object, play, window: Window::Ordinary, costs: Costs::Ordinary, adventure: false, haste: false, zone: Zone::Graveyard, rider: None, ceiling: None, faces: None, until, any_type: false });
     }
 
     /// [`Game::permit`], put in force now with the deadline the text states.
@@ -194,7 +210,7 @@ impl Game {
         match until {
             Deadline::Warped => {
                 let turn = self.turn;
-                self.permissions.push(Permission { player, object, play, window: Window::Warped(turn), costs: Costs::Ordinary, adventure: false, haste: false, zone: Zone::Exile, rider: None, ceiling: None, faces: None, until: Until::EndOfTurn });
+                self.permissions.push(Permission { player, object, play, window: Window::Warped(turn), costs: Costs::Ordinary, adventure: false, haste: false, zone: Zone::Exile, rider: None, ceiling: None, faces: None, until: Until::EndOfTurn, any_type: false });
             }
             until => self.permit(player, object, play, until.from(self.turn)),
         }
@@ -210,17 +226,17 @@ impl Game {
     /// their graveyard), for these costs, now (608.2g); a spell cast so carries the rider.
     pub(crate) fn offer(&mut self, player: PlayerId, object: ObjId, costs: Costs, rider: Option<Rider>, ceiling: Option<u32>) -> &mut Permission {
         let zone = self.obj(object).zone;
-        self.permissions.push(Permission { player, object, play: false, window: Window::Offered, costs, adventure: false, haste: false, zone, rider, ceiling, faces: None, until: Until::EndOfTurn });
+        self.permissions.push(Permission { player, object, play: false, window: Window::Offered, costs, adventure: false, haste: false, zone, rider, ceiling, faces: None, until: Until::EndOfTurn, any_type: false });
         self.permissions.last_mut().expect("the new resolution-time offer")
     }
 
     pub(crate) fn permit_adventure(&mut self, player: PlayerId, object: ObjId) {
-        self.permissions.push(Permission { player, object, play: true, window: Window::Ordinary, costs: Costs::Ordinary, adventure: true, haste: false, zone: Zone::Exile, rider: None, ceiling: None, faces: None, until: Until::EndOfTurn });
+        self.permissions.push(Permission { player, object, play: true, window: Window::Ordinary, costs: Costs::Ordinary, adventure: true, haste: false, zone: Zone::Exile, rider: None, ceiling: None, faces: None, until: Until::EndOfTurn, any_type: false });
     }
 
     pub(crate) fn permit_plotted(&mut self, player: PlayerId, object: ObjId) {
         let turn = self.turn;
-        self.permissions.push(Permission { player, object, play: false, window: Window::Plotted(turn), costs: Costs::Free, adventure: false, haste: false, zone: Zone::Exile, rider: None, ceiling: None, faces: None, until: Until::EndOfTurn });
+        self.permissions.push(Permission { player, object, play: false, window: Window::Plotted(turn), costs: Costs::Free, adventure: false, haste: false, zone: Zone::Exile, rider: None, ceiling: None, faces: None, until: Until::EndOfTurn, any_type: false });
     }
 
     /// A public designation of this exile incarnation, even before it can be cast (702.170c).
@@ -332,13 +348,15 @@ impl Game {
     /// player, whether as a land too, and when it ends, said of that player: `end_of_turn`
     /// (this turn's, perhaps as the end of their next turn now under way),
     /// `end_of_their_next_turn`, `their_next_upkeep`, `their_next_end_step` (as it begins);
-    /// None for an Adventure's, which lasts as long as the card stays exiled (715.3d).
+    /// None for an Adventure's, which lasts as long as the card stays exiled (715.3d), or any
+    /// other that lasts so.
     pub fn permission_grants(&self, card: ObjId) -> Vec<(PlayerId, bool, Option<&'static str>)> {
         if self.obj(card).zone != Zone::Exile { return Vec::new(); }
         let mut grants = Vec::new();
         for p in self.permissions.iter().filter(|p| p.object == card && p.window == Window::Ordinary) {
-            let until = if p.adventure { None } else {
+            let until = if p.adventure || p.until == Until::Exiled { None } else {
                 Some(match p.until {
+                    Until::Exiled => unreachable!("said above"),
                     Until::EndOfTurn => "end_of_turn",
                     Until::EndOfYourNextTurn { began } if self.active == p.player && self.turn != began => "end_of_turn",
                     Until::EndOfYourNextTurn { .. } => "end_of_their_next_turn",
@@ -366,7 +384,7 @@ impl Game {
         self.permissions.retain(|p| p.adventure || matches!(p.window, Window::Plotted(_) | Window::Warped(_)) || match p.until {
             Until::EndOfTurn => false,
             Until::EndOfYourNextTurn { began } => p.player != active || turn == began,
-            Until::YourNext(_) => true,
+            Until::YourNext(_) | Until::Exiled => true,
         });
     }
 

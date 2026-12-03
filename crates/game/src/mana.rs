@@ -36,6 +36,9 @@ pub(crate) trait Requirement {
     fn minimum(&self) -> u32 { 0 }
     fn substitution(&self) -> u32 { 0 }
     fn convoke(&self) -> [u32;5] { [0;5] }
+    /// "Mana of any type can be spent to cast that spell" (118.14, 609.4b): each mana pays any
+    /// colored or colorless symbol as though it were mana of that type. The cost is unchanged.
+    fn any_type(&self) -> bool { false }
 }
 impl Requirement for ManaCost {
     fn symbols(&self) -> &[ManaSymbol] { &self.0 }
@@ -48,6 +51,7 @@ pub(crate) struct ReducedCost {
     pub(crate) minimum: u32,
     pub(crate) substitution: u32,
     pub(crate) convoke: [u32;5],
+    pub(crate) any_type: bool,
 }
 impl Requirement for ReducedCost {
     fn symbols(&self) -> &[ManaSymbol] { &self.symbols.0 }
@@ -56,6 +60,7 @@ impl Requirement for ReducedCost {
     fn minimum(&self) -> u32 { self.minimum }
     fn substitution(&self) -> u32 { self.substitution }
     fn convoke(&self) -> [u32;5] { self.convoke }
+    fn any_type(&self) -> bool { self.any_type }
 }
 
 /// A single unconditional production followed by its non-generic cost-component rider.
@@ -120,7 +125,7 @@ fn pays(pool: &Pool, cost: &dyn Requirement, over: bool) -> Option<()> {
     type State = (usize, [u32; 5], u32, u32, [u32;5], [u32;6], [u32;6]);
     #[allow(clippy::too_many_arguments)]
     fn search(pool: &Pool, symbols: &[ManaSymbol], at: usize, generic: u32, reduction: u32, typed_reduction: [u32;6], minimum: u32, substitution: u32, convoke: [u32;5],
-        non_generic: [u32;6], over: bool, chosen: &mut Vec<ManaSymbol>, failed: &mut std::collections::HashSet<State>) -> Option<()> {
+        non_generic: [u32;6], over: bool, any_type: bool, chosen: &mut Vec<ManaSymbol>, failed: &mut std::collections::HashSet<State>) -> Option<()> {
         let available = pool.colors.iter().sum::<u32>() + pool.colorless;
         if available.saturating_add(substitution) < generic.saturating_sub(reduction + typed_reduction.iter().sum::<u32>()) { return None; }
         let state = (at, pool.colors, pool.colorless, generic, convoke, typed_reduction, non_generic);
@@ -134,7 +139,15 @@ fn pays(pool: &Pool, cost: &dyn Requirement, over: bool) -> Option<()> {
                 else { (reserved == 0 && available == generic).then_some(()) };
         };
         let (first, second) = symbol.mana_payments()?;
-        for payment in std::iter::once(first).chain(second) {
+        // spent as though it were mana of any type (609.4b): a colored or colorless symbol paid
+        // with mana of whichever type the pool has
+        let typed = |m: ManaSymbol| matches!(m, ManaSymbol::Color(_) | ManaSymbol::Colorless);
+        let with = |payment: ManaSymbol| -> Vec<(ManaSymbol, ManaSymbol)> {
+            if any_type && typed(payment) {
+                ir::Color::ALL.iter().map(|c| ManaSymbol::Color(*c)).chain(std::iter::once(ManaSymbol::Colorless)).map(|unit| (payment, unit)).collect()
+            } else { vec![(payment, payment)] }
+        };
+        for (payment, unit) in std::iter::once(first).chain(second).flat_map(with) {
             let mut left = pool.clone();
             let mut generic = generic;
             let mut convoke=convoke;
@@ -148,14 +161,15 @@ fn pays(pool: &Pool, cost: &dyn Requirement, over: bool) -> Option<()> {
                 ManaSymbol::Color(c) if convoke[c as usize]>0 => convoke[c as usize]-=1,
                 ManaSymbol::Generic(n) => generic = generic.checked_add(n)?,
                 _ => {
-                    let have = plain(&mut left, payment)?;
+                    let have = plain(&mut left, unit)?;
                     if *have == 0 { continue; }
                     *have -= 1;
-                    if let Some(color) = typed { non_generic[color] = non_generic[color].saturating_sub(1); }
+                    let spent = match unit { ManaSymbol::Color(c) => Some(c as usize), ManaSymbol::Colorless => Some(5), _ => None };
+                    if let Some(color) = spent { non_generic[color] = non_generic[color].saturating_sub(1); }
                 }
             }
             if !reduced { chosen.push(payment); }
-            if let Some(found) = search(&left, symbols, at + 1, generic, reduction, typed_reduction, minimum, substitution, convoke, non_generic, over, chosen, failed) { return Some(found); }
+            if let Some(found) = search(&left, symbols, at + 1, generic, reduction, typed_reduction, minimum, substitution, convoke, non_generic, over, any_type, chosen, failed) { return Some(found); }
             if !reduced { chosen.pop(); }
         }
         failed.insert(state);
@@ -171,7 +185,7 @@ fn pays(pool: &Pool, cost: &dyn Requirement, over: bool) -> Option<()> {
             non_generic[color] = non_generic[color].checked_add(1)?;
         }
     }
-    search(&available, cost.symbols(), 0, 0, cost.reduction(), cost.typed_reduction(), cost.minimum(), cost.substitution(), cost.convoke(), non_generic, over, &mut Vec::new(), &mut std::collections::HashSet::new())
+    search(&available, cost.symbols(), 0, 0, cost.reduction(), cost.typed_reduction(), cost.minimum(), cost.substitution(), cost.convoke(), non_generic, over, cost.any_type(), &mut Vec::new(), &mut std::collections::HashSet::new())
 }
 
 /// One mana of a type from the plain counts of a pool.

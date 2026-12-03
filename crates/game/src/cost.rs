@@ -326,7 +326,7 @@ impl Part {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Plan { parts: Vec<Part>, generic_reduction: u32, minimum: u32, generic_substitution: u32, convoke_colors: [u32;5], convoke_groups: Vec<usize>, convoke_allocation: Vec<Option<ir::Color>>, delve_group: Option<usize>, improvise_group: Option<usize>, changed: (u32, u32),
+pub struct Plan { parts: Vec<Part>, generic_reduction: u32, minimum: u32, generic_substitution: u32, convoke_colors: [u32;5], convoke_groups: Vec<usize>, convoke_allocation: Vec<Option<ir::Color>>, delve_group: Option<usize>, improvise_group: Option<usize>, changed: (u32, u32), any_type: bool,
     /// Its choices among alternatives not yet made ([`Plan::chosen`]); none is paid until made.
     choices: Vec<Choice>,
     typed_reduction: [u32; 6],
@@ -508,7 +508,7 @@ impl Plan {
         // silently admit them until choices describe independent resource kinds.
         if mixed(&parts) { return unsupported("cost: selected tapping combined with a zone-changing cost"); }
         if choices.len() > 1 { return unsupported("cost: more than one choice among alternatives"); }
-        let plan = Self { parts, generic_reduction: 0, minimum: 0, generic_substitution: 0, convoke_colors: [0;5], convoke_groups: Vec::new(), convoke_allocation: Vec::new(), delve_group: None, improvise_group: None, changed: (0, 0), choices, typed_reduction: [0;6], reduction_choices: Vec::new(), reduction_owners: Vec::new() };
+        let plan = Self { parts, generic_reduction: 0, minimum: 0, generic_substitution: 0, convoke_colors: [0;5], convoke_groups: Vec::new(), convoke_allocation: Vec::new(), delve_group: None, improvise_group: None, changed: (0, 0), any_type: false, choices, typed_reduction: [0;6], reduction_choices: Vec::new(), reduction_owners: Vec::new() };
         plan.validate_selections()?;
         for way in plan.ways() { plan.clone().chosen(&way).map_err(|e| crate::Unsupported(e.to_string()))?; }
         Ok(plan)
@@ -842,8 +842,11 @@ impl Plan {
     /// Direct total-cost effects are applied last and locked before mana production.
     pub(crate) fn minimum(mut self, amount: u32) -> Self { self.minimum = self.minimum.max(amount); self }
     pub(crate) fn requirement(&self, symbols: ManaCost) -> crate::mana::ReducedCost {
-        crate::mana::ReducedCost { symbols, reduction: self.generic_reduction, typed_reduction: self.typed_reduction, minimum: self.minimum, substitution: self.generic_substitution, convoke: self.convoke_colors }
+        crate::mana::ReducedCost { symbols, reduction: self.generic_reduction, typed_reduction: self.typed_reduction, minimum: self.minimum, substitution: self.generic_substitution, convoke: self.convoke_colors, any_type: self.any_type }
     }
+    /// "Mana of any type can be spent to cast that spell" (118.14, 609.4b): how its mana may
+    /// be paid, not what it is.
+    pub(crate) fn any_type(mut self) -> Self { self.any_type = true; self }
     /// Delve is paid only after reductions and cost floors (702.66b). The mana
     /// solver substitutes generic payment after choosing its nonhybrid equivalent.
     pub(crate) fn delved(mut self, count: u32, producer: Option<AbilityKey>) -> Self {

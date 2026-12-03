@@ -1420,6 +1420,9 @@ enum TextStep<'a> { Reflexive(&'a Sentence, &'a [Sentence], Option<&'a ir::Event
     /// "… and the damage can't be prevented", "The damage can't be prevented." (615.12): said
     /// of the damage the act just before deals.
     DamageUnpreventable,
+    /// "…, and mana of any type can be spent to cast that spell": of the permission just given
+    /// (118.14).
+    AnyTypeMana,
     /// "During target opponent's next turn, …": the rules the sentence says last through that
     /// player's next turn.
     DuringNextTurn(&'a Selector), EndDuringNextTurn,
@@ -1647,6 +1650,17 @@ fn the_damage_unpreventable(rule: &ir::statics::Static) -> bool {
 }
 
 /// "[deals damage] and the damage can't be prevented": the act it is said of.
+/// "mana of any type can be spent to cast that spell", "… to cast them": of the cards the
+/// permission before it is about.
+fn any_type_after(rule: &ir::statics::Static) -> Option<&ir::Body> {
+    let ir::statics::Static::After { body, join: Join::CommaAnd | Join::And, rest } = rule else { return None };
+    let ir::statics::Static::AnyTypeMana { to: ir::mana::SpendOn::Cast(spells) } = rest.as_ref() else { return None };
+    spells.items.iter().all(|who| matches!(who, ir::statics::Who::One(s)
+        if matches!(s.quant, Quant::Definite(Ref::Anaphor(_))) && s.chooser.is_none() && s.random.is_none()
+            && matches!(s.set.domain, Domain::Spell | Domain::Card | Domain::Object) && s.set.filter == ir::Filter::All(Vec::new())))
+        .then_some(body)
+}
+
 fn unpreventable_after(rule: &ir::statics::Static) -> Option<&ir::Body> {
     match rule {
         ir::statics::Static::After { body, join: Join::And, rest } if the_damage_unpreventable(rest) => Some(body),
@@ -1811,6 +1825,12 @@ fn text_steps<'a>(effect: &'a Effect, support: &Support<'_>) -> Res<Vec<TextStep
             Sentence::Static(rule) if unpreventable_after(rule).is_some() => {
                 walk_body(unpreventable_after(rule).expect("matched"), out)?;
                 out.push(TextStep::DamageUnpreventable);
+            }
+            // "You may cast that card for as long as it remains exiled, and mana of any type can be
+            // spent to cast that spell."
+            Sentence::Static(rule) if any_type_after(rule).is_some() => {
+                walk_body(any_type_after(rule).expect("matched"), out)?;
+                out.push(TextStep::AnyTypeMana);
             }
             // "Pinpoint Avalanche deals 4 damage to target creature. The damage can't be
             // prevented."
@@ -3869,6 +3889,13 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
         let (clause, act, alone) = match part {
             TextStep::Follows(more) => { follows = more; continue; }
             // the damage the act just before deals can't be prevented (615.12)
+            TextStep::AnyTypeMana => {
+                let Some(Instr::Permit { any_type, zone: Zone::Exile, .. }) = e.instrs.last_mut() else {
+                    return unsupported("mana of any type: no permission to cast given just before");
+                };
+                *any_type = true;
+                continue;
+            }
             TextStep::DamageUnpreventable => {
                 let dealt = e.instrs.iter_mut().rev().find_map(|i| match i { Instr::Action { action, .. } => Some(action), _ => None });
                 let Some(action::Action::Damage { unpreventable, .. }) = dealt else { return unsupported("unpreventable: no damage dealt just before"); };
@@ -4676,7 +4703,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             }
             let player = e.clause_subject(clause, support, &mut binder)?;
             let set = expr::Set::compile(&ObjectSet { zone: Some(zone.clone()), ..ObjectSet::of(Domain::Card) }, support, &mut binder.scope(support))?;
-            e.instrs.push(Instr::Permit { player, cards: vec![action::Operand::All(set)], play: lands, until: crate::permission::Deadline::EndOfTurn, zone: Zone::Graveyard });
+            e.instrs.push(Instr::Permit { player, cards: vec![action::Operand::All(set)], play: lands, until: crate::permission::Deadline::EndOfTurn, zone: Zone::Graveyard, any_type: false });
             e.end_act(false, None);
             continue;
         }
@@ -4703,7 +4730,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             if !controller_only(clause.subject.as_ref()) { return unsupported("program: permission to play given to another player"); }
             let player = e.clause_subject(clause, support, &mut binder)?;
             let cards = e.objects(what, support, &mut binder)?;
-            e.instrs.push(Instr::Permit { player, cards, play: *play, until, zone: Zone::Exile });
+            e.instrs.push(Instr::Permit { player, cards, play: *play, until, zone: Zone::Exile, any_type: false });
             e.end_act(false, None);
             continue;
         }

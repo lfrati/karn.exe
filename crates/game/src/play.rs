@@ -2008,6 +2008,7 @@ impl Game {
         let offered = permit.is_some_and(|p| p.window == Window::Offered);
         let costs = permit.map_or(Costs::Ordinary, |p| p.costs);
         let ceiling = permit.and_then(|p| p.ceiling);
+        let any_type = permit.is_some_and(|p| p.any_type);
         let library_life=self.top_life_cost(route);
         let free = costs == Costs::Free || library_life;
         if free && (flashback || matches!(route, CastRoute::Escape | CastRoute::Foretell | CastRoute::Harmonize { .. })) {
@@ -2123,6 +2124,9 @@ impl Game {
             let extra = crate::keyword::buyback(def).ok_or("that spell has no buyback cost (702.27a)")?;
             cost.kicked(extra, 1)
         } else { cost };
+        // cast under a permission that lets mana of any type be spent on it: all its mana,
+        // its additional costs' too (118.14)
+        let cost = if any_type { cost.any_type() } else { cost };
         // its optional additional cost, announced paid: bargain's sacrifice of an artifact,
         // enchantment or token (702.166a), offspring's or casualty's cost (702.175a, 702.153a),
         // or the one its text prints (118.8b)

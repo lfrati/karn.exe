@@ -373,12 +373,14 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
             for slot in locals { f.slots[*slot] = None; }
             f.shown.retain(|(slot, _)| !locals.contains(slot));
         }
-        Instr::Permit { player, cards, play, until, zone } => {
+        Instr::Permit { player, cards, play, until, zone, any_type } => {
             // the card as the effect left it in exile, and only there (400.7)
             let cards: Vec<ObjId> = action::moved(game, f, cards).into_iter().filter(|now| game.obj(*now).zone == *zone).collect();
             for player in action::players(game, f, player) {
                 for card in &cards {
                     if *zone == Zone::Graveyard { game.permit_in_graveyard(player, *card, *play, *until); } else { game.permit_until(player, *card, *play, *until); }
+                    // the permission just given: mana of any type may be spent on it (118.14)
+                    if *any_type && let Some(given) = game.permissions.last_mut() { given.any_type = true; }
                 }
             }
         }
