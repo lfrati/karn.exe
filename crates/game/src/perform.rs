@@ -67,6 +67,7 @@ pub(crate) enum Action {
     /// Each permanent among them has this level (716.2a).
     Level { objects: Vec<ObjId>, level: u32 },
     Unprepare { objects: Vec<ObjId> },
+    Reenchant { objects: Vec<ObjId> },
     Designate { objects: Vec<ObjId>, designation: ir::condition::ObjectDesignation },
     /// Turn face up (708.8); a manifested instant or sorcery is revealed instead (701.40g).
     /// Or turn face down (708.2a).
@@ -282,6 +283,10 @@ pub(crate) fn run(game: &mut Game, action: Action) -> crate::Res<Result<Complete
             for o in objects { game.become_level(o, level); }
         }
         Action::Unprepare { objects } => { for o in objects { game.unprepare(o); } }
+        // only an Aura on the battlefield is the object the effect is of (400.7)
+        Action::Reenchant { objects } => {
+            for o in objects { if game.obj(o).zone == Zone::Battlefield { game.obj_mut(o).reenchanted = true; } }
+        }
         Action::Designate { objects, designation } => {
             for o in objects { game.designate(o, designation); }
         }

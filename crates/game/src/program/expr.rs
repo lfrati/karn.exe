@@ -530,6 +530,9 @@ pub(crate) enum Atom {
     /// ability on the stack whose source, as it is or last existed, is one the set describes
     /// (113.7a).
     SourceIn(Box<Set>),
+    /// "the creature put onto the battlefield with this Aura": one this source's resolving
+    /// ability put there.
+    PutWithSource,
     Type(ir::CardType),
     PermanentType,
     HasAdventure,
@@ -651,7 +654,7 @@ impl Filter {
             Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::InManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)
                 | Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored
                 | Atom::Opponent | Atom::MostLife { .. } | Atom::Token | Atom::Commander | Atom::FaceDown | Atom::Combat(_) | Atom::Blocking(_) | Atom::Attached(_) | Atom::Ability { .. } | Atom::TargetCount(_)
-                | Atom::Chosen(_) | Atom::SameName(_) | Atom::SharesCreatureType(_) | Atom::SharesColor(_) | Atom::Named(_)
+                | Atom::PutWithSource | Atom::Chosen(_) | Atom::SameName(_) | Atom::SharesCreatureType(_) | Atom::SharesColor(_) | Atom::Named(_)
                 | Atom::Counters { .. } | Atom::Level { .. } | Atom::Entered(_) | Atom::InSubjects(_) | Atom::DamagedThisWay { .. } | Atom::PutThere { .. }) => Reads::NONE,
         }
     }
@@ -698,6 +701,7 @@ impl Filter {
                 ir::Atom::DealtDamageBy { by, this_turn: true } => Atom::DealtDamageBy(Subject::compile(by, bind)?),
                 ir::Atom::Type(t) => Atom::Type(*t),
                 ir::Atom::PermanentType => Atom::PermanentType,
+                ir::Atom::PutOntoBattlefieldWith(ir::Ref::This) => Atom::PutWithSource,
                 ir::Atom::HasAdventure => Atom::HasAdventure,
                 ir::Atom::PreparedSpell => Atom::PreparedSpell,
                 ir::Atom::ManaCost(costs) => Atom::ManaCost(costs.clone()),
@@ -1096,6 +1100,7 @@ impl Atom {
             Atom::Tapped(true) => "tapped".into(),
             Atom::Tapped(false) => "untapped".into(),
             Atom::Token => "a token".into(),
+            Atom::PutWithSource => "put onto the battlefield with this".into(),
             Atom::Saddled => "saddled".into(),
             Atom::Paired => "paired".into(),
             Atom::PreparedSpell => "a prepare spell".into(),
@@ -1233,6 +1238,7 @@ impl Atom {
                 o.targets.iter().flatten().any(|target| sets.iter().any(|set| set.contains(game, &current, locals, *target)))
             }
             Atom::Token => o.token(),
+            Atom::PutWithSource => ctx.source.is_some_and(|source| o.put_with == Some(source)),
             // only a permanent is saddled (702.171b); one that left was, as it last existed
             Atom::Saddled => o.saddled && (o.zone == Zone::Battlefield || (o.zone == Zone::Gone && o.left == Some(Zone::Battlefield))),
             // only a creature on the battlefield is paired (702.95b, e)
@@ -2386,7 +2392,7 @@ impl Number {
                 Filter::Atom(Atom::HappenedTo(_)) => true,
                 Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::InManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)
                     | Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored
-                    | Atom::Opponent | Atom::MostLife { .. } | Atom::Keyword(_) | Atom::Tapped(_) | Atom::Token | Atom::Saddled | Atom::Paired | Atom::Commander | Atom::Suspended | Atom::FaceDown
+                    | Atom::Opponent | Atom::MostLife { .. } | Atom::Keyword(_) | Atom::Tapped(_) | Atom::Token | Atom::PutWithSource | Atom::Saddled | Atom::Paired | Atom::Commander | Atom::Suspended | Atom::FaceDown
                     | Atom::Combat(_) | Atom::Blocking(_) | Atom::Attached(_) | Atom::Ability { .. } | Atom::Chosen(_) | Atom::SameName(_) | Atom::SharesCreatureType(_) | Atom::SharesColor(_)
                     | Atom::TargetCount(_) | Atom::Named(_) | Atom::EnteredThisTurn | Atom::LostLifeThisTurn | Atom::DealtDamageBy(_) | Atom::TappedFor { .. } | Atom::Damage { .. } | Atom::FoughtThisTurn { .. } | Atom::Counters { .. } | Atom::Level { .. } | Atom::Entered(_) | Atom::InSubjects(_) | Atom::DamagedThisWay { .. } | Atom::PutThere { .. }) => false,
             }

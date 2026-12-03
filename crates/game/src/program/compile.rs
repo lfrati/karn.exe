@@ -33,6 +33,29 @@ fn replaced_amount(sentence: &Sentence) -> Option<&Amount> {
     }
 }
 
+/// "it loses "enchant creature card in a graveyard" and gains "enchant creature put onto the
+/// battlefield with this Aura."", the first act of its clause and the other its only rider.
+fn reenchanting(clause: &Clause, act: &ir::effect::Act, durations: &[&ir::effect::Duration]) -> Option<()> {
+    fn enchant(granted: &[ir::action::Granted]) -> Option<&ObjectSet> {
+        let [ir::action::Granted::Ability(a)] = granted else { return None };
+        let ir::Ability::Keywords(items) = &**a else { return None };
+        let [item] = items.as_slice() else { return None };
+        match &item.param { ir::token::KeywordParam::Enchant(set) if item.keyword.name() == "Enchant" => Some(set), _ => None }
+    }
+    let Action::Static(lost) = &act.action else { return None };
+    let ir::StaticAct::Loses(ir::Lost::Abilities(lost)) = &**lost else { return None };
+    enchant(lost)?;
+    let [(ir::effect::Join::And, gains)] = clause.rest.as_slice() else { return None };
+    let Action::Gains(gained) = &gains.action else { return None };
+    let gained = enchant(gained)?;
+    let put_with = ObjectSet {
+        filter: ir::Filter::All(vec![ir::Filter::Atom(ir::Atom::Type(ir::CardType::Creature)), ir::Filter::Atom(ir::Atom::PutOntoBattlefieldWith(Ref::This))]),
+        ..ObjectSet::of(Domain::Permanent)
+    };
+    (std::ptr::eq(act, &clause.first) && *gained == put_with && !clause.may && !act.may && !gains.may
+        && act.mods.is_empty() && gains.mods.is_empty() && durations.is_empty()).then_some(())
+}
+
 fn close_branch(instrs: &mut [Instr], at: usize, inner: &Binder, outer: &mut Binder) {
     // A conditional body is not proof of one immediately preceding movement.
     outer.past_inputs.clear();
@@ -147,6 +170,20 @@ enum Referent {
     /// "That player" of "becomes the target of a spell or ability an opponent controls": the
     /// controller of what took part in the occurrence ([`input::controller_of`]).
     ControllerOf(input::Input),
+    /// "untap that creature" of "at the beginning of the upkeep of enchanted creature's
+    /// controller": what the source is attached to.
+    Attached,
+}
+
+/// "At the beginning of the upkeep of enchanted creature's controller, … untap that
+/// creature": the step is named by whose it is, and "that creature" is the enchanted creature
+/// the trigger named (Dance of the Dead).
+fn step_of_attached_controller(support: &Support<'_>, selector: &Selector) -> bool {
+    let Some(ir::Ability::Triggered { trigger: ir::event::Trigger::Step { whose: ir::event::StepOwner::Player { who, .. }, .. }, .. }) = support.ability() else { return false };
+    let Quant::Definite(Ref::ControllerOf(of)) = &who.quant else { return false };
+    matches!(of.quant, Quant::Definite(Ref::AttachedTo(ir::selector::Attachment::Enchanted | ir::selector::Attachment::Equipped)))
+        && selector.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::That)) && selector.chooser.is_none() && selector.random.is_none()
+        && input::describes(&of.set, &selector.set)
 }
 
 /// "That player", the controller of what took part in the event: who controlled it as the
@@ -200,6 +237,9 @@ struct Binder {
     /// act, where nothing else can be meant. Not in the same act: "attach this Equipment
     /// to it" is not said of the Equipment, which would be "itself".
     source_named: Option<(usize, usize)>,
+    /// Where the text last said "that creature" of what the source is attached to, of a
+    /// trigger at that permanent's controller's step: "it" after it is that permanent too.
+    attached_named: Option<(usize, usize)>,
     /// The sentence being lowered, and the act of it.
     at: (usize, usize),
     /// The sentences of the texts lowered before this one in the same scope.
@@ -359,6 +399,7 @@ impl expr::Binding for Scoped<'_, '_> {
             },
             Referent::Input(input) => Ok(expr::Subject::Input(input)),
             Referent::ControllerOf(input) => Ok(controller_then(input)),
+            Referent::Attached => Ok(expr::Subject::Attached),
             Referent::Source => Ok(expr::Subject::Source),
             Referent::Chosen(scalar) => Ok(expr::Subject::Chosen(scalar)),
         }
@@ -393,6 +434,7 @@ impl expr::Binding for Scoped<'_, '_> {
             },
             Referent::Input(input) => Ok(expr::Subject::Input(input)),
             Referent::ControllerOf(input) => Ok(controller_then(input)),
+            Referent::Attached => Ok(expr::Subject::Attached),
             Referent::Source => Ok(expr::Subject::Source),
             Referent::Chosen(scalar) => Ok(expr::Subject::Chosen(scalar)),
         }
@@ -773,6 +815,19 @@ impl Binder {
             else if unrefined { unsupported("reference: unrefined mixed target") }
             else { Ok(Referent::Source) }
         };
+        // "That player reveals the top card of their library. If that card is a land card,
+        // destroy that creature": the card this text named is not the creature the trigger did
+        if step_of_attached_controller(support, selector)
+            && !self.subjects.iter().any(|n| local.contains(&n.slot) && input::describes(&n.set, &selector.set)) {
+            return Ok(Referent::Attached);
+        }
+        // "If that card is a land card, destroy that creature. Otherwise, it gets +3/+3":
+        // "it" is the permanent named last, not the card named before it
+        if let Some(attached) = self.attached_named
+            && matches!(selector.quant, Quant::Definite(Ref::Anaphor(ir::Anaphor::It))) && kinds(&selector.set).1
+            && named.is_none_or(|named| self.source_precedes(attached, named)) {
+            return Ok(Referent::Attached);
+        }
         if !local.is_empty() {
             // What a clause's subject acts on is not that subject, which would be "itself":
             // of "Garruk deals 3 damage to target creature. That creature deals damage
@@ -2784,6 +2839,7 @@ impl Emit {
             Referent::Source => Ok(binder.source_entered.map_or(Operand::Source, Operand::Reference)),
             Referent::Chosen(scalar) => Ok(self.keep(Operand::Subject(expr::Subject::Chosen(scalar)), ObjectSet::of(Domain::Player), 1, binder)),
             Referent::ControllerOf(input) => Ok(self.keep(Operand::Subject(controller_then(input)), ObjectSet::of(Domain::Player), 1, binder)),
+            Referent::Attached => { binder.attached_named = Some(binder.at); Ok(Operand::Subject(expr::Subject::Attached)) }
             Referent::Input(input) => {
                 let out = self.slot();
                 self.instrs.push(Instr::Input { input, out });
@@ -2846,7 +2902,7 @@ impl Emit {
                         binder.subjects.iter().find(|n| n.slot == *slot).is_some_and(|n| kinds(&n.set).0)
                             || binder.result.as_ref().is_some_and(|(out, set, _)| out == slot && kinds(set).0)
                     }),
-                    Referent::Source => false,
+                    Referent::Source | Referent::Attached => false,
                     Referent::Chosen(_) | Referent::ControllerOf(_) => true,
                     Referent::Input(input) => input::signature(support, *input)?.0,
                 };
@@ -3227,6 +3283,17 @@ impl Emit {
             self.instrs.push(Instr::Capture { operand: subject, out });
             binder.contrast = Some((out, next));
             subject = action::Operand::Reference(out);
+        }
+        // "that creature's controller sacrifices it": the object the subject's own words
+        // name is said again here, and "it" afterwards is that object, not a source an
+        // earlier sentence named after it
+        if let Some(Subject::Selector(s)) = clause.subject.as_ref()
+            && s.set.domain == Domain::Player
+            && let Quant::Definite(Ref::OwnerOf(of) | Ref::ControllerOf(of)) = &s.quant
+            && matches!(of.quant, Quant::Definite(Ref::Anaphor(ir::Anaphor::That)))
+            && let Ok(Referent::Local(slots)) = binder.referent(of, support, false) {
+            let at = binder.at;
+            for named in binder.subjects.iter_mut().filter(|n| slots.contains(&n.slot)) { named.at = at; }
         }
         // An explicitly named owner/controller is a player antecedent, not just
         // a projection recomputed after this clause moves the object (608.2c).
@@ -4006,10 +4073,11 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                         if crate::select::is_you(who) => crate::state::Lasts::UntilYourNextTurn,
                     _ => return unsupported("delayed lead: a duration the engine does not keep it for"),
                 };
-                // "whenever that creature attacks": of the particular objects named as it is
-                // made (603.7c). "whenever a creature an opponent controls attacks": of
-                // whatever is so as the event happens, which its own words then name.
-                let bound_subjects = !pattern.subjects.is_empty() && pattern.subjects.iter().all(|s| matches!(s.quant, Quant::Definite(Ref::Anaphor(_))));
+                // "whenever that creature attacks", "when this Aura leaves the battlefield": of
+                // the particular objects named as it is made (603.7c). "whenever a creature an
+                // opponent controls attacks": of whatever is so as the event happens, which its
+                // own words then name.
+                let bound_subjects = !pattern.subjects.is_empty() && pattern.subjects.iter().all(|s| matches!(s.quant, Quant::Definite(Ref::Anaphor(_) | Ref::This)));
                 let described = !pattern.subjects.is_empty() && pattern.subjects.iter().all(|s| matches!(s.quant, Quant::Indefinite(_)));
                 let once = next || lasts == crate::state::Lasts::Indefinite;
                 let next_event = next && !pattern.subjects.is_empty();
@@ -4313,6 +4381,9 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 // must not inherit that branch's entry projections (608.2c).
                 let before = outer.subjects.clone();
                 outer.subjects = binder.subjects.clone();
+                // "If that card is a land card, destroy that creature. Otherwise, it gets
+                // +3/+3": the permanent the source is attached to is there either way
+                if binder.attached_named.is_some() { outer.attached_named = binder.attached_named; }
                 let mut otherwise = outer.clone();
                 // A direct attached mention captured inside the untaken action
                 // does not exist on the otherwise/instead path. Preserve a noun
@@ -4466,6 +4537,18 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
         if std::ptr::eq(act, &clause.first) && heads.iter().any(|h| std::ptr::eq(*h, clause)) { e.sentence_targets = e.targets.len(); }
         if skip_rider { skip_rider = false; continue; }
         binder.past_inputs.clear();
+        // "it loses "enchant creature card in a graveyard" and gains "enchant creature put onto
+        // the battlefield with this Aura."" (Animate Dead, Dance of the Dead): the Aura's
+        // enchant ability is replaced by one naming what this ability puts onto the battlefield
+        // (303.4a, 702.5a). Its other uses of losing and gaining abilities are not this.
+        if reenchanting(clause, act, &durations).is_some() {
+            // "it" is the Aura that entered: the effect is of the source, and of nothing else
+            let object = e.clause_subject(clause, support, &mut binder)?;
+            e.instrs.push(Instr::Action { action: action::Action::Reenchant { objects: vec![object] }, created: None, attempt: None });
+            e.end_act(false, None);
+            skip_rider = true;
+            continue;
+        }
         // "For each opponent, you may discard a card": once for each of them, which an act
         // done once doesn't say
         // "For each opponent, create a token that's tapped and attacking that player": one

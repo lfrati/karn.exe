@@ -49,6 +49,7 @@ impl Filter {
                 Atom::SourceIn(_) => I::UNKNOWN,
                 Atom::Tapped(_) => recipient(P::TAPPED),
                 Atom::Token => recipient(P::IDENTITY | P::CATALOG),
+                Atom::PutWithSource => recipient(P::IDENTITY | P::ZONE),
                 Atom::Saddled => recipient(P::DESIGNATIONS | P::ZONE),
                 Atom::Paired => recipient(P::PAIRING | P::IDENTITY | P::ZONE) | I::at(D::Objects, P::PAIRING | P::IDENTITY | P::ZONE),
                 Atom::Commander => recipient(P::COMMANDER),

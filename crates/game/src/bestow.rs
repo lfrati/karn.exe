@@ -45,6 +45,7 @@ impl Game {
     /// Aura, or one whose enchant ability the engine refuses.
     pub(crate) fn enchant_spec(&self, object: ObjId) -> Option<&TargetSpec> {
         if self.obj(object).bestowed { return Some(enchant_creature()); }
+        if self.obj(object).reenchanted { return Some(crate::attach::enchant_put_with_this()); }
         self.def(object).and_then(crate::attach::enchants)
     }
 

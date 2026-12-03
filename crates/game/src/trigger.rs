@@ -385,6 +385,8 @@ pub(crate) enum Noun {
     You,
     /// "enchanted creature", "equipped creature"
     Attached,
+    /// "enchanted creature's controller": who controls what this is attached to now
+    AttachedController,
     /// "a creature", "each player": whichever one it is
     Described(expr::Set),
     /// An event names a card independently of its current zone (108.2).
@@ -422,6 +424,9 @@ impl Noun {
             Quant::Definite(Ref::This) => Ok(Noun::This),
             Quant::Definite(Ref::You) => Ok(Noun::You),
             Quant::Definite(Ref::AttachedTo(Attachment::Enchanted | Attachment::Equipped)) => Ok(Noun::Attached),
+            Quant::Definite(Ref::ControllerOf(of)) if s.set == ir::ObjectSet::of(ir::Domain::Player)
+                && matches!(of.quant, Quant::Definite(Ref::AttachedTo(Attachment::Enchanted | Attachment::Equipped)))
+                && of.chooser.is_none() && of.random.is_none() => Ok(Noun::AttachedController),
             Quant::Definite(Ref::Anaphor(ir::Anaphor::TheParticiple { what: Verb::Choose, plural: false })) if s.set == ir::ObjectSet::of(ir::Domain::Player) =>
                 { use expr::Binding; linked(support).scalar(&ir::reference::UnresolvedRef::choice(ir::reference::Kind::Player)).map(|chosen| Noun::Chosen(expr::Subject::Chosen(chosen))) }
             Quant::Indefinite(Count::Exactly(Amount::Const(1))) | Quant::Each | Quant::All => {
@@ -446,6 +451,10 @@ impl Noun {
             Noun::Attached => {
                 ctx.source.is_some_and(|source| game.attached_to(source) == Some(t) || ctx.was.is_some_and(|o| t == Target::Object(o) && game.obj(source).attached_to == Some(t)))
             }
+            Noun::AttachedController => ctx.source.and_then(|source| game.attached_to(source)).is_some_and(|attached| match attached {
+                Target::Object(o) => t == Target::Player(game.controller(o)),
+                Target::Player(_) => false,
+            }),
             Noun::Described(set) => set.contains(game, ctx, &NoLocals, t),
             Noun::Card(cards) => matches!(t, Target::Object(o) if cards.contains(game, ctx, &NoLocals, o)),
             Noun::Chosen(player) => player.evaluate(game, ctx, &NoLocals).contains(&t),

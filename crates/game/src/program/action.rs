@@ -140,6 +140,9 @@ pub enum Action {
     Level { objects: Vec<Operand>, level: u32 },
     /// "it becomes monstrous", "it becomes renowned" (701.37a, 702.112a).
     Unprepare { objects: Vec<Operand> },
+    /// "it loses 'enchant creature card in a graveyard' and gains 'enchant creature put onto
+    /// the battlefield with this Aura'" (Animate Dead).
+    Reenchant { objects: Vec<Operand> },
     Designate { objects: Vec<Operand>, designation: ir::condition::ObjectDesignation },
     /// Turn each face-down permanent among them face up (708.8, 701.40g), or each face-up
     /// one face down (708.2a).
@@ -260,7 +263,7 @@ impl Action {
             }
             Self::BecomeMonarch { .. } | Self::WinGame { .. } | Self::LoseGame { .. } | Self::IncreaseSpeed { .. } | Self::GetEmblem { .. }
             | Self::ExileUntil { .. } | Self::Draw { .. } | Self::GainLife { .. }
-            | Self::Tap { .. } | Self::Transform { .. } | Self::Level { .. } | Self::Unprepare { .. } | Self::Designate { .. } | Self::TurnFace { .. }
+            | Self::Tap { .. } | Self::Transform { .. } | Self::Level { .. } | Self::Unprepare { .. } | Self::Reenchant { .. } | Self::Designate { .. } | Self::TurnFace { .. }
             | Self::Prevent { .. } | Self::PutCounters { .. } | Self::MoveCounters { .. } | Self::Regenerate { .. } | Self::PhaseOut { .. }
             | Self::Attach { .. } | Self::Pair { .. } | Self::Distribute { .. } => None,
         }
@@ -289,7 +292,7 @@ impl Action {
                 if let Token::Copy { of, .. } = token { Some(of.as_ref()) } else { None })).chain(attached.as_ref())
                 .chain(defenders.as_ref().map(|d| &d.players)).collect(),
             Action::Move { groups, .. } => groups.iter().flat_map(|(objects, _)| objects).collect(),
-            Action::Tap { objects, .. } | Action::Transform { objects } | Action::Level { objects, .. } | Action::Unprepare { objects } | Action::Designate { objects, .. } | Action::TurnFace { objects, .. } | Action::Destroy { objects, .. } | Action::Counter { objects, .. } | Action::ExileUntil { objects } | Action::Regenerate { objects } | Action::PhaseOut { objects } => objects.iter().collect(),
+            Action::Tap { objects, .. } | Action::Transform { objects } | Action::Level { objects, .. } | Action::Unprepare { objects } | Action::Reenchant { objects } | Action::Designate { objects, .. } | Action::TurnFace { objects, .. } | Action::Destroy { objects, .. } | Action::Counter { objects, .. } | Action::ExileUntil { objects } | Action::Regenerate { objects } | Action::PhaseOut { objects } => objects.iter().collect(),
             Action::Attach { objects, to } => objects.iter().chain(std::iter::once(to)).collect(),
             Action::Pair { one, other } => vec![one, other],
             Action::Damage { source, hits, .. } => std::iter::once(source).chain(hits.iter().flat_map(|(to, _)| to)).collect(),
@@ -308,7 +311,7 @@ impl Action {
         match self {
             Action::Draw { amount, .. } | Action::Mill { amount, .. } | Action::GainLife { amount, .. }
             | Action::LoseLife { amount, .. } => vec![amount],
-            Action::Tap { .. } | Action::Fight { .. } | Action::Transform { .. } | Action::Level { .. } | Action::Unprepare { .. } | Action::Designate { .. } | Action::TurnFace { .. } | Action::Destroy { .. } | Action::Counter { .. } | Action::ExileUntil { .. }
+            Action::Tap { .. } | Action::Fight { .. } | Action::Transform { .. } | Action::Level { .. } | Action::Unprepare { .. } | Action::Reenchant { .. } | Action::Designate { .. } | Action::TurnFace { .. } | Action::Destroy { .. } | Action::Counter { .. } | Action::ExileUntil { .. }
             | Action::Prevent { .. } | Action::RemoveCounters { .. } | Action::MoveCounters { .. } | Action::BecomeMonarch { .. } | Action::WinGame { .. } | Action::LoseGame { .. } | Action::IncreaseSpeed { .. } | Action::Regenerate { .. } | Action::PhaseOut { .. } | Action::Attach { .. } | Action::Pair { .. } | Action::GetEmblem { .. }
             | Action::DealDivided { .. } | Action::Distribute { .. } => Vec::new(),
             Action::Damage { hits, .. } => hits.iter().map(|(_, n)| n).collect(),
@@ -350,7 +353,7 @@ impl Action {
                 if *players == Operand::Source { unsupported("an object where the action is a player's") } else { Ok(()) }
             }
             Action::Tap { tapped, .. } => no(Operand::Controller, if *tapped { "tap a player" } else { "untap a player" }),
-            Action::Destroy { .. } | Action::Counter { .. } | Action::ExileUntil { .. } | Action::Move { .. } | Action::Transform { .. } | Action::Level { .. } | Action::Unprepare { .. } | Action::Designate { .. } | Action::TurnFace { .. } => no(Operand::Controller, "an object action on a player"),
+            Action::Destroy { .. } | Action::Counter { .. } | Action::ExileUntil { .. } | Action::Move { .. } | Action::Transform { .. } | Action::Level { .. } | Action::Unprepare { .. } | Action::Reenchant { .. } | Action::Designate { .. } | Action::TurnFace { .. } => no(Operand::Controller, "an object action on a player"),
             Action::Regenerate { .. } => no(Operand::Controller, "regenerate a player"),
             Action::PhaseOut { .. } => no(Operand::Controller, "phase out a player"),
             Action::Pair { .. } => no(Operand::Controller, "pair a player"),
@@ -642,6 +645,8 @@ pub(super) fn evaluate(game: &Game, f: &Frame, action: &Action) -> crate::Res<pe
         }
         Action::Level { objects: of, level } => perform::Action::Level { objects: objects(game, f, of), level: *level },
         Action::Unprepare { objects: of } => perform::Action::Unprepare { objects: objects(game, f, of) },
+        // the Aura whose ability this is, and nothing else it might name
+        Action::Reenchant { objects: of } => perform::Action::Reenchant { objects: objects(game, f, of).into_iter().filter(|o| f.ctx.source == Some(*o)).collect() },
         Action::Designate { objects: of, designation } => perform::Action::Designate { objects: objects(game, f, of), designation: *designation },
         Action::TurnFace { objects: of, up } => perform::Action::TurnFace { objects: objects(game, f, of), up: *up },
         Action::Fight { one, other } => {

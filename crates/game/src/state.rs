@@ -238,6 +238,14 @@ pub struct Object {
     /// spell or bestowed Aura (702.103b), until it ceases to be one (702.103e–f). Copied
     /// with a spell (702.103c); not a copiable value, and a new object is not bestowed.
     pub(crate) bestowed: bool,
+    /// "it loses 'enchant creature card in a graveyard' and gains 'enchant creature put onto
+    /// the battlefield with this Aura'" (Animate Dead): what this Aura can enchant from then on
+    /// (303.4a, 702.5a). The resolving ability's effect on this object, which ends as it
+    /// leaves the battlefield and becomes a new object (611.2a, 400.7).
+    pub(crate) reenchanted: bool,
+    /// The object whose resolving ability put this permanent onto the battlefield: "the
+    /// creature put onto the battlefield with this Aura".
+    pub(crate) put_with: Option<ObjId>,
     /// Buyback cost was announced and paid for this retained spell (702.27a).
     pub buyback_paid: bool,
     /// All modes were chosen with the optional entwine cost (702.42).
@@ -1390,6 +1398,8 @@ impl Game {
             optional_paid: false,
             alternative: None,
             bestowed: false,
+            reenchanted: false,
+            put_with: None,
             buyback_paid: false,
             entwined: false,
             replicated: 0,

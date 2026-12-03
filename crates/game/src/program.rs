@@ -437,6 +437,9 @@ impl Instr {
             Instr::Select { out, .. } | Instr::Observe { out, .. } | Instr::Show { out, .. } => Some((*out, Value::Cards(Vec::new()))),
             Instr::ExtraTurns { out, .. } => Some((*out,Value::CreatedTurns(Vec::new()))),
             Instr::Subjects { out, still_in: Some(_), .. } => Some((*out, Value::Subjects(Vec::new()))),
+            // "If it's on the battlefield, return enchanted creature card …": the enchanted
+            // object it would have named is none
+            Instr::Capture { operand: action::Operand::Subject(crate::program::expr::Subject::Attached), out } => Some((*out, Value::Subjects(Vec::new()))),
             Instr::Action { action, created: Some(out), .. } => action.output().map(|result| (*out, result.empty())),
             _ => None,
         }.into_iter().collect()
@@ -1505,7 +1508,13 @@ impl Frame {
         }
     }
 
-    fn operation_result(&mut self, game: &Game, mut result: crate::operation::Completed, created: Option<Slot>) {
+    fn operation_result(&mut self, game: &mut Game, mut result: crate::operation::Completed, created: Option<Slot>) {
+        // "the creature put onto the battlefield with this Aura": what this ability put there
+        if let Some(source) = self.ctx.source {
+            for (_, now) in &result.transitions {
+                if result.arrived.contains(now) && game.obj(*now).zone == Zone::Battlefield { game.obj_mut(*now).put_with = Some(source); }
+            }
+        }
         if let Instr::MoveTogether { entered, .. } = &self.program.instrs[self.pc] {
             for (src,out) in entered {
                 let original:Vec<_> = match self.slot(*src) {Some(Value::Subjects(subjects))=>subjects.iter().filter_map(|target|match target {Target::Object(card)=>Some(*card),_=>None}).collect(),_=>unreachable!("entry partition has typed subjects")};

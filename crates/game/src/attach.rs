@@ -61,6 +61,17 @@ pub(crate) fn compile(def: &CardDef) -> Res<Option<TargetSpec>> {
     target(def)?.map(|selector| TargetSpec::compile(selector, &Support::definition(def, None))).transpose()
 }
 
+/// "Enchant creature put onto the battlefield with this Aura", the enchant ability Animate
+/// Dead's trigger gives it in place of its own (303.4a, 702.5a).
+pub(crate) fn enchant_put_with_this() -> &'static TargetSpec {
+    static ENCHANT: std::sync::OnceLock<TargetSpec> = std::sync::OnceLock::new();
+    crate::token::init(&ENCHANT, || {
+        let def = CardDef::new("Animate Dead rule", "", "Enchantment — Aura", "Enchant creature put onto the battlefield with this Aura", None)
+            .expect("the grammar reads Animate Dead's gained enchant ability");
+        def.enchant.clone().ok().flatten().expect("Animate Dead's gained enchant ability compiles")
+    })
+}
+
 /// The lowered enchant description of an Aura; None for anything else, or for one refused.
 pub(crate) fn enchants(def: &CardDef) -> Option<&TargetSpec> {
     def.enchant.as_ref().ok()?.as_ref()
