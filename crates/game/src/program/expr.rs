@@ -1522,18 +1522,21 @@ pub(crate) fn linked_exile_filter(filter: &ir::Filter) -> Option<ir::Filter> {
     }
 }
 
-fn linked_exile_filter_bound(filter: &ir::Filter, bind: Bind<'_>) -> Res<Option<ir::Filter>> {
+fn linked_exile_filter_bound(filter: &ir::Filter, support: &Support<'_>, bind: Bind<'_>) -> Res<Option<ir::Filter>> {
     match filter {
         ir::Filter::Atom(ir::Atom::ExiledWith(reference)) => {
             let selector = ir::Selector::new(Quant::Definite(reference.clone()), ir::ObjectSet::of(ir::Domain::Permanent));
-            if Subject::compile(&selector, bind)? != Subject::Source {
+            // "when this enchantment leaves the battlefield, … exiled with it": the one the
+            // occurrence is of is this object (603.10a)
+            let producer = Subject::compile(&selector, bind)?;
+            if producer != Subject::Source && !(producer == Subject::Input(Input::Subject) && support.event().is_none() && support.triggered_by_this()) {
                 return unsupported("linked exile: the producer is not this object");
             }
             Ok(Some(ir::Filter::All(Vec::new())))
         }
         ir::Filter::All(parts) => {
             let mut linked = false;
-            let parts = parts.iter().map(|p| Ok(match linked_exile_filter_bound(p, bind)? {
+            let parts = parts.iter().map(|p| Ok(match linked_exile_filter_bound(p, support, bind)? {
                 Some(p) => { linked = true; p }, None => p.clone(),
             })).collect::<Res<_>>()?;
             Ok(linked.then_some(ir::Filter::All(parts)))
@@ -1651,7 +1654,7 @@ impl Set {
     pub(crate) fn compile(set: &ir::ObjectSet, support: &Support<'_>, bind: Bind<'_>) -> Res<Set> {
         if set.caster.is_some() { return unsupported("noun phrase: a caster"); }
         let owner = set.owner.as_ref().map(|r|Relation::compile(r,bind)).transpose()?;
-        if set.domain == ir::Domain::Card && let Some(filter) = linked_exile_filter_bound(&set.filter, bind)? {
+        if set.domain == ir::Domain::Card && let Some(filter) = linked_exile_filter_bound(&set.filter, support, bind)? {
             if set.zone.is_some() || set.controller.is_some() { return unsupported("linked exile: another zone or controller"); }
             let writer = support.linked_exile_producer()?;
             let domain = if support.cost_exile_writer(writer.clone()) { Domain::CostExile(writer) } else { Domain::LinkedExile(writer) };

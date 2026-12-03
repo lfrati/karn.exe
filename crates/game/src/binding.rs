@@ -339,10 +339,14 @@ pub(crate) fn cost_exile_writer(def: &crate::CardDef, row: usize) -> bool {
 /// An explicit linked-card reader can occur in its own producing ability.
 /// Resolve at definition loading; runtime reads an identified writer, never scans text.
 pub(crate) fn exile_producer(def: &crate::CardDef, reader: AbilityKey, explicit: bool) -> Res<AbilityKey> {
+    // a card, or a permanent other than this one, which is a card in exile after (406.6)
+    fn exiles_another(s: &ir::Selector) -> bool {
+        s.set.domain == ir::Domain::Card || (s.set.domain == ir::Domain::Permanent && !matches!(s.quant, ir::Quant::Definite(ir::Ref::This)))
+    }
     fn sentence(s: &ir::Sentence, cards_only: bool) -> bool {
         match s {
             ir::Sentence::Do(body) => std::iter::once(&body.first).chain(body.rest.iter().map(|(_, c)| c))
-                .any(|c| std::iter::once(&c.first).chain(c.rest.iter().map(|(_, a)| a)).any(|a| matches!(&a.action, ir::Action::Exile(objects) if !cards_only || objects.items.iter().all(|s| s.set.domain == ir::Domain::Card)))),
+                .any(|c| std::iter::once(&c.first).chain(c.rest.iter().map(|(_, a)| a)).any(|a| matches!(&a.action, ir::Action::Exile(objects) if !cards_only || objects.items.iter().all(exiles_another)))),
             ir::Sentence::Led { rest, .. } => sentence(rest, cards_only),
             _ => false,
         }

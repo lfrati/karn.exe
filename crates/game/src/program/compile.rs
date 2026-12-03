@@ -1657,7 +1657,18 @@ fn each_exiled(subject: Option<&Subject>, groups: &[(ir::action::Objects, Destin
     if !matches!(players.quant, Quant::Each | Quant::All) || players.set.domain != Domain::Player || players.chooser.is_some() || players.random.is_some() { return None; }
     let they = Selector::new(Quant::Definite(Ref::Anaphor(ir::Anaphor::They)), ObjectSet::of(Domain::Player));
     let exiled_by_them = ir::Filter::All(vec![ir::Filter::Atom(Atom::Did { action: Box::new(ir::EventAction::Deed(ir::event::Deed { verb: Verb::Exile, passive: true,
-        args: vec![(ir::Role::By, ir::event::Arg::Noun(they))] })), when: ir::amount::When::ThisWay, negated: false })]);
+        args: vec![(ir::Role::By, ir::event::Arg::Noun(they.clone()))] })), when: ir::amount::When::ThisWay, negated: false })]);
+    // "each player returns to the battlefield all cards they own exiled with it" (Parallax
+    // Wave): every one of those cards, each put there by its owner, under its owner's control
+    // (110.2a), all at once
+    let owned_by_them = |s: &Selector| s.quant == Quant::All && s.chooser.is_none() && s.random.is_none() && s.set.domain == Domain::Card
+        && s.set.zone.is_none() && s.set.controller.is_none() && s.set.caster.is_none() && !s.set.other
+        && s.set.owner.as_ref().is_some_and(|o| !o.negated && !o.past && *o.who == they)
+        && matches!(&s.set.filter, ir::Filter::All(parts) if matches!(parts.as_slice(), [ir::Filter::Atom(Atom::ExiledWith(_))]));
+    if !groups.is_empty() && groups.iter().all(|(objects, to)| objects.items.iter().all(owned_by_them) && matches!(to, Destination::Battlefield(_))) {
+        return Some(groups.iter().map(|(objects, to)| (ir::action::Objects { items: objects.items.iter()
+            .map(|s| Selector { set: ObjectSet { owner: None, ..s.set.clone() }, ..s.clone() }).collect(), ..objects.clone() }, to.clone())).collect());
+    }
     let said = |s: &Selector| s.quant == Quant::All && s.chooser.is_none() && s.random.is_none()
         && s.set == ObjectSet { filter: exiled_by_them.clone(), ..ObjectSet::of(Domain::Card) };
     if groups.is_empty() || !groups.iter().all(|(objects, to)| objects.items.iter().all(said) && matches!(to, Destination::Battlefield(_))) { return None; }

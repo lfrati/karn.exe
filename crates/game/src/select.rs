@@ -303,6 +303,15 @@ impl<'a> Support<'a> {
         self
     }
     pub(crate) fn event(&self) -> Option<&'a ir::EventPattern> { self.event }
+    /// Is this a triggered ability of an occurrence of this object alone ("when this
+    /// enchantment leaves the battlefield"), so that "it" said of it is this object (603.10a)?
+    pub(crate) fn triggered_by_this(&self) -> bool {
+        let (Some(def), Some(key)) = (self.def, self.ability.as_ref()) else { return false };
+        if matches!(key.origin, crate::binding::Origin::Given { .. } | crate::binding::Origin::Rule(_)) { return false; }
+        let row = def.abilities.iter().chain(def.keyword_abilities.iter().map(|(_, a)| a)).nth(key.index);
+        matches!(row, Some(ir::Ability::Triggered { trigger: ir::Trigger::Event { pattern, .. }, .. })
+            if matches!(&pattern.subjects[..], [s] if s.quant == Quant::Definite(Ref::This) && s.chooser.is_none() && s.random.is_none()))
+    }
 
     /// The same definition, for a description asked with an object to compare with.
     pub(crate) fn comparing(mut self) -> Self {
