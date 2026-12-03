@@ -4406,6 +4406,11 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
         // "becomes saddled until end of turn": what the designation lasts anyway (702.171b)
         let saddling = matches!(act.action, Action::Becomes(ir::action::Becoming::Saddled)) && matches!(duration_mods(clause, act, &durations).as_slice(),
             [ir::effect::Modifier::Duration(ir::effect::Duration::Until(ir::event::Time { end: true, step: ir::event::Step::Turn, whose: ir::event::StepOwner::This }))]);
+        // "During your next turn, you may play that card": neither a cast as the effect is
+        // applied nor a permission lasting until a deadline
+        if matches!(act.action, Action::Cast { .. }) && !next_turns.is_empty() {
+            return unsupported("during a player's next turn: only a rule said of a subject");
+        }
         // "You may play it this turn", "Until the end of your next turn, you may play those
         // cards": permission lasting until a deadline (611.2a), not a cast done as the effect
         // resolves (which is said without a duration).
@@ -4497,13 +4502,19 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             binder.outcome = Some((player.clone(), cast, possible, e.instrs.len()));
             e.instrs.push(Instr::Cast { player, cards, offered,
                 costs: if *free { crate::permission::Costs::Free } else { crate::permission::Costs::Ordinary },
-                cast, possible, from: CastOrigin::Fixed(from), rider: None, haste: false, one: true, ceiling: None, fits });
+                cast, possible, from: CastOrigin::Fixed(from), rider: None, haste: false, one: true, ceiling: None, fits, play: false });
             e.end_act(false, None);
             continue;
         }
-        if let Action::Cast { play: false, what, free } = &act.action {
+        // "play": a land is played as the effect is applied (305.2a), other cards cast
+        if let Action::Cast { play, what, free } = &act.action {
             use crate::permission::Costs;
-            let costs = match (free, act.mods.as_slice()) {
+            // "… if you attacked with three or more creatures this turn": a trailing condition
+            // of the game, tested before the act (its `TextStep::If`). One of what the card is
+            // ("if it's an instant or sorcery spell") describes the spell instead (601.3e).
+            let mods: Vec<ir::effect::Modifier> = act.mods.iter().filter(|m| !matches!(m, ir::effect::Modifier::If(c)
+                if !matches!(c, ir::Condition::Is { .. } | ir::Condition::Has { .. } | ir::Condition::Was(_)))).cloned().collect();
+            let costs = match (free, mods.as_slice()) {
                 (true, []) => Some(Costs::Free),
                 // "You may cast that card", "You may cast the copy": as the effect is applied,
                 // paying its costs (608.2g, 601.2f-h)
@@ -4605,7 +4616,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 let one = matches!(from, CastOrigin::Targeted(_)) && matches!(cards.as_slice(), [action::Operand::Reference(slot)]
                     if e.instrs.iter().any(|i| matches!(i, Instr::Capture { operand: action::Operand::Targets(group), out }
                         if out == slot && e.targets.get(*group).is_some_and(|t| t.bounds.1 == 1))));
-                e.instrs.push(Instr::Cast { player, cards, offered, costs, cast, possible, from, rider: None, haste: support.suspend_offer(), one, ceiling, fits: None });
+                e.instrs.push(Instr::Cast { player, cards, offered, costs, cast, possible, from, rider: None, haste: support.suspend_offer(), one, ceiling, fits: None, play: *play });
                 e.end_act(false, None);
                 continue;
             }
@@ -5125,7 +5136,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             let (offered, cast, possible, rest, designated_subjects) = (e.slot(), e.slot(), e.slot(), e.slot(), e.slot());
             e.instrs.push(Instr::Subjects { cards: designated, out: designated_subjects, still_in: None });
             e.instrs.push(Instr::Cast { player, cards: vec![action::Operand::Reference(subjects)],
-                offered, costs: crate::permission::Costs::Free, cast, possible, from: CastOrigin::Fixed(Zone::Exile), rider: None, haste: false, one: true, ceiling: Some(bound), fits: None });
+                offered, costs: crate::permission::Costs::Free, cast, possible, from: CastOrigin::Fixed(Zone::Exile), rider: None, haste: false, one: true, ceiling: Some(bound), fits: None, play: false });
             e.instrs.push(Instr::Move { src: hit, to: Dest::Hand, by, when: Some(condition::Condition::outcome(cast, possible, ir::condition::Outcome::Didnt)) });
             e.instrs.push(Instr::Remainder { of: all, minus: vec![hit], still_in: Zone::Exile, out: rest });
             e.instrs.push(Instr::Move { src: rest, to: Dest::Library { position: LibraryPosition::Bottom, order: Some(Order::Random) }, by, when: None });

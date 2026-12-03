@@ -1819,6 +1819,12 @@ impl Game {
         player == self.active && self.stack.is_empty() && self.part.main()
     }
 
+    /// May this player play a land as an effect is applied: only in their own turn, while the
+    /// lands they may play outnumber those played (305.2a-b, 305.3).
+    pub(crate) fn may_play_land_now(&self, player: PlayerId) -> bool {
+        player == self.active && !self.players[player].land_played
+    }
+
     /// Can this player play this card as a land now (305.1–305.2)?
     pub(crate) fn can_play_land_as(&self, player: PlayerId, card: ObjId, face: Option<usize>) -> ActionResult<()> {
         // from the hand, or from exile where an effect lets them play it; a face-down card is
@@ -1856,7 +1862,7 @@ impl Game {
         self.can_play_land_as(player, card, face)?;
         let request = crate::entry::EntryRequest::card(card, player, Choices { transformed: face==Some(1), ..Default::default() }, false);
         let library_tops = self.library_tops();
-        self.procedures.push(crate::procedure::Procedure::Land { player, result: None, library_tops });
+        self.procedures.push(crate::procedure::Procedure::Land { player, result: None, library_tops, reports: false });
         match self.prepare_entry_batch(vec![request], Vec::new())? {
             Ok(result) => { self.deliver_operation(result); self.go_on()?; }
             Err(decision) => self.decision = Some(decision),
@@ -2342,6 +2348,10 @@ impl Game {
     /// the announcement and its payment are a child of the resolution, which goes on when
     /// the spell has been cast. No player receives priority.
     fn cast_during(&mut self, player: PlayerId, cards: &[ObjId], mv: Move) -> ActionResult<()> {
+        if let Move::PlayLand(card) | Move::PlayLandAs { card, .. } = mv {
+            let face = match mv { Move::PlayLandAs { face, .. } => Some(face), _ => None };
+            return self.play_land_during(player, cards, card, face);
+        }
         let said = Said::read(mv)?;
                 said.validate_optional_costs(self)?;
                 let Said { with, adding, modes, cast_as, plan, paying, x, kicks, buyback, optional, entwine, replicate, squad, life, chose, branches, cost, route, substitutions, gift, division, order, what, .. } = said;
@@ -2359,6 +2369,33 @@ impl Game {
         // the offer stands until its effect goes on: a cast abandoned is offered again (733.1)
     }
 
+    /// "You may play the exiled card": the land offered is played as the effect is applied,
+    /// whatever the phase or the stack, but only in its player's turn and while they may play
+    /// a land (305.2a-b, 305.3); a card exiled face down is turned face up first (406.3a).
+    fn play_land_during(&mut self, player: PlayerId, cards: &[ObjId], card: ObjId, face: Option<usize>) -> ActionResult<()> {
+        if !cards.contains(&card) { return Err("the effect offers other cards to play (608.2g)".into()); }
+        if !self.permissions.iter().any(|p| p.player == player && p.object == card && p.zone == self.obj(card).zone
+            && p.window == crate::permission::Window::Offered && p.play) {
+            return Err("the effect lets you cast that card, not play it as a land".into());
+        }
+        if player != self.active { return Err("a player can't play a land if it isn't their turn (305.3)".into()); }
+        if self.players[player].land_played { return Err("you have played a land this turn (305.2b)".into()); }
+        let def = self.looked_at(player, card).ok_or("that card is one you can't look at (406.3)")?;
+        check(def).map_err(|u| crate::Unsupported(format!("the engine cannot run {}: {}", def.name, u.0)))?;
+        let def = match face { Some(face) => def.modal_face(face)?, None => def };
+        if !def.is(CardType::Land) { return Err("that is not a land".into()); }
+        self.cast_begun();
+        self.turn_foretold_face_up(card);
+        let request = crate::entry::EntryRequest::card(card, player, Choices { transformed: face == Some(1), ..Default::default() }, false);
+        let library_tops = self.library_tops();
+        self.procedures.push(crate::procedure::Procedure::Land { player, result: None, library_tops, reports: true });
+        match self.prepare_entry_batch(vec![request], Vec::new())? {
+            Ok(result) => self.deliver_operation(result),
+            Err(decision) => self.decision = Some(decision),
+        }
+        Ok(())
+    }
+
     /// Announce the spell and put its payment on top (601.2a–f). `reports`: it is cast while
     /// an effect is applied, and its payment reports to that resolution.
     #[allow(clippy::too_many_arguments)]
@@ -2372,7 +2409,8 @@ impl Game {
         // a foretold card is turned face up just before it is announced (406.3a), and is
         // what it is face up for every check of the proposal; a refused proposal leaves it
         // face down, as does a reversed cast through `original`
-        let turned = route == CastRoute::Foretell && original.hidden.is_some();
+        let turned = original.hidden.is_some() && (route == CastRoute::Foretell
+            || route == CastRoute::Normal && original.zone == Zone::Exile && proposed.offered(player, card) && proposed.looked_at(player, card).is_some());
         if turned { proposed.turn_foretold_face_up(card); }
         // cast bestowed, it is a bestowed Aura spell for every check of the proposal (702.103b,
         // 702.103d); a refused proposal leaves it as it was, as does a reversed cast
@@ -2613,12 +2651,13 @@ impl Game {
                     assert!(matches!(self.procedures.pop(), Some(Procedure::RuleAction { complete: true })));
                 }
                 Some(Procedure::Land { .. }) => {
-                    let Some(Procedure::Land { player, result: Some(result), .. }) = self.procedures.pop() else {
+                    let Some(Procedure::Land { player, result: Some(result), reports, .. }) = self.procedures.pop() else {
                         unreachable!("land resumes after its child returns");
                     };
                     let land = *result.arrived.first().expect("a played land enters");
                     self.players[player].land_played = true;
                     self.log.push(Event::LandPlayed { land, by: player });
+                    if reports { self.deliver_payment(true); }
                 }
                 Some(Procedure::Returns { .. }) => {
                     self.finish_returns();

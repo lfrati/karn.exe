@@ -225,6 +225,16 @@ impl Game {
         }
     }
 
+    /// What this card is to this player: a card exiled face down is, to a player who may look
+    /// at it, the card face up, as it would be turned face up to be played (406.3, 406.3a);
+    /// None to another.
+    pub(crate) fn looked_at(&self, player: PlayerId, card: ObjId) -> Option<&CardDef> {
+        match &self.obj(card).hidden {
+            Some(hidden) if self.obj(card).zone == Zone::Exile => if hidden.lookers.contains(&player) { self.underlying(card) } else { None },
+            _ => self.def(card),
+        }
+    }
+
     /// The physical card the object is, with its front face's printed characteristics:
     /// not what a copy or type-changing effect makes it (701.40b, 701.40g). None for what no
     /// card represents.

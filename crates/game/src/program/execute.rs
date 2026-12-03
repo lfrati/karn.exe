@@ -433,7 +433,7 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
             f.cast_results.push((*out, copies.iter().filter_map(|target| match target { Target::Object(card) => Some(*card), _ => None }).collect()));
             f.slots[*out] = Some(Value::Subjects(copies));
         }
-        Instr::Cast { player, cards, offered, costs, cast, possible, from, rider, one, ceiling, haste, fits } => {
+        Instr::Cast { player, cards, offered, costs, cast, possible, from, rider, one, ceiling, haste, fits, play } => {
             // a spell was cast, or its cast abandoned: what is left is offered again. Whether
             // it was cast is its payment's result: a cast reversed (733.1) was not made.
             if let Some(Pending::Payment { result }) = &f.pending {
@@ -455,7 +455,7 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
             let faces = |game: &Game, f: &Frame, card: ObjId| -> Option<Vec<crate::card::CastAs>> {
                 let fits = fits.as_ref()?;
                 let hand = game.obj(card).zone == Zone::Hand;
-                let choices = game.def(card).map_or_else(Vec::new, |def| def.cast_choices(hand));
+                let choices = game.looked_at(player, card).map_or_else(Vec::new, |def| def.cast_choices(hand));
                 let free = *costs == crate::permission::Costs::Free;
                 Some(choices.into_iter().filter(|choice| {
                     let ctx = Ctx { casting: Some((card, *choice)), casting_x: free.then_some(0), ..f.ctx.clone() };
@@ -484,10 +484,14 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
             // to pay for a cast of these, neither shows them nor ends this one.
             let Some(Value::Cards(all)) = f.slots[*offered].clone() else { unreachable!("the offer was made") };
             // a card cast is on the stack; one whose cast was abandoned is back (733.1). A
-            // land is not cast (305.9).
+            // land is not cast (305.9): it is played, by "play", only in its player's own turn
+            // and while they may play a land (305.2b, 305.3). A card exiled face down is what
+            // its player, who may look at it, sees (406.3a).
             // "cast a spell from your graveyard": one cast, then the offer is over
             let done = *one && matches!(f.slots[*cast], Some(Value::Consent(true)));
-            let left: Vec<ObjId> = all.iter().copied().filter(|c| !done && game.obj(*c).zone != Zone::Gone && f.cast_origins.iter().any(|(slot, card, zone)| slot == offered && card == c && game.obj(*c).zone == *zone) && !game.obj(*c).is(ir::CardType::Land)).collect();
+            let land = |c: ObjId| game.looked_at(player, c).is_some_and(|def| def.is(ir::CardType::Land));
+            let left: Vec<ObjId> = all.iter().copied().filter(|c| !done && game.obj(*c).zone != Zone::Gone && f.cast_origins.iter().any(|(slot, card, zone)| slot == offered && card == c && game.obj(*c).zone == *zone)
+                && (!land(*c) || *play && game.may_play_land_now(player))).collect();
             if f.pending.is_none() {
                 for card in &left { if !game.offered(player, *card) {
                     let faces = faces(game, f, *card);
@@ -497,6 +501,7 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
                         ..r }), ceiling.map(|slot| match f.slots[slot] { Some(Value::Number(n)) => n, _ => unreachable!("typed cast ceiling") }));
                     permission.haste = *haste;
                     permission.faces = faces;
+                    permission.play = *play;
                 } }
             }
             // A cast is its own move and arrives as a child; an answer here declines.

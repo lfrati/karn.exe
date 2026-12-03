@@ -321,7 +321,9 @@ pub enum Instr {
     /// `fits`: "an instant or sorcery spell with mana value 3 or less": what the spell is, as
     /// each half or face of a card would be cast (601.3e); a card no way of casting fits is not
     /// offered.
-    Cast { player: action::Operand, cards: Vec<action::Operand>, offered: Slot, costs: crate::permission::Costs, cast: Slot, possible: Slot, from: CastOrigin, rider: Option<crate::permission::Rider>, one: bool, ceiling: Option<Slot>, haste: bool, fits: Option<expr::Cards> },
+    /// `play`: "play" rather than "cast": a land among them is played as the effect is applied
+    /// (305.2a-b, 305.3).
+    Cast { player: action::Operand, cards: Vec<action::Operand>, offered: Slot, costs: crate::permission::Costs, cast: Slot, possible: Slot, from: CastOrigin, rider: Option<crate::permission::Rider>, one: bool, ceiling: Option<Slot>, haste: bool, fits: Option<expr::Cards>, play: bool },
     /// "Copy it three times": for each of these cards, that many copies of it made in the
     /// zone it is in, for the controller to cast (707.12). `out`: the copies.
     CopyCards { cards: action::Operand, times: expr::Amount, out: Slot },
@@ -1012,7 +1014,7 @@ impl fmt::Display for Instr {
             Instr::Place { objects, position, order, .. } => write!(f, "place {objects:?} {position:?} {order:?}"),
             Instr::Pay { payer, cost, each, paid, choose_x } => write!(f, "s{paid} = {payer:?} may pay {cost:?} each {each:?}{}", if *choose_x { ", choosing X" } else { "" }),
             Instr::Permit { player, cards, play, until } => write!(f, "{player:?} may {} {cards:?} until {until:?}", if *play { "play" } else { "cast" }),
-            Instr::Cast { player, cards, offered, costs, cast, possible, from, rider, .. } => write!(f, "#{offered}, s{cast}, s{possible} = {player:?} casts of {cards:?} from {from:?} now, for {costs:?}, carrying {rider:?}, or declines"),
+            Instr::Cast { player, cards, offered, costs, cast, possible, from, rider, play, .. } => write!(f, "#{offered}, s{cast}, s{possible} = {player:?} {} of {cards:?} from {from:?} now, for {costs:?}, carrying {rider:?}, or declines", if *play { "plays" } else { "casts" }),
             Instr::ChangeTargets { object, policy } => write!(f, "change {object:?} targets: {policy:?}"),
             Instr::CopyStack { cards, times, by, retarget, out } => {
                 let retarget = match retarget { Retarget::Kept => "false", Retarget::New => "true", Retarget::NewOne => "one" };
@@ -1775,7 +1777,7 @@ fn rebound_program() -> &'static Arc<Program> {
     PROGRAM.get_or_init(|| Arc::new(Program::with_initial(vec![Instr::Cast {
         player: action::Operand::Controller, cards: vec![action::Operand::Reference(0)],
         offered: 1, cast: 2, possible: 3, costs: crate::permission::Costs::Free,
-        from: CastOrigin::Fixed(Zone::Exile), rider: None, haste: false, one: true, ceiling: None, fits: None,
+        from: CastOrigin::Fixed(Zone::Exile), rider: None, haste: false, one: true, ceiling: None, fits: None, play: false,
     }], vec![ActSpan{end:1,moves:true,keeps_x:false}], Vec::new(), vec![Some(Kind::Subjects)])
         .expect("rebound uses the ordinary retained free-cast instruction")))
 }
@@ -2045,7 +2047,7 @@ mod completion_tests {
             let mut instructions = prefix;
             instructions.push(Instr::Cast { player: Operand::Controller, cards: vec![], offered: 1,
                 costs: crate::permission::Costs::Free, cast: 2, possible: 3,
-                from: CastOrigin::Produced(slot), rider: None, haste: false, one: true, ceiling: None, fits: None });
+                from: CastOrigin::Produced(slot), rider: None, haste: false, one: true, ceiling: None, fits: None, play: false });
             let end = instructions.len();
             let error = Program::new(instructions, vec![ActSpan { end, moves: false, keeps_x: false }]).unwrap_err();
             assert!(error.0.contains("cast origin does not name an earlier successful card producer"), "{error:?}");
@@ -2060,7 +2062,7 @@ mod completion_tests {
             Instr::Action { action: action::Action::Move { groups: vec![(vec![Operand::Reference(0)], action::Destination::Zone(Zone::Exile))], said: ir::action::MoveVerb::Put }, created: Some(1), attempt: None },
             Instr::Capture { operand: Operand::Controller, out: 2 },
             Instr::Cast { player: Operand::Controller, cards: vec![], offered: 3, costs: crate::permission::Costs::Free,
-                cast: 4, possible: 5, from: CastOrigin::Retained { original: 2, moved: 1 }, rider: None, haste: false, one: true, ceiling: None, fits: None },
+                cast: 4, possible: 5, from: CastOrigin::Retained { original: 2, moved: 1 }, rider: None, haste: false, one: true, ceiling: None, fits: None, play: false },
         ];
         let end = instructions.len();
         let error = Program::new(instructions, vec![ActSpan { end, moves: true, keeps_x: false }]).unwrap_err();

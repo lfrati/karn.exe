@@ -14,7 +14,9 @@ pub(crate) enum Procedure {
     Cleanup { complete: bool },
     StateBased(crate::state::StateBased),
     Operation(Operation),
-    Land { player: crate::PlayerId, result: Option<crate::operation::Completed>, library_tops: Vec<Option<crate::ObjId>> },
+    /// A land played (305.1); `reports`: played as an effect is applied, the resolution below
+    /// it learns it was (305.2a, 608.2g).
+    Land { player: crate::PlayerId, result: Option<crate::operation::Completed>, library_tops: Vec<Option<crate::ObjId>>, reports: bool },
     Returns { from: crate::event::Seq, complete: bool },
 }
 #[derive(Default)]

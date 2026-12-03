@@ -172,9 +172,14 @@ on day becoming night.
 
 A card the effect names ("You may cast that card", "You may cast the copy") is cast as the
 effect is applied for its ordinary costs as well as for none (608.2g, 707.12): Chandra, Torch of
-Defiance, Kaervek, Nashi, Oskar and Vaan. Still not lowered: "play" of such a card, which may be
-a land played during resolution (305.2a-b, 305.3): the hideaway lands' and enchantments' "play
-the exiled card", Djinn of Wishes and Horde of Notions.
+Defiance, Kaervek, Nashi, Oskar and Vaan. "You may play the exiled card", "You may play that
+card" plays a land as the effect is applied, only in its player's turn and while they may play
+a land (305.2a-b, 305.3), and turns a card exiled face down face up first (406.3a); a trailing
+condition of the game gates the offer: Djinn of Wishes, Horde of Notions, Fight Rigging,
+Cemetery Tampering, Widespread Thieving, Windbrisk Heights, Mosswort Bridge and Clive's
+Hideaway. Still refused: a trailing condition of what the card is ("if it's an instant or
+sorcery spell": Galvanoth), "any number" (Izzet Chemister) and "during your next turn, you
+may play that card" (Galvanic Relay).
 
 #### Lane 2: deck closers (worktree `closers`)
 

@@ -1,7 +1,7 @@
 //! Exile face down (406.3): the engine exiles face down the top cards of a library, which
 //! nobody looks at, and one of the cards a player just looked at, which that player may go on
-//! looking at. Other face-down exiles, and playing a card exiled face down (406.3a), are refused
-//! with the reason named.
+//! looking at. Other face-down exiles are refused with the reason named; a card exiled face
+//! down that its looker may play is turned face up to be played (406.3a).
 use crate::support::{oracle, oracle_read};
 use game::CardDef;
 
@@ -23,10 +23,10 @@ fn r406_3_other_face_down_exiles_are_refused() {
 }
 
 #[test]
-fn r406_3a_hideaway_cards_that_play_the_exiled_card_are_refused() {
-    // the play-without-paying half is a later capability, with turning the card face up
-    for name in ["Mosswort Bridge", "Fight Rigging", "Clive's Hideaway"] {
-        assert_eq!(refused(name), "program: action not lowered: Cast", "{name}");
+fn r406_3a_hideaway_cards_that_play_the_exiled_card_run() {
+    // the card is turned face up just before it is played (406.3a): see
+    // scenarios::r608_2g_play_during_resolution
+    for name in ["Mosswort Bridge", "Fight Rigging", "Clive's Hideaway", "Watcher for Tomorrow"] {
+        game::play::check(&oracle(name)).unwrap_or_else(|u| panic!("{name}: {}", u.0));
     }
-    game::play::check(&oracle("Watcher for Tomorrow")).expect("hideaway with a return to hand");
 }
