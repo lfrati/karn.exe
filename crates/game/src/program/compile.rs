@@ -4479,6 +4479,28 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
         if matches!(act.action, Action::Cast { .. }) && !next_turns.is_empty() {
             return unsupported("during a player's next turn: only a rule said of a subject");
         }
+        // "Until end of turn, you may play lands and cast spells from your graveyard.": each
+        // card there now, until then. The same text exiles instead whatever card would be put
+        // there this turn, so no other card is there before the permission ends (Yawgmoth's
+        // Will).
+        if let Action::Static(s) = &act.action && let ir::StaticAct::PlayFrom { what, from: Some(zone) } = s.as_ref() {
+            let yours = zone.slice.is_none() && zone.zones.items == [ir::Zone::Graveyard] && zone.owner.as_deref().is_some_and(crate::select::is_you);
+            let lands = what.iter().any(|p| p.play && p.what == ObjectSet { filter: ir::Filter::All(vec![ir::Filter::Atom(Atom::Type(ir::CardType::Land))]), ..ObjectSet::of(Domain::Permanent) });
+            let spells = what.iter().any(|p| !p.play && p.what == ObjectSet::of(Domain::Spell));
+            let mods = duration_mods(clause, act, &durations);
+            let until = match mods.as_slice() { [ir::effect::Modifier::Duration(d)] => crate::permission::Deadline::compile(d), _ => None };
+            let exiled_instead = effect.0.iter().any(|s| matches!(s, Sentence::Static(rule)
+                if matches!(crate::restrict::Rule::exiled_instead_of(rule), Some((who, crate::restrict::Exiled::IntoGraveyard)) if crate::select::is_you(who))));
+            if !yours || !spells || what.len() != 1 + usize::from(lands) || until != Some(crate::permission::Deadline::EndOfTurn)
+                || !(clause.may || act.may) || !controller_only(clause.subject.as_ref()) || !exiled_instead {
+                return unsupported("play from a zone: lands and spells from your graveyard this turn, where what would be put there is exiled instead");
+            }
+            let player = e.clause_subject(clause, support, &mut binder)?;
+            let set = expr::Set::compile(&ObjectSet { zone: Some(zone.clone()), ..ObjectSet::of(Domain::Card) }, support, &mut binder.scope(support))?;
+            e.instrs.push(Instr::Permit { player, cards: vec![action::Operand::All(set)], play: lands, until: crate::permission::Deadline::EndOfTurn, zone: Zone::Graveyard });
+            e.end_act(false, None);
+            continue;
+        }
         // "You may play it this turn", "Until the end of your next turn, you may play those
         // cards": permission lasting until a deadline (611.2a), not a cast done as the effect
         // resolves (which is said without a duration).
@@ -4502,7 +4524,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             if !controller_only(clause.subject.as_ref()) { return unsupported("program: permission to play given to another player"); }
             let player = e.clause_subject(clause, support, &mut binder)?;
             let cards = e.objects(what, support, &mut binder)?;
-            e.instrs.push(Instr::Permit { player, cards, play: *play, until });
+            e.instrs.push(Instr::Permit { player, cards, play: *play, until, zone: Zone::Exile });
             e.end_act(false, None);
             continue;
         }

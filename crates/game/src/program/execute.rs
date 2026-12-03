@@ -368,11 +368,13 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
             for slot in locals { f.slots[*slot] = None; }
             f.shown.retain(|(slot, _)| !locals.contains(slot));
         }
-        Instr::Permit { player, cards, play, until } => {
+        Instr::Permit { player, cards, play, until, zone } => {
             // the card as the effect left it in exile, and only there (400.7)
-            let cards: Vec<ObjId> = action::moved(game, f, cards).into_iter().filter(|now| game.obj(*now).zone == Zone::Exile).collect();
+            let cards: Vec<ObjId> = action::moved(game, f, cards).into_iter().filter(|now| game.obj(*now).zone == *zone).collect();
             for player in action::players(game, f, player) {
-                for card in &cards { game.permit_until(player, *card, *play, *until); }
+                for card in &cards {
+                    if *zone == Zone::Graveyard { game.permit_in_graveyard(player, *card, *play, *until); } else { game.permit_until(player, *card, *play, *until); }
+                }
             }
         }
         Instr::ChangeTargets { object, policy } => {

@@ -308,7 +308,7 @@ pub enum Instr {
     /// "You may play it this turn", "until the end of your next turn, you may play those
     /// cards": the permission is the effect; nothing is asked now. `play`: a land may be
     /// played that way too, not only a spell cast. `until`: when it ends (611.2a).
-    Permit { player: action::Operand, cards: Vec<action::Operand>, play: bool, until: crate::permission::Deadline },
+    Permit { player: action::Operand, cards: Vec<action::Operand>, play: bool, until: crate::permission::Deadline, zone: Zone },
     /// "You may cast it without paying its mana cost": offer the player these cards to cast
     /// as the effect is applied (608.2g), one cast at a time in the order they choose, until
     /// they decline. Each cast is a child of this resolution; no player receives priority.
@@ -1013,7 +1013,7 @@ impl fmt::Display for Instr {
             Instr::Arrange { players, verb, amount, .. } => write!(f, "{players:?} {verb:?} {amount:?}"),
             Instr::Place { objects, position, order, .. } => write!(f, "place {objects:?} {position:?} {order:?}"),
             Instr::Pay { payer, cost, each, paid, choose_x } => write!(f, "s{paid} = {payer:?} may pay {cost:?} each {each:?}{}", if *choose_x { ", choosing X" } else { "" }),
-            Instr::Permit { player, cards, play, until } => write!(f, "{player:?} may {} {cards:?} until {until:?}", if *play { "play" } else { "cast" }),
+            Instr::Permit { player, cards, play, until, zone } => write!(f, "{player:?} may {} {cards:?} in {zone:?} until {until:?}", if *play { "play" } else { "cast" }),
             Instr::Cast { player, cards, offered, costs, cast, possible, from, rider, play, .. } => write!(f, "#{offered}, s{cast}, s{possible} = {player:?} {} of {cards:?} from {from:?} now, for {costs:?}, carrying {rider:?}, or declines", if *play { "plays" } else { "casts" }),
             Instr::ChangeTargets { object, policy } => write!(f, "change {object:?} targets: {policy:?}"),
             Instr::CopyStack { cards, times, by, retarget, out } => {
@@ -1844,7 +1844,7 @@ fn warp_program() -> &'static Arc<Program> {
     static PROGRAM: std::sync::OnceLock<Arc<Program>> = std::sync::OnceLock::new();
     PROGRAM.get_or_init(|| Arc::new(Program::with_initial(vec![
         Instr::Action { action: action::Action::Move { groups: vec![(vec![action::Operand::Reference(0)], action::Destination::Zone(Zone::Exile))], said: ir::action::MoveVerb::Put }, created: None, attempt: None },
-        Instr::Permit { player: action::Operand::OwnerOf(Box::new(action::Operand::Reference(0))), cards: vec![action::Operand::Reference(0)], play: false, until: crate::permission::Deadline::Warped },
+        Instr::Permit { player: action::Operand::OwnerOf(Box::new(action::Operand::Reference(0))), cards: vec![action::Operand::Reference(0)], play: false, until: crate::permission::Deadline::Warped, zone: Zone::Exile },
     ], vec![ActSpan{end:1,moves:true,keeps_x:false}, ActSpan{end:2,moves:false,keeps_x:false}], Vec::new(), vec![Some(Kind::Subjects)])
         .expect("warp exiles with the ordinary move and permits with the ordinary permission")))
 }

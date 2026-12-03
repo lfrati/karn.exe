@@ -313,6 +313,10 @@ enum Says {
     /// (614.1a, 702.84a): wherever else it would go from the battlefield, it is exiled. Said of
     /// that permanent, it no longer applies once it has left (400.7).
     ExiledInsteadOfLeaving,
+    /// "If a card would be put into your graveyard from anywhere this turn, exile that card
+    /// instead." (614.1a): said of the player whose graveyard it is; a card that would be put
+    /// there is exiled instead. A token is not a card (111.1).
+    ExiledInsteadOfGraveyard,
     /// "Prevent all combat damage that would be dealt to and dealt by this creature." (615.1):
     /// a permanent's prevention, of damage dealt to any of `to` (or to anything when empty),
     /// by any of `by` (or by anything); `to_or_by`: either suffices.
@@ -572,11 +576,25 @@ impl Rule {
             || event.during.is_some() || event.condition.is_some() || event.cause.is_some()
             || event.nth_each_turn.is_some() || event.except_nth_in_step.is_some() { return None; }
         let [who] = event.subjects.as_slice() else { return None };
-        let [ir::EventAction::Deed(deed)] = event.actions.as_slice() else { return None };
-        if deed.passive || !deed.args.is_empty() { return None; }
         let Substitute::Body(body) = &r.with else { return None };
         let ir::Clause { subject: None, may: false, also: false, first, rest } = &body.first else { return None };
         if !rest.is_empty() || !body.rest.is_empty() || first.may { return None; }
+        // "If a card would be put into your graveyard from anywhere this turn, exile that card
+        // instead.": of the player whose graveyard it is
+        if let [ir::EventAction::PutIntoGraveyard { into, from: None }] = event.actions.as_slice()
+            && who.quant == ir::Quant::Indefinite(ir::Count::Exactly(ir::Amount::Const(1))) && who.set == ir::ObjectSet::of(ir::Domain::Card)
+            && who.chooser.is_none() && who.random.is_none()
+            && into.set == ir::ObjectSet::of(ir::Domain::Player) && matches!(into.quant, ir::Quant::Definite(_)) && into.chooser.is_none() && into.random.is_none()
+            && r.this_turn && first.mods.as_slice() == [Modifier::Instead]
+            && let Action::Exile(objects) = &first.action
+            && let [that] = objects.items.as_slice()
+            && matches!(that.quant, ir::Quant::Definite(ir::Ref::Anaphor(ir::Anaphor::It | ir::Anaphor::That)))
+            && that.chooser.is_none() && that.random.is_none()
+            && matches!(that.set.domain, ir::Domain::Card | ir::Domain::Object) && that.set == ir::ObjectSet::of(that.set.domain.clone()) {
+            return Some((into, Exiled::IntoGraveyard));
+        }
+        let [ir::EventAction::Deed(deed)] = event.actions.as_slice() else { return None };
+        if deed.passive || !deed.args.is_empty() { return None; }
         let exiled = match (deed.verb, r.this_turn, first.mods.as_slice()) {
             (ir::Verb::Die, true, [Modifier::Instead]) => Exiled::Dying,
             (ir::Verb::LeaveBattlefield, false, [Modifier::InsteadOf(ir::statics::Elsewhere::AnywhereElse)]) => Exiled::Leaving,
@@ -592,6 +610,7 @@ impl Rule {
         match exiled {
             Exiled::Dying => (Rule(Says::ExiledInsteadOfDying), Lifetime::ThisTurn),
             Exiled::Leaving => (Rule(Says::ExiledInsteadOfLeaving), Lifetime::Game),
+            Exiled::IntoGraveyard => (Rule(Says::ExiledInsteadOfGraveyard), Lifetime::ThisTurn),
         }
     }
 
@@ -693,6 +712,8 @@ pub(crate) enum Exiled {
     Dying,
     /// Its leaving the battlefield, for anywhere but exile (702.84a).
     Leaving,
+    /// A card's being put into this player's graveyard from anywhere, this turn.
+    IntoGraveyard,
 }
 
 impl Lifetime {
@@ -1339,6 +1360,15 @@ impl Game {
     pub(crate) fn exiled_instead_of_leaving(&self, permanent: ObjId) -> Option<crate::operation::ReplacementId> {
         if !self.lasting.iter().any(|l| l.rule.0 == Says::ExiledInsteadOfLeaving) { return None; }
         self.exiled_by(Says::ExiledInsteadOfLeaving, permanent)
+    }
+
+    /// Does an effect say a card that would be put into this player's graveyard is exiled
+    /// instead (614.1a)?
+    pub(crate) fn exiled_instead_of_graveyard(&self, card: ObjId, owner: PlayerId) -> Option<crate::operation::ReplacementId> {
+        let o = self.obj(card);
+        if o.card.is_none() || o.card_copy { return None; }
+        self.in_force().iter().find(|r| r.rule.0 == Says::ExiledInsteadOfGraveyard && r.affects(self, Target::Player(owner)))
+            .map(|r| crate::operation::ReplacementId::from_ability(r.ctx.source.unwrap_or(card), r.ctx.ability.clone().unwrap_or(crate::binding::AbilityKey { origin: crate::binding::Origin::Own, index: 0 }), 0))
     }
 
     fn exiled_by(&self, says: Says, permanent: ObjId) -> Option<crate::operation::ReplacementId> {

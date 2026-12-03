@@ -182,6 +182,13 @@ impl Game {
         self.permissions.push(Permission { player, object, play, window: Window::Ordinary, costs: Costs::Ordinary, adventure: false, haste: false, zone: Zone::Exile, rider: None, ceiling: None, faces: None, until });
     }
 
+    /// [`Game::permit_until`], of a card in this player's graveyard: "you may play lands and
+    /// cast spells from your graveyard".
+    pub(crate) fn permit_in_graveyard(&mut self, player: PlayerId, object: ObjId, play: bool, until: Deadline) {
+        let until = until.from(self.turn);
+        self.permissions.push(Permission { player, object, play, window: Window::Ordinary, costs: Costs::Ordinary, adventure: false, haste: false, zone: Zone::Graveyard, rider: None, ceiling: None, faces: None, until });
+    }
+
     /// [`Game::permit`], put in force now with the deadline the text states.
     pub(crate) fn permit_until(&mut self, player: PlayerId, object: ObjId, play: bool, until: Deadline) {
         match until {

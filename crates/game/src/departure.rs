@@ -111,6 +111,11 @@ impl Game {
         if dies && let Some(id) = self.exiled_instead_of_dying(object) {
             found.push(Destination { zone: Zone::Exile, position: None, by: Some(Redirect { id, shuffle: false, gain: None, then: None }) });
         }
+        // "If a card would be put into your graveyard from anywhere this turn, exile that card
+        // instead." (614.1a): a card goes to its owner's graveyard (400.3)
+        if let Some(id) = self.exiled_instead_of_graveyard(object, owner) {
+            found.push(Destination { zone: Zone::Exile, position: None, by: Some(Redirect { id, shuffle: false, gain: None, then: None }) });
+        }
         // the static abilities of permanents function on the battlefield (113.6), the moving
         // permanent's own among them, as it is before it moves
         for source in self.battlefield.iter().copied() {
