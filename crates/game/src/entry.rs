@@ -284,6 +284,7 @@ impl EntryEvent {
             game.obj_mut(on).bestowed = game.obj(*card).bestowed;
             game.obj_mut(on).spell_x = game.obj(*card).x;
             game.obj_mut(on).cast_by = game.obj(*card).cast_by;
+            game.obj_mut(on).cast_from = game.obj(*card).cast_from;
             game.obj_mut(on).mana_paid = game.obj(*card).mana_paid;
             game.obj_mut(on).cast_exiled = game.obj(*card).cast_exiled.clone();
             // The reserved permanent needs its own abilities during replacement queries,

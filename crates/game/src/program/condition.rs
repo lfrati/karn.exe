@@ -343,6 +343,10 @@ enum Asks {
     /// than your hand": the zone the spell whose text this is was cast from (601.2a), one of
     /// these or `other_than` them; `yours`: and the zone was this player's own.
     CastFrom { zones: Vec<crate::Zone>, yours: bool, other_than: bool, negated: bool },
+    /// "if it was cast", "if you cast it from your graveyard", "if it entered from your
+    /// library": how a permanent came to be, as the spell it was (400.7d) or by the zone it
+    /// entered from.
+    Came { what: Thing, how: Came, negated: bool },
     And(Vec<Asks>),
     Or(Vec<Asks>),
 }
@@ -372,6 +376,70 @@ fn cast_from(pattern: &ir::EventPattern) -> Option<&ir::event::ZoneArg> {
     let ([subject], [ir::event::EventAction::Deed(deed)]) = (pattern.subjects.as_slice(), pattern.actions.as_slice()) else { return None };
     let [(ir::Role::From, ir::event::Arg::Zone(from))] = deed.args.as_slice() else { return None };
     (subject.quant == Quant::Definite(ir::Ref::This) && deed.verb == ir::Verb::Cast && deed.passive).then_some(from)
+}
+
+/// How a permanent came to the battlefield.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Came {
+    /// As a spell that was cast (601.2a): `by_you`, by this ability's controller; `from`, from
+    /// one of these zones, and `yours`, its owner's.
+    Cast { by_you: bool, from: Option<(Vec<crate::Zone>, bool)> },
+    /// From one of these zones (400.7): `yours`, its owner's being this ability's controller.
+    Entered { from: Vec<crate::Zone>, yours: bool },
+}
+
+/// One object named before or this one: "it", "that creature", "this creature"; what is
+/// asked of it, `asked`, names a refusal.
+fn thing(what: &Selector, asked: &str, bind: Bind<'_>) -> Res<Thing> {
+    let thing = match &what.quant {
+        Quant::Definite(Ref::This) => Thing::Source,
+        Quant::Definite(Ref::AttachedTo(_)) => Thing::Named(expr::Subject::compile(what, &mut *bind)?),
+        Quant::Definite(Ref::Anaphor(form)) if matches!(form, ir::selector::Anaphor::It | ir::selector::Anaphor::That
+            | ir::selector::Anaphor::The { plural: false } | ir::selector::Anaphor::TheParticiple { plural: false, .. }) =>
+            Thing::Named(expr::Subject::compile(what, &mut *bind)?),
+        q => return unsupported(format!("condition: {asked}, of \"{}\"", name(q))),
+    };
+    if let Thing::Named(subject) = &thing { bind.singular_read(subject)?; }
+    Ok(thing)
+}
+
+/// "from your graveyard", "from a graveyard", "from your library": the zones and whether
+/// they are the controller's own.
+fn from_zones(from: &ir::event::ZoneArg) -> Res<(Vec<crate::Zone>, bool)> {
+    if from.other_than || from.zone.slice.is_some() { return unsupported("condition: came from anywhere other than, or part of, a zone"); }
+    let zones = from.zone.zones.items.iter().map(|zone| match zone {
+        ir::Zone::Hand => Ok(crate::Zone::Hand),
+        ir::Zone::Graveyard => Ok(crate::Zone::Graveyard),
+        ir::Zone::Library => Ok(crate::Zone::Library),
+        ir::Zone::Exile => Ok(crate::Zone::Exile),
+        other => unsupported(format!("condition: came from {}", name(other))),
+    }).collect::<Res<_>>()?;
+    let yours = match from.zone.owner.as_deref().map(|owner| &owner.quant) {
+        None | Some(Quant::Indefinite(Count::Exactly(ir::Amount::Const(1)))) => false,
+        Some(Quant::Definite(ir::Ref::You)) => true,
+        Some(_) => return unsupported("condition: came from another player's zone"),
+    };
+    Ok((zones, yours))
+}
+
+/// "it was cast", "it wasn't cast from your hand", "you cast it from your graveyard", "it
+/// entered from your library": what it says of the permanent, if that is what it is.
+fn came(pattern: &ir::EventPattern, support: &Support<'_>, bind: Bind<'_>) -> Option<Res<(Thing, Came)>> {
+    if *pattern != ir::event::EventPattern::new(pattern.subjects.clone(), pattern.actions.clone()) { return None; }
+    let ([subject], [ir::event::EventAction::Deed(deed)]) = (pattern.subjects.as_slice(), pattern.actions.as_slice()) else { return None };
+    let object = |s: &Selector| matches!(s.quant, Quant::Definite(Ref::This | Ref::Anaphor(_))) && s.set.domain != ir::Domain::Player;
+    // a spell's own text asks how it was cast otherwise ([`Asks::CastFrom`])
+    let spell = support.spell_text();
+    Some(match (deed.verb, deed.passive, deed.args.as_slice()) {
+        (ir::Verb::Cast, true, []) if object(subject) && !spell => thing(subject, "came", bind).map(|t| (t, Came::Cast { by_you: false, from: None })),
+        (ir::Verb::Cast, true, [(ir::Role::From, ir::event::Arg::Zone(from))]) if object(subject) && !spell =>
+            from_zones(from).and_then(|from| Ok((thing(subject, "came", bind)?, Came::Cast { by_you: false, from: Some(from) }))),
+        (ir::Verb::Cast, false, [(ir::Role::What, ir::event::Arg::Noun(what)), (ir::Role::From, ir::event::Arg::Zone(from))]) if is_you(subject) && object(what) && !spell =>
+            from_zones(from).and_then(|from| Ok((thing(what, "came", bind)?, Came::Cast { by_you: true, from: Some(from) }))),
+        (ir::Verb::Enter, false, [(ir::Role::From, ir::event::Arg::Zone(from))]) if object(subject) =>
+            from_zones(from).and_then(|(from, yours)| Ok((thing(subject, "came", bind)?, Came::Entered { from, yours }))),
+        _ => return None,
+    })
 }
 
 /// "a creature card is exiled this way", "you exiled a land card this way", "you put a Town
@@ -452,7 +520,7 @@ impl Condition {
 
         fn available(asks: &Asks) -> bool {
             match asks {
-                Asks::Targets { .. } | Asks::Kicked { .. } | Asks::OptionalPaid { .. } | Asks::CostPaid { .. } | Asks::CastFor { .. } | Asks::Gift { .. } | Asks::CastBy { .. } | Asks::ManaSpent { .. }
+                Asks::Targets { .. } | Asks::Kicked { .. } | Asks::OptionalPaid { .. } | Asks::CostPaid { .. } | Asks::CastFor { .. } | Asks::Gift { .. } | Asks::CastBy { .. } | Asks::ManaSpent { .. } | Asks::Came { .. }
                     | Asks::Coin { .. } | Asks::Stored { .. } | Asks::Outcome { .. } | Asks::HadCounters { .. } => false,
                 Asks::And(parts) | Asks::Or(parts) => parts.iter().all(available),
                 _ => true,
@@ -711,17 +779,11 @@ impl Asks {
                 Asks::CameUnderControlSinceUpkeep
             }
             ir::Condition::Is { what, pred, negated } => {
+                // this, you, or one thing named before: "it", "that creature", "the discarded card"
                 let thing = match &what.quant {
-                    Quant::Definite(Ref::This) => Thing::Source,
                     Quant::Definite(Ref::You) => Thing::Controller,
-                    Quant::Definite(Ref::AttachedTo(_)) => Thing::Named(expr::Subject::compile(what, &mut *bind)?),
-                    // one thing named before: "it", "that creature", "the discarded card"
-                    Quant::Definite(Ref::Anaphor(form)) if matches!(form, ir::selector::Anaphor::It | ir::selector::Anaphor::That
-                        | ir::selector::Anaphor::The { plural: false } | ir::selector::Anaphor::TheParticiple { plural: false, .. }) =>
-                        Thing::Named(expr::Subject::compile(what, &mut *bind)?),
-                    q => return unsupported(format!("condition: is, of \"{}\"", name(q))),
+                    _ => thing(what, "is", &mut *bind)?,
                 };
-                if let Thing::Named(subject) = &thing { bind.singular_read(subject)?; }
                 let is = match pred {
                     // what it has is said of it as what it is would be: "has flying", "has
                     // two or fewer loyalty counters on him"
@@ -972,6 +1034,10 @@ impl Asks {
                 };
                 Asks::Happened { pattern: crate::trigger::Pattern::counted(&one, support)?, turn, each, times, negated: *negated }
             }
+            ir::Condition::Happened { pattern, window: None, times: None, tense: ir::event::Tense::Past, negated } if came(pattern, support, &mut *bind).is_some() => {
+                let (what, how) = came(pattern, support, bind).expect("checked above")?;
+                Asks::Came { what, how, negated: *negated }
+            }
             ir::Condition::Happened { pattern, window: None, times: None, tense: _, negated }
                 if matches!(pattern.actions.as_slice(), [ir::EventAction::Deed(d)] if d.verb == ir::Verb::Cast && !d.passive) => {
                 let [player] = pattern.subjects.as_slice() else { return unsupported("cast fact: one caster description required"); };
@@ -1189,6 +1255,27 @@ impl Asks {
                 let from = origin.is_some_and(|zone| zones.contains(&zone) && (!*yours || spell.owner == ctx.controller));
                 (origin.is_some() && from != *other_than) != *negated
             }
+            Asks::Came { what, how, negated } => {
+                let things = match what {
+                    Thing::Source => ctx.source.into_iter().map(Target::Object).collect(),
+                    Thing::Controller => Vec::new(),
+                    Thing::Named(subject) => subject.evaluate(game, ctx, locals),
+                };
+                let came = |o: crate::state::ObjId| {
+                    let object = game.obj(o);
+                    let own = |yours: bool| !yours || object.owner == ctx.controller;
+                    match how {
+                        // the permanent a spell became keeps who cast it (400.7d)
+                        Came::Cast { by_you, from } => object.cast_by.is_some_and(|by| !*by_you || by == ctx.controller)
+                            && from.as_ref().is_none_or(|(zones, yours)| object.cast_from.is_some_and(|z| zones.contains(&z)) && own(*yours)),
+                        Came::Entered { from, yours } => own(*yours) && game.log.sequenced().rev().find_map(|(_, e)| match e {
+                            crate::event::Event::ZoneChanged { now: Some(now), from, to: crate::Zone::Battlefield, .. } if *now == o => Some(*from),
+                            _ => None,
+                        }).is_some_and(|zone| from.contains(&zone)),
+                    }
+                };
+                things.into_iter().any(|t| matches!(t, Target::Object(o) if came(o))) != *negated
+            }
             Asks::And(v) => v.iter().all(|c| c.evaluate(game, ctx, locals)),
             Asks::Or(v) => v.iter().any(|c| c.evaluate(game, ctx, locals)),
         }
@@ -1251,6 +1338,7 @@ impl Asks {
             }
             Asks::CastBy { players, .. } => players.scalars(out),
             Asks::CastFrom { .. } => {}
+            Asks::Came { what, .. } => if let Thing::Named(subject) = what { subject.scalars(out); },
             Asks::And(v) | Asks::Or(v) => v.iter().for_each(|c| c.scalars(out)),
         }
     }
@@ -1273,7 +1361,7 @@ impl Asks {
             Asks::TurnOf { .. } => Reads::NONE,
             Asks::Coin { .. } | Asks::Stored { .. } | Asks::Outcome { .. } | Asks::Turn { .. } | Asks::NthTurn { .. } | Asks::Kicked { .. } | Asks::OptionalPaid { .. } | Asks::CostPaid { .. } | Asks::Gift { .. } => Reads::NONE,
             Asks::CastBy { players: who, .. } => Reads::HISTORY | players(who),
-            Asks::CastFrom { .. } | Asks::GameCastChoice { .. } | Asks::CameUnderControlSinceUpkeep => Reads::HISTORY,
+            Asks::CastFrom { .. } | Asks::Came { .. } | Asks::GameCastChoice { .. } | Asks::CameUnderControlSinceUpkeep => Reads::HISTORY,
             Asks::Targets { target, .. } => target.reads(),
             Asks::CastFor { .. } => Reads::NONE,
             Asks::ManaSpent { test, .. } => Reads::HISTORY | match test { PaidTest::Count(_, q) => quantity(q), PaidTest::Symbols(_) => Reads::NONE },

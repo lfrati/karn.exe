@@ -208,8 +208,9 @@ pub struct Object {
     /// Saddled (702.171b): until the end of the turn ([`Game::cleanup`]) or it leaves the
     /// battlefield, a new object not being so; not copiable.
     pub saddled: bool,
-    /// Of a spell that was cast: the zone its card was in as it was (601.2a). A copy of a
-    /// spell is put on the stack without being cast (707.10) and has none.
+    /// Of a spell that was cast, and of the permanent it becomes: the zone its card was in as
+    /// it was (601.2a). A copy of a spell is put on the stack without being cast (707.10) and
+    /// has none.
     pub(crate) cast_from: Option<Zone>,
     /// Caster of this spell and the permanent it becomes (400.7d). Cleared on other
     /// zone changes; neither the owner nor a later controller is necessarily its caster.
