@@ -4194,7 +4194,9 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 // opponent controls attacks": of whatever is so as the event happens, which its
                 // own words then name.
                 let bound_subjects = !pattern.subjects.is_empty() && pattern.subjects.iter().all(|s| matches!(s.quant, Quant::Definite(Ref::Anaphor(_) | Ref::This)));
-                let described = !pattern.subjects.is_empty() && pattern.subjects.iter().all(|s| matches!(s.quant, Quant::Indefinite(_)));
+                // "whenever you cast a creature spell this turn": "you" is the delayed ability's
+                // controller, who made it (603.7d), as it is of any triggered ability
+                let described = !pattern.subjects.is_empty() && pattern.subjects.iter().all(|s| matches!(s.quant, Quant::Indefinite(_) | Quant::Definite(Ref::You)));
                 let once = next || lasts == crate::state::Lasts::Indefinite;
                 let next_event = next && !pattern.subjects.is_empty();
                 if !bound_subjects && !(described && lasts != crate::state::Lasts::Indefinite) && !next_event {
