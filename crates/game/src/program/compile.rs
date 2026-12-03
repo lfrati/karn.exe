@@ -3946,8 +3946,13 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
     let mut defining: Option<WhereX> = None;
     let definitions: Vec<_> = acts.iter().filter_map(|step| match step { TextStep::Act(_, act, _) => Some(act), _ => None })
         .filter(|act| act.mods.iter().any(|m| matches!(m, ir::effect::Modifier::WhereX(_)))).collect();
-    let body_x = matches!(support.ability(), Some(ir::Ability::Triggered { .. }))
+    let paid_x = matches!(support.ability(), Some(ir::Ability::Triggered { .. }))
         && matches!(definitions.as_slice(), [act] if matches!(act.action, Action::PayLife(_) | Action::PayMana(_)));
+    // "Look at the top X cards of your library, where X is your devotion to blue. If X is …":
+    // the one value the text defines is X wherever the text says X (107.3c, 107.3i), from
+    // where it is first read, determined once (608.2h)
+    let text_x = !paid_x && definitions.len() == 1 && !support.x_available() && !support.spell_x() && !support.cast_x();
+    let mut body_x = paid_x || text_x;
     let mut x_defined = false;
     let mut x_scope: Option<&Amount> = None;
     for (index, part) in acts.iter().copied().chain(std::iter::once(TextStep::EndDuration)).enumerate() {
@@ -3977,6 +3982,8 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 if w.branch_local && !w.last {
                     return unsupported("where X: first definition may be skipped before a later coordinated use");
                 }
+                // a definition its own sentence may skip leaves later sentences no X to read
+                if text_x && w.branch_local { body_x = false; }
                 let value = match w.before { Some(value) => value, None => quantity(n, support, &binder)? };
                 e.define_x(value, w.start, w.gated, &mut binder)?;
                 x_defined = true;
@@ -4443,6 +4450,10 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                     // that creature": "that creature" is what it was attached to, which no
                     // reference binds yet
                     return unsupported("condition: of what a permanent is attached to, which the text then names");
+                } else if x_defined && !support.x_available() {
+                    // "If X is greater than or equal to …": the X an earlier sentence defined
+                    let support = &support.clone().with_x(true);
+                    condition::Condition::compile(c, support, &mut binder.scope(support))?
                 } else { condition::Condition::compile(c, support, &mut binder.scope(support))? };
                 let outcomes = if target_scope { condition.announced_outcomes() } else { (crate::announcement::ANY, crate::announcement::ANY) };
                 // a spell is cast for one alternative cost at most (118.9a): the targets its
