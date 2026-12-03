@@ -1912,6 +1912,11 @@ fn text_steps<'a>(effect: &'a Effect, support: &Support<'_>) -> Res<Vec<TextStep
             if !matches!(support.ability(), Some(ir::Ability::Text(_))) { return unsupported("a casting restriction of an ability"); }
             continue;
         }
+        // "Any player may activate this ability.": who may activate it ([`Game::activator`])
+        if let Sentence::Rider(ir::effect::Rider::AnyPlayerMayActivate) = sentence {
+            if !matches!(support.ability(), Some(ir::Ability::Activated { .. })) { return unsupported("any player may activate: of other than an activated ability"); }
+            continue;
+        }
         if let Sentence::Restrictions(items) = sentence {
             if !matches!(support.ability(), Some(ir::Ability::Activated { .. })) { return unsupported("activation restriction on non-activated effect"); }
             let _ = items; // compiled into announcement metadata below

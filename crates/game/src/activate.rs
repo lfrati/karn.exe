@@ -375,10 +375,17 @@ impl Game {
         if !self.is(Target::Object(source), Sort::Permanent) {
             return Err("an ability of a permanent on the battlefield is activated (113.6)".into());
         }
-        if self.controller(source) != player {
+        if self.controller(source) != player && !index.is_some_and(|i| self.any_player_may_activate(source, i)) {
             return Err("only an object's controller can activate its ability (602.2)".into());
         }
         Ok(())
+    }
+
+    /// "Any player may activate this ability.": the object says otherwise (602.2). The player
+    /// who activates it controls it (113.8): "you" in its text is that player.
+    fn any_player_may_activate(&self, source: ObjId, index: usize) -> bool {
+        self.abilities(source).get(index).is_some_and(|ability| matches!(&**ability, ir::Ability::Activated { effect, .. }
+            if effect.0.iter().any(|s| matches!(s, ir::Sentence::Rider(ir::effect::Rider::AnyPlayerMayActivate)))))
     }
 
     /// Does this activation instruction allow activating now (602.1b, 602.5)? "Only as a
