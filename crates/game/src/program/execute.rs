@@ -297,6 +297,20 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
                 game.become_copy(affected, values, *turn);
             }
         }
+        Instr::ExchangeControl { objects, duration } => {
+            // all of the exchange or none of it (701.12a): two permanents there, and of two
+            // controllers, each of whom gains control of the other's (701.12b)
+            let affected = action::objects(game, f, objects);
+            if let [one, other] = affected[..] && one != other
+                && [one, other].iter().all(|o| game.obj(*o).zone == Zone::Battlefield) {
+                let (first, second) = (game.controller(one), game.controller(other));
+                if first != second {
+                    let lifetime = duration.evaluate(&f.ctx);
+                    game.begin_effect_from(vec![crate::layers::Change::Control(second)], vec![one], lifetime, None);
+                    game.begin_effect_from(vec![crate::layers::Change::Control(first)], vec![other], lifetime, None);
+                }
+            }
+        }
         Instr::Continuous { objects, changes, each, duration } => {
             let times = each.as_ref().map_or(Ok(1), |n| n.checked(game, &f.ctx, f))?;
             let changes = changes.iter().map(|c| c.evaluate(game, &f.ctx, f).checked_times(times)).collect::<Res<Vec<_>>>()?;

@@ -4389,7 +4389,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
         if !after_turns.is_empty() && !extra_turn { return unsupported("after turn: only extra turns are scheduled at that boundary"); }
         let copying = matches!(act.action, Action::Becomes(ir::action::Becoming::CopyOf(_)));
         let prevention = matches!(act.action, Action::Prevent(_));
-        let lasting = crate::layers::changes(&act.action) || matches!(act.action, Action::GainControl(_));
+        let lasting = crate::layers::changes(&act.action) || matches!(act.action, Action::GainControl(_) | Action::ExchangeControl(_));
         let registration = Game::keeps(&act.action) || player_grant(clause.subject.as_ref(), &act.action);
         let until_source = matches!(act.action, Action::Exile(_)) && duration_mods(clause, act, &durations).iter()
             .any(|m| matches!(m, ir::effect::Modifier::Duration(d) if crate::until::source_leaves(d)));
@@ -4941,6 +4941,25 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
             let mods = duration_mods(clause, act, &durations);
             let duration = change::Duration::compile(&mods)?;
             e.instrs.push(Instr::Continuous { objects, changes: vec![change::Change::Controller], each: None, duration });
+            e.end_act(false, optional_branch);
+            continue;
+        }
+        if let Action::ExchangeControl(of) = &act.action {
+            // two target permanents, said together or one by one
+            let count = of.items.iter().try_fold(0u32, |n, s| match &s.quant {
+                Quant::Target(Count::Exactly(Amount::Const(k))) => Some(n + k),
+                _ => None,
+            });
+            if count != Some(2) || of.items.iter().any(|s| !s.set.possibilities().iter().all(|p| p.domain.sort.is_a(ir::Sort::Permanent))
+                || s.set.zone.as_ref().is_some_and(|z| z.zones.items != [ir::Zone::Battlefield])) {
+                return unsupported("exchange control: of two target permanents");
+            }
+            if !controller_only(clause.subject.as_ref()) || each.is_some() {
+                return unsupported("exchange control: by another player or a repeated quantity");
+            }
+            let objects = e.objects(of, support, &mut binder)?;
+            let duration = change::Duration::compile(&duration_mods(clause, act, &durations))?;
+            e.instrs.push(Instr::ExchangeControl { objects, duration });
             e.end_act(false, optional_branch);
             continue;
         }

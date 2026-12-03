@@ -154,5 +154,5 @@ fn excluded_optional_variable_and_other_relations_remain_refused() {
         let reason=if text.starts_with("You may") {"target declaration: optional instruction or another chooser"}else{"description: Controllers"};
         crate::support::refused(game::play::check(&card).map_err(|e|e.0),reason);
     }
-    crate::support::refused(game::play::check(&native("Kitsune, Dragon's Daughter")).map_err(|e|e.0),"program: action not lowered: Exchange");
+    crate::support::refused(game::play::check(&native("Kitsune, Dragon's Daughter")).map_err(|e|e.0),"description: Controllers");
 }

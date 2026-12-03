@@ -350,6 +350,10 @@ pub enum Instr {
     AddPhases { after: ir::action::AfterPhase, kinds: Vec<ir::turn::Phase>, count: expr::Amount },
     Copy { objects: Vec<action::Operand>, from: action::Operand, turn: bool },
     Continuous { objects: Vec<action::Operand>, changes: Vec<change::Change>, each: Option<expr::Amount>, duration: change::Duration },
+    /// "Exchange control of target artifact or creature you control and target creature an
+    /// opponent controls" (701.12b): each of the two permanents gains the other's controller,
+    /// for `duration`; none of it happens unless both are there (701.12a).
+    ExchangeControl { objects: Vec<action::Operand>, duration: change::Duration },
     /// Test once, then follow or skip a forward block of instructions.
     Branch { condition: condition::Condition, end: usize, remember: Option<Slot>, skipped_values: Vec<(Slot, Value)> },
     /// The sentence-defined X, evaluated once before its instruction (107.3c).
@@ -677,6 +681,11 @@ impl Program {
                         if let Scalar::Local { slot, kind } = scalar { need(&kinds, slot, kind)?; }
                     }
                 }
+                Instr::ExchangeControl { objects, .. } => {
+                    for scalar in objects.iter().flat_map(action::Operand::scalars) {
+                        if let Scalar::Local { slot, kind } = scalar { need(&kinds, slot, kind)?; }
+                    }
+                }
                 Instr::Continuous { objects, changes, each, .. } => {
                     for scalar in objects.iter().flat_map(action::Operand::scalars)
                         .chain(changes.iter().flat_map(change::Change::scalars))
@@ -851,7 +860,7 @@ impl Program {
                     need(&kinds, *consent, Kind::Consent)?;
                     let end = pc.checked_add(*count + 1).ok_or_else(|| crate::Unsupported("branch overflow".into()))?;
                     let skipped = instrs.get(pc + 1..end).ok_or_else(|| crate::Unsupported("branch past program".into()))?;
-                    if skipped.iter().any(|i| !matches!(i, Instr::Action { .. } | Instr::ChangeTargets { .. } | Instr::Proliferate { .. } | Instr::Choice { .. } | Instr::Connive { .. } | Instr::Explore { .. } | Instr::Endure { .. } | Instr::Arrange { .. } | Instr::Place { .. } | Instr::Shuffle { .. } | Instr::Observe { .. } | Instr::Gather { .. } | Instr::Mana { .. } | Instr::Capture { .. } | Instr::Input { .. } | Instr::Register { .. } | Instr::Continuous { .. } | Instr::Copy { .. } | Instr::ControlTurn { .. } | Instr::ExtraTurns { .. } | Instr::RuleDuringCreatedTurns { .. } | Instr::SkipTurns { .. } | Instr::Skip { .. } | Instr::AddPhases { .. } | Instr::SetX(_)
+                    if skipped.iter().any(|i| !matches!(i, Instr::Action { .. } | Instr::ExchangeControl { .. } | Instr::ChangeTargets { .. } | Instr::Proliferate { .. } | Instr::Choice { .. } | Instr::Connive { .. } | Instr::Explore { .. } | Instr::Endure { .. } | Instr::Arrange { .. } | Instr::Place { .. } | Instr::Shuffle { .. } | Instr::Observe { .. } | Instr::Gather { .. } | Instr::Mana { .. } | Instr::Capture { .. } | Instr::Input { .. } | Instr::Register { .. } | Instr::Continuous { .. } | Instr::Copy { .. } | Instr::ControlTurn { .. } | Instr::ExtraTurns { .. } | Instr::RuleDuringCreatedTurns { .. } | Instr::SkipTurns { .. } | Instr::Skip { .. } | Instr::AddPhases { .. } | Instr::SetX(_)
                         // a manifest or a manifest dread: the cards it takes, looks at, chooses and puts
                         | Instr::TakeTop { .. } | Instr::Subjects { .. } | Instr::Show { .. } | Instr::Select { gate: None, .. } | Instr::Remainder { .. } | Instr::Move { .. } | Instr::MoveTogether { .. })) {
                         return unsupported("optional block contains an unsupported instruction");
@@ -1026,6 +1035,7 @@ impl fmt::Display for Instr {
             Instr::Skip { players, what, this_turn } => write!(f, "{players:?} skip their next {what:?}; this_turn={this_turn}"),
             Instr::AddPhases { after, kinds, count } => write!(f, "{count:?} times {kinds:?} after {after:?}"),
             Instr::Copy { objects, from, turn } => write!(f, "copy {from:?} onto {objects:?}; until_end_of_turn={turn}"),
+            Instr::ExchangeControl { objects, duration } => write!(f, "exchange control of {objects:?}; duration={duration:?}"),
             Instr::Continuous { objects, changes, duration, .. } => write!(f, "change {objects:?}: {changes:?}; duration={duration:?}"),
             Instr::Branch { condition, end, .. } => write!(f, "unless {condition:?}, jump {end}"),
             Instr::SetX(amount) => write!(f, "X = {amount:?}"),
