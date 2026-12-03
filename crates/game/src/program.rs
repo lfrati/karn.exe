@@ -880,7 +880,7 @@ impl Program {
                     edge(&mut incoming, end, &empty);
                 }
                 Instr::Choose { kind, out, .. } => {
-                    if !matches!(kind.kind, Kind::CardType | Kind::CreatureType | Kind::Color | Kind::CardName)
+                    if !matches!(kind.kind, Kind::CardType | Kind::CreatureType | Kind::Color | Kind::CardName | Kind::Player)
                         && !(kind.kind == Kind::Quality && kind.besides.is_some()) {
                         return unsupported("choice has no supported scalar domain");
                     }

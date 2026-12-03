@@ -649,6 +649,28 @@ pub(super) fn step(game: &mut Game, f: &mut Frame, i: &Instr) -> Result<(), Halt
             game.log.push(crate::Event::CoinFlipped {source: f.ctx.object_source(), result: flip});
             f.slots[*out] = Some(Value::Coin(flip));
         }
+        // "an opponent's choice": one of the chooser's opponents still in the game (800.4a),
+        // or none to choose when there are none
+        Instr::Choose { kind, who, out } if kind.kind == crate::binding::Kind::Player => {
+            let chooser = f.player(*who);
+            let among: Vec<PlayerId> = (0..game.players.len()).filter(|p| !game.players[*p].lost && !(kind.opponent && *p == chooser)).collect();
+            if among.is_empty() {
+                f.slots[*out] = Some(Value::Subjects(Vec::new()));
+                return Ok(());
+            }
+            let player = if let [only] = among.as_slice() { *only } else {
+                let Answer::Player(player) = f.ask(chooser, Choice::Player { among: among.clone() })? else {
+                    return Err(crate::Unsupported("expected a player choice answer".into()).into());
+                };
+                player
+            };
+            if !among.contains(&player) { return Err(crate::Unsupported("the chosen player is not among those offered (608.2d)".into()).into()); }
+            let value = Value::Player(player);
+            f.choices.push(crate::state::PublicChoice::Value {
+                player: chooser, source: f.ctx.object_source(), ability: f.ctx.ability.clone(), slot: *out, value: value.clone(),
+            });
+            f.slots[*out] = Some(value);
+        }
         Instr::Choose { kind, who, out } => {
             let Answer::Value(value) = f.ask(f.player(*who), kind.choice())? else {
                 return Err(crate::Unsupported("expected a scalar choice answer".into()).into());

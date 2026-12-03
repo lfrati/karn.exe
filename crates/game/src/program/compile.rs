@@ -3072,7 +3072,7 @@ impl Emit {
     fn select_permanents(&mut self, selector: &Selector, chooser: Who, verb: Verb,
         support: &Support<'_>, binder: &mut Binder) -> Res<action::Operand> {
         if selector.set.domain != Domain::Permanent || selector.set.zone.is_some() {
-            return unsupported("selected permanent action: battlefield objects and one retained chooser");
+            return unsupported("selected permanent action: of other than permanents");
         }
         self.select_chosen(selector, chooser, verb, ir::Role::What, false, support, binder)
     }
@@ -3094,10 +3094,30 @@ impl Emit {
         let Some(still_in) = (if permanent { Some(Zone::Battlefield.into()) } else { chosen_within(&selector.set) }) else {
             return unsupported("selected object: a permanent or a card in a graveyard");
         };
-        if selector.chooser.is_some() || selector.random.is_some() {
-            return unsupported("selected permanent action: battlefield objects and one retained chooser");
+        if selector.chooser.is_some() && selector.random.is_some() {
+            return unsupported("selected object: both chosen at random and by a named player");
         }
+        // "a nonland card of an opponent's choice": an opponent its controller chooses as it
+        // resolves chooses it (Tasigur, the Golden Fang ruling 2014-11-24)
+        let chooser = match selector.chooser.as_deref() {
+            None => chooser,
+            Some(by) if by.quant == Quant::Indefinite(Count::Exactly(Amount::Const(1))) && by.chooser.is_none() && by.random.is_none()
+                && by.set == (ObjectSet { filter: ir::Filter::All(vec![ir::Filter::Atom(ir::Atom::Opponent)]), ..ObjectSet::of(Domain::Player) }) => {
+                if chooser != Who::Controller { return unsupported("selected object: an opponent's choice in a clause another player follows"); }
+                let (out, by) = (self.slot(), self.slot());
+                let kind = crate::binding::Domain { opponent: true, ..crate::binding::Kind::Player.into() };
+                self.instrs.push(Instr::Choose { kind, who: Who::Controller, out });
+                binder.scalars.push((out, crate::binding::Kind::Player));
+                let chosen = crate::binding::Scalar::Local { slot: out, kind: crate::binding::Kind::Player };
+                self.instrs.push(Instr::Capture { operand: action::Operand::Subject(expr::Subject::Chosen(chosen)), out: by });
+                Who::Of(by)
+            }
+            Some(_) => return unsupported("selected object: chosen by other than an opponent"),
+        };
         let (pick, max) = match selector.quant {
+            // "a creature card at random from your graveyard": no one chooses (701.9b's way)
+            Quant::Indefinite(Count::Exactly(Amount::Const(n))) if selector.random.is_some() && n > 0 && !consent => (Pick::Random(expr::Amount::constant(n)), n),
+            _ if selector.random.is_some() => return unsupported("selected object: at random, of other than a fixed number"),
             // "zero cards" is a cost paid by doing nothing (118.3), not a choice
             Quant::Indefinite(Count::Exactly(Amount::Const(n))) if n > 0 => (Pick::Exactly(n as usize), n),
             Quant::Indefinite(Count::UpTo(Amount::Const(n))) => (Pick::UpTo(n as usize), n),
@@ -5049,7 +5069,11 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 // "cast target instant card": one card, so one cast at most
                 let one = matches!(from, CastOrigin::Targeted(_)) && matches!(cards.as_slice(), [action::Operand::Reference(slot)]
                     if e.instrs.iter().any(|i| matches!(i, Instr::Capture { operand: action::Operand::Targets(group), out }
-                        if out == slot && e.targets.get(*group).is_some_and(|t| t.bounds.1 == 1))));
+                        if out == slot && e.targets.get(*group).is_some_and(|t| t.bounds.1 == 1))))
+                    // "exile a … card at random from your graveyard. You may cast it": one card,
+                    // so one cast at most
+                    || matches!(cards.as_slice(), [action::Operand::Reference(slot)]
+                        if binder.subjects.iter().any(|n| (n.slot == *slot || n.object == Some(*slot)) && n.bounds.1 == 1));
                 e.instrs.push(Instr::Cast { player, cards, offered, costs, cast, possible, from, rider: None, haste: support.suspend_offer(), one, ceiling, fits: description, play: *play });
                 e.end_act(false, None);
                 continue;
