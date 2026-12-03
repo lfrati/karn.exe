@@ -752,8 +752,7 @@ impl CardDef {
         let x = |cost: &ManaCost| cost.0.contains(&crate::cost::X);
         (self.is(CardType::Instant) || self.is(CardType::Sorcery))
             && (self.cost.as_ref().is_some_and(x) || crate::keyword::flashback_mana(self).as_ref().is_some_and(x)
-                || self.casting_costs().any(|(_, cost)| cost.0.iter().any(|p| matches!(p, ir::CostPart::Action(ir::Action::PayLife(ir::Amount::X)))
-                    || matches!(p, ir::CostPart::Action(ir::Action::Waterbend(cost)) if x(cost)))))
+                || self.casting_costs().any(|(_, cost)| cost.0.iter().any(|p| p.mana().is_none() && crate::cost::announces_x(p))))
     }
 
     /// A permanent card with {X} in its mana cost: the spell it is cast as chooses X, which

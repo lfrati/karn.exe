@@ -94,6 +94,20 @@ enum Objects { Source(Option<Candidates>), Choose { selection: Selection, among:
     /// harmonize (702.180b).
     Fixed(ObjId) }
 
+/// Does this cost part read an X its payer announces as the cost is determined (107.3a,
+/// 601.2b): {X}, "pay X life", "[-X]", "remove X counters", "sacrifice X creatures"?
+pub(crate) fn announces_x(part: &CostPart) -> bool {
+    let x = |cost: &ManaCost| cost.0.contains(&X);
+    part.mana().is_some_and(x) || match part {
+        CostPart::Action(Action::PayLife(Amount::X)) | CostPart::Loyalty(Loyalty::Minus(Amount::X))
+            | CostPart::Action(Action::RemoveCounters { count: ir::CounterCount::Exactly(Amount::X), .. }) => true,
+        CostPart::Action(Action::Waterbend(cost)) => x(cost),
+        CostPart::Action(action) => crate::activate::object_payment(action)
+            .is_some_and(|(_, objects)| objects.items.iter().any(|s| s.quant == Quant::Indefinite(Count::Exactly(Amount::X)))),
+        _ => false,
+    }
+}
+
 /// A cost selection's cardinality or a property of the whole selected group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {
@@ -111,6 +125,9 @@ pub enum Selection {
     /// Up to this many artifacts and creatures, each paying {1} of a waterbend cost's generic
     /// mana instead (701.67a, 701.67b): `generic`, and `xs` more for each {X} until announced.
     Waterbend { generic: u32, xs: u32 },
+    /// Exactly X, until X is announced (107.3a, 601.2b): "sacrifice X creatures". It is then
+    /// [`Selection::Exact`].
+    X,
 }
 impl Selection {
     pub fn exact(&self) -> Option<usize> { if let Self::Exact(n) = self { Some(*n) } else { None } }
@@ -125,6 +142,7 @@ impl Selection {
             Self::ManaValueAtLeast { minimum, values } =>
                 values.iter().filter(|(o,_)| cards.contains(o)).map(|(_,v)| u64::from(*v)).sum::<u64>() >= u64::from(*minimum),
             Self::Waterbend { generic, .. } => cards.len() <= *generic as usize,
+            Self::X => false,
         }
     }
     pub(crate) fn evaluated(&self, game: &Game, ctx: &Ctx, among: &[ObjId]) -> Self {
@@ -144,6 +162,7 @@ impl Selection {
             Self::ManaValueAtLeast { minimum, .. } => Self::ManaValueAtLeast { minimum: *minimum,
                 values: among.iter().map(|o| (*o, game.obj(*o).chars.mana_value)).collect() },
             Self::Waterbend { generic, xs } => Self::Waterbend { generic: *generic, xs: *xs },
+            Self::X => Self::X,
         }
     }
 }
@@ -296,6 +315,7 @@ impl Part {
                 Objects::Source(_) => "this".to_string(),
                 Objects::Fixed(_) => "1".to_string(),
                 Objects::Choose { selection: Selection::Exact(n), .. } => n.to_string(),
+                Objects::Choose { selection: Selection::X, .. } => "X".to_string(),
                 Objects::Choose { .. } => "any number".to_string(),
             }).collect::<Vec<_>>().join(" and ")),
         }
@@ -465,6 +485,7 @@ impl Plan {
                         groups.push(match (&s.quant, constraint) {
                             (Quant::Definite(Ref::This), None) => Objects::Source(if s.set.zone.is_some() { Some(Candidates::compile(verb, s, support)?) } else { None }),
                             (Quant::Indefinite(Count::Exactly(Amount::Const(n))), None) => Objects::Choose { selection: Selection::Exact(*n as usize), among: Candidates::compile(verb, s, support)? },
+                            (Quant::Indefinite(Count::Exactly(Amount::X)), None) => Objects::Choose { selection: Selection::X, among: Candidates::compile(verb, s, support)? },
                             (Quant::Indefinite(Count::AnyNumber), Some(minimum)) => Objects::Choose { selection: Selection::CardTypesAtLeast { minimum, types: Vec::new() }, among: Candidates::compile(verb, s, support)? },
                             (Quant::Indefinite(Count::AnyNumber), None) if verb == Verb::Tap && total_power(s).is_some() => {
                                 let (rest, minimum) = total_power(s).expect("checked");
@@ -619,7 +640,7 @@ impl Plan {
             Part::Mana(mana) => mana.0.iter().filter(|s| **s == X).count(),
             Part::Life(n) if n.is_x() => 1,
             Part::LoyaltyMinusX | Part::RemoveCountersX { .. } => 1,
-            Part::Objects { groups, .. } => groups.iter().filter(|g| matches!(g, Objects::Choose { among, .. } if among.reads_x())).count(),
+            Part::Objects { groups, .. } => groups.iter().filter(|g| matches!(g, Objects::Choose { among, selection } if among.reads_x() || *selection == Selection::X)).count(),
             Part::RemoveCounters { from: Some(among), .. } => usize::from(among.reads_x()),
             _ => 0,
         }).sum()
@@ -639,7 +660,11 @@ impl Plan {
                         Part::LoyaltyMinusX => *part = Part::Loyalty(-i32::try_from(x).map_err(|_| format!("X can't be {x} (107.3a)"))?),
                         Part::RemoveCountersX { kind } => *part = Part::RemoveCounters { kind: std::mem::take(kind), count: x, from: None },
                         Part::Objects { groups, .. } => for group in groups {
-                            if let Objects::Choose { selection: Selection::Waterbend { generic, xs }, .. } = group { *generic += *xs * x; *xs = 0; }
+                            match group {
+                                Objects::Choose { selection: Selection::Waterbend { generic, xs }, .. } => { *generic += *xs * x; *xs = 0; },
+                                Objects::Choose { selection: selection @ Selection::X, .. } => *selection = Selection::Exact(x as usize),
+                                _ => {},
+                            }
                         },
                         _ => {},
                     }
@@ -995,6 +1020,7 @@ impl Plan {
                                         Selection::CardTypesAtLeast { minimum, .. } => format!("that selection does not satisfy the cost: the chosen cards have fewer than {minimum} card types among them (601.2h, {rule})"),
                                         Selection::PowerAtLeast { minimum, .. } => format!("that selection does not satisfy the cost: the chosen creatures have total power less than {minimum} (601.2h)"),
                                         Selection::ManaValueAtLeast { minimum, .. } => format!("that selection does not satisfy the cost: the chosen cards have total mana value less than {minimum} (601.2h, 701.59a)"),
+                                        Selection::X => "that cost has X: announce the value of X (107.3a)".to_string(),
                                         Selection::Waterbend { generic, .. } => format!("a waterbend cost taps at most one artifact or creature for each generic mana in it, {generic}: {} chosen (701.67a, 701.67b)", selected.len()),
                                     }.into());
                                 }

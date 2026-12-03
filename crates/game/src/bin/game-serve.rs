@@ -527,6 +527,7 @@ fn cost_selection((among, selection): &(Vec<ObjId>, game::legal::Selection)) -> 
             "mana_value_at_least":minimum,"mana_values":values.iter().map(|(o,v)|(key(*o),*v)).collect::<std::collections::BTreeMap<_,_>>()}),
         // waterbend (701.67a): up to one for each generic mana in it
         game::legal::Selection::Waterbend { generic, .. } => json!({"among":ids(among),"min":0,"max":(*generic as usize).min(among.len()),"waterbend":generic}),
+        game::legal::Selection::X => json!({"among":ids(among),"count":"X"}),
     }
 }
 
