@@ -1465,17 +1465,36 @@ fn done_by_each_player(clause: &Clause) -> Option<&ObjectSet> {
         && matches!(clause.first.action, Action::Search { .. })).then_some(&s.set)
 }
 
-/// "Each player returns all creature cards from their graveyard to their hand": what every
-/// one of several players moves is all of something of their own, to where its owner's cards
-/// go. What each would choose ("a creature card from their graveyard") is not this.
+/// "Each player returns all creature cards from their graveyard to their hand", "… to the
+/// battlefield": what every one of several players moves is all of something of their own, to
+/// where its owner's cards go, or onto the battlefield under its owner's control. What each would choose ("a creature card from their graveyard") is not this.
 fn each_moves_all_their_own(players: &Selector, groups: &[(ir::action::Objects, Destination)]) -> bool {
-    let theirs = |s: &Selector| s.quant == Quant::All && s.set.domain == Domain::Card && s.chooser.is_none() && s.random.is_none()
+    let theirs = |s: &Selector| matches!(s.quant, Quant::All | Quant::Each) && s.set.domain == Domain::Card && s.chooser.is_none() && s.random.is_none()
         && s.set.zone.as_ref().is_some_and(|zone| zone.zones.items.len() == 1 && zone.slice.is_none()
             && zone.owner.as_deref().is_some_and(|o| o.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::They))));
     matches!(players.quant, Quant::Each | Quant::All) && players.set.domain == Domain::Player
         && players.chooser.is_none() && players.random.is_none()
         && !groups.is_empty() && groups.iter().all(|(objects, to)| objects.items.iter().all(theirs)
-            && matches!(to, Destination::Hand(Whose::Their | Whose::Owner | Whose::Owners) | Destination::Graveyard(Whose::Their | Whose::Owner | Whose::Owners)))
+            && matches!(to, Destination::Hand(Whose::Their | Whose::Owner | Whose::Owners) | Destination::Graveyard(Whose::Their | Whose::Owner | Whose::Owners)
+                | Destination::Battlefield(_)))
+}
+
+/// "Each player puts a creature card from their graveyard onto the battlefield", "each player
+/// may put an artifact … card from their hand onto the battlefield": each of several players
+/// chooses cards of their own graveyard or hand, the zone said; None where it is not this.
+fn each_puts_their_own(subject: Option<&Subject>, groups: &[(ir::action::Objects, Destination)]) -> Option<Zone> {
+    let Some(Subject::Selector(players)) = subject else { return None };
+    if !matches!(players.quant, Quant::Each | Quant::All) || players.set.domain != Domain::Player || players.chooser.is_some() || players.random.is_some() { return None; }
+    let [(objects, Destination::Battlefield(_))] = groups else { return None };
+    let [s] = objects.items.as_slice() else { return None };
+    if !matches!(s.quant, Quant::Indefinite(Count::Exactly(_) | Count::UpTo(_) | Count::AnyNumber)) || s.set.domain != Domain::Card || s.chooser.is_some() || s.random.is_some() { return None; }
+    let zone = s.set.zone.as_ref().filter(|z| z.slice.is_none())?;
+    let they = zone.owner.as_deref().is_some_and(|o| o.quant == Quant::Definite(Ref::Anaphor(ir::Anaphor::They)) && o.set == ObjectSet::of(Domain::Player));
+    match zone.zones.items.as_slice() {
+        [ir::Zone::Graveyard] if they => Some(Zone::Graveyard),
+        [ir::Zone::Hand] if they => Some(Zone::Hand),
+        _ => None,
+    }
 }
 
 /// "Each player exiles all creature cards from their graveyard, then … puts all cards they
@@ -5939,10 +5958,9 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 // "each player returns all creature cards from their graveyard to their hand":
                 // each returns all of their own, so all of theirs go together, each card to
                 // its owner's hand; "their" is each of them (608.2c, 400.3)
-                if let Some(Subject::Selector(players)) = clause.subject.as_ref()
-                    && binder.each.is_none() && binder.actor.is_none()
-                    && each_moves_all_their_own(players, groups)
-                {
+                let all_their_own = matches!(clause.subject.as_ref(), Some(Subject::Selector(players))
+                    if binder.each.is_none() && binder.actor.is_none() && each_moves_all_their_own(players, groups));
+                if all_their_own && let Some(Subject::Selector(players)) = clause.subject.as_ref() {
                     let operand = e.operand(players, support, &mut binder)?;
                     let out = e.slot();
                     e.instrs.push(Instr::Capture { operand, out });
@@ -5951,6 +5969,9 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 }
                 let exiled_each = each_exiled(clause.subject.as_ref(), groups);
                 let groups = exiled_each.as_deref().unwrap_or(groups);
+                // each of them chooses theirs, in turn order, and all are put there at once,
+                // each under the control of the one who put it there, its owner (101.4, 110.2)
+                let their_own = each_puts_their_own(clause.subject.as_ref(), groups).filter(|_| binder.each.is_none() && binder.actor.is_none() && e.unless_said.is_none());
                 let groups = groups.iter().map(|(objects, to)| {
                     let zone = match to {
                         Destination::Hand(Whose::Owner | Whose::Owners | Whose::You) => action::Destination::Zone(Zone::Hand),
@@ -5963,7 +5984,7 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                         Destination::Battlefield(entries) => {
                             // another player puts it there only as the player a clause is said of,
                             // or as each of the players it is said of, what they found or exiled
-                            if exiled_each.is_some() {
+                            if exiled_each.is_some() || their_own.is_some() || all_their_own {
                                 let mut put = battlefield_destination(entries, support, &binder)?;
                                 if let action::Destination::Battlefield { owner_controls, .. } = &mut put { *owner_controls = true; }
                                 put
@@ -5974,7 +5995,27 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                         },
                         _ => return unsupported("program: movement destination not lowered"),
                     };
-                    let operands = if optional && alone && groups.len() == 1
+                    let operands = if let Some(own) = their_own {
+                        let s = &objects.items[0];
+                        let players = e.clause_subject(clause, support, &mut binder)?;
+                        let mut cards = s.set.clone();
+                        cards.zone = None;
+                        let cards = binder.selection(&cards, support)?;
+                        let count = match &s.quant {
+                            Quant::Indefinite(Count::Exactly(n)) => choice::Count::Exactly(quantity(n, support, &binder)?),
+                            Quant::Indefinite(Count::UpTo(n)) => choice::Count::UpTo(quantity(n, support, &binder)?),
+                            _ => choice::Count::UpTo(expr::Amount::constant(u32::MAX)),
+                        };
+                        let (paid, possible, chosen, kept, subjects) = (e.slot(), e.slot(), e.slot(), e.slot(), e.slot());
+                        binder.outcome = Some((players.clone(), paid, possible, e.instrs.len()));
+                        e.instrs.push(Instr::Choice { action: choice::Action::choose_own(players, own, cards, count), optional, payment: false, paid, possible,
+                            chosen: Some(chosen), outcomes: None, actual: None, discarded_before: None });
+                        e.instrs.push(Instr::Gather { objects: action::Operand::Reference(chosen), out: kept });
+                        e.instrs.push(Instr::Subjects { cards: kept, out: subjects, still_in: None });
+                        binder.name(subjects, s.set.clone(), (0, u32::MAX), false);
+                        optional_selection = true;
+                        vec![action::Operand::Reference(subjects)]
+                    } else if optional && alone && groups.len() == 1
                         && controller_only(clause.subject.as_ref()) && binder.actor.is_none() && binder.each.is_none()
                         && act.mods.is_empty() && e.unless_said.is_none()
                         && matches!(zone, action::Destination::Battlefield { .. })

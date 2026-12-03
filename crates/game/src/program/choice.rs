@@ -63,6 +63,8 @@ pub enum Of {
     Alternatives(Vec<Action>),
     /// Cards of that player's hand (701.9a).
     Cards(expr::Cards),
+    /// Cards of that player's own graveyard or hand: "a creature card from their graveyard".
+    Own(crate::Zone, expr::Cards),
     /// Permanents that player controls (701.21a).
     Permanents(expr::Set),
     /// Cards of that player's hand or permanents they control, either: what is beheld (701.4a).
@@ -148,6 +150,12 @@ impl Action {
         Action { verb: Verb::Sacrifice, players, of: Of::Permanents(permanents), count, chooser: Chooser::Actor, first: false }
     }
 
+    /// "Each player puts a creature card from their graveyard onto the battlefield": of the
+    /// cards in each player's own zone, chosen, nothing yet done to them.
+    pub fn choose_own(players: Operand, zone: crate::Zone, cards: expr::Cards, count: Count) -> Action {
+        Action { verb: Verb::Choose, players, of: Of::Own(zone, cards), count, chooser: Chooser::Actor, first: false }
+    }
+
     /// "Choose an Army creature you control": of the permanents each player controls.
     pub fn choose(players: Operand, permanents: expr::Set, count: Count) -> Action {
         Action { verb: Verb::Choose, players, of: Of::Permanents(permanents), count, chooser: Chooser::Actor, first: false }
@@ -217,7 +225,7 @@ impl Action {
     pub(super) fn scalars(&self) -> Vec<Scalar> {
         let of = match &self.of {
             Of::Together(actions) | Of::Alternatives(actions) => actions.iter().flat_map(Action::scalars).collect(),
-            Of::Cards(cards) => cards.scalars(),
+            Of::Cards(cards) | Of::Own(_, cards) => cards.scalars(),
             Of::Permanents(set) | Of::Objects(set) => set.scalars(),
             Of::Either(cards, set) => cards.scalars().into_iter().chain(set.scalars()).collect(),
             Of::Source => Vec::new(),
@@ -347,7 +355,7 @@ impl Pending {
         let parts = action::players(game, f, &action.players).into_iter().map(|player| {
             let actor = expr::Actor { parent: f, player };
             let private_pool = match &action.of {
-                Of::Cards(cards) | Of::Either(cards, _) => cards.has_quality()
+                Of::Cards(cards) | Of::Either(cards, _) | Of::Own(crate::Zone::Hand, cards) => cards.has_quality()
                     && f.concealed_pool(game, player, game.players[player].hand.iter().copied()),
                 Of::Objects(set) => set.has_quality() && f.concealed_pool(game, player, set.unfiltered().members(game, ctx, f).into_iter()
                     .filter_map(|t| if let Target::Object(o) = t { Some(o) } else { None })),
@@ -356,6 +364,11 @@ impl Pending {
             let pool: Vec<ObjId> = match &action.of {
                 Of::Together(_) | Of::Alternatives(_) => unreachable!("coordinated parts were expanded above"),
                 Of::Cards(cards) => game.players[player].hand.iter().copied().filter(|o| cards.contains(game, ctx, f, *o)).collect(),
+                Of::Own(zone, cards) => {
+                    let own = match zone { crate::Zone::Hand => &game.players[player].hand, crate::Zone::Graveyard => &game.players[player].graveyard,
+                        other => unreachable!("not a player's own zone of a choice: {other:?}") };
+                    own.iter().copied().filter(|o| cards.contains(game, ctx, f, *o)).collect()
+                }
                 Of::Permanents(set) => {
                     game.battlefield.iter().copied().filter(|o| game.controller(*o) == player && set.contains(game, ctx, &actor, Target::Object(*o))).collect()
                 }
