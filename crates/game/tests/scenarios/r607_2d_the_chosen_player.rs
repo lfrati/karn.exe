@@ -153,12 +153,9 @@ fn r702_16f_the_chosen_players_creatures_cant_block_true_name_nemesis() {
     let (mut t, nemesis) = nemesis_attacks(1);
     let bears = t.find_in(1, Zone::Battlefield, "Grizzly Bears");
     cite!(["702.16f"]; assert!(t.g.cant_block(bears, nemesis, &[bears])));
-    pass_until(&mut t, |g| matches!(g.decision, Some(Decision::Blockers { .. })) || g.players[1].life < 20);
-    if let Some(Decision::Blockers { player }) = t.g.decision {
-        cite!(["702.16f"]; refused("can't block"): t.g.act(player, Move::Block(vec![(bears, nemesis)])));
-        t.g.act(player, Move::Block(vec![])).unwrap();
-        pass_until(&mut t, |g| g.players[1].life < 20);
-    }
+    // with no creature able to block it, player 1 isn't asked for blockers: passing goes on
+    // to combat damage (a blockers question would refuse the pass)
+    pass_until(&mut t, |g| g.players[1].life < 20);
     t.expect().rules(["510.1a"]).life(1, 17).zone(1, Zone::Battlefield, &["Grizzly Bears"]).check();
 }
 
