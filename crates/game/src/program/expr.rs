@@ -1548,11 +1548,14 @@ impl Set {
 
     /// Conditions use the same root resolver without making it an ambient Set binding.
     /// A nested singular player target is announced/captured by Emit before this query.
-    pub(crate) fn with_controller(set: &ir::ObjectSet, who: Subject, support: &Support<'_>, bind: Bind<'_>) -> Res<Set> {
+    /// "Permanents target player controls" (`owner` false), "artifacts target player owns"
+    /// (`owner` true): the set with that relation to a player already captured.
+    pub(crate) fn with_relation(set: &ir::ObjectSet, who: Subject, owner: bool, support: &Support<'_>, bind: Bind<'_>) -> Res<Set> {
         let mut plain = set.clone();
-        plain.controller = None;
+        if owner { plain.owner = None } else { plain.controller = None }
         let mut compiled = Self::compile(&plain, support, bind)?;
-        compiled.controller = Some(Relation::Named { who, negated: false });
+        let relation = Some(Relation::Named { who, negated: false });
+        if owner { compiled.owner = relation } else { compiled.controller = relation }
         Ok(compiled)
     }
 

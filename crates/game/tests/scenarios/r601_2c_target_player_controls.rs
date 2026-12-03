@@ -7,7 +7,7 @@ use game::legal::Asked;
 
 #[test]
 fn the_cards_of_these_tests_run() {
-    for name in ["How to Start a Riot", "Grizzly Bears", "Ember Gale", "Overwhelming Forces", "Seismic Wave", "Savannah Lions", "Wind Drake", "Ornithopter"] {
+    for name in ["How to Start a Riot", "Grizzly Bears", "Ember Gale", "Overwhelming Forces", "Seismic Wave", "Savannah Lions", "Wind Drake", "Ornithopter", "Hurkyl's Recall", "Act of Treason", "Millstone", "Sol Ring"] {
         // Uncited (admission): the engine runs each card of these tests.
         assert_eq!(game::play::check(&oracle(name)).err().map(|u| u.0), None, "{name}");
     }
@@ -89,4 +89,26 @@ fn r601_2c_seismic_wave_has_a_target_and_a_target_opponent() {
     t.resolve();
     cite!(["601.2c"]; assert_eq!(t.g.players[1].life, 18));
     cite!(["601.2c"]; assert_eq!((t.g.players[1].graveyard.len(), t.g.obj(thopter).damage), (1, 0)));
+}
+
+// Rules: 601.2c, 108.3
+// Given: player 1 owns Ornithopter and Millstone; player 0 owns Sol Ring and holds Act of
+// Treason and Hurkyl's Recall ("Return all artifacts target player owns to their hand.").
+// When: player 0 takes Ornithopter with Act of Treason, then casts Hurkyl's Recall at player 1.
+// Expect: Ornithopter, which player 0 controls, and Millstone go to player 1's hand; Sol Ring,
+// which player 0 owns, stays.
+#[test]
+fn r108_3_hurkyls_recall_returns_the_artifacts_the_target_player_owns() {
+    let mut t = Board::new(2).fill(5).at(Part::PrecombatMain).battlefield(0, &["Sol Ring"])
+        .battlefield(1, &["Ornithopter", "Millstone"]).hand(0, &["Act of Treason", "Hurkyl's Recall"]).build();
+    let thopter = t.find_in(1, Zone::Battlefield, "Ornithopter");
+    t.mana(0, "{2}{R}").cast(0, "Act of Treason", vec![Tgt::Object(thopter)], mana_pool("{2}{R}")).unwrap();
+    t.resolve();
+    assert_eq!(t.g.controller(thopter), 0);
+    let hand = t.g.players[1].hand.len();
+    t.mana(0, "{1}{U}").cast(0, "Hurkyl's Recall", vec![Tgt::Player(1)], mana_pool("{1}{U}")).unwrap();
+    t.resolve();
+    let names = |p: usize| t.g.battlefield.iter().filter(|o| t.g.controller(**o) == p).map(|o| t.g.obj(*o).chars.name.clone()).collect::<Vec<_>>();
+    cite!(["108.3"]; assert_eq!(t.g.players[1].hand.len(), hand + 2));
+    cite!(["108.3"]; assert_eq!((names(0), names(1)), (vec!["Sol Ring".to_owned()], vec![])));
 }

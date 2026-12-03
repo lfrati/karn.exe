@@ -3293,14 +3293,20 @@ impl Emit {
     /// "All creatures target player controls", "creatures and lands target opponent
     /// controls": the permanents of one target player, who is announced with the other
     /// targets (601.2c) and is "that player" after.
+    /// "Creatures target player controls", "all artifacts target player owns" (Hurkyl's
+    /// Recall): the target player is announced and the set is of that player's permanents.
     fn of_target_controller(&mut self, set: &ObjectSet, support: &Support<'_>, binder: &mut Binder) -> Res<Option<action::Operand>> {
-        let Some(relation) = set.controller.as_ref().filter(|r| !r.negated && !r.past
+        let target = |r: &&ir::Relation| !r.negated && !r.past
             && r.who.quant == Quant::Target(Count::Exactly(Amount::Const(1))) && r.who.chooser.is_none() && r.who.random.is_none()
-            && r.who.set.domain == Domain::Player && r.who.set.controller.is_none() && r.who.set.owner.is_none() && r.who.set.zone.is_none())
-        else { return Ok(None) };
+            && r.who.set.domain == Domain::Player && r.who.set.controller.is_none() && r.who.set.owner.is_none() && r.who.set.zone.is_none();
+        let (relation, owner) = match (set.controller.as_ref().filter(target), set.owner.as_ref().filter(target)) {
+            (Some(relation), None) if set.owner.is_none() => (relation, false),
+            (None, Some(relation)) if set.controller.is_none() => (relation, true),
+            _ => return Ok(None),
+        };
         if set.domain != Domain::Permanent || set.other { return Ok(None); }
         let action::Operand::Reference(slot) = self.operand(&relation.who, support, binder)? else { unreachable!("target player captured") };
-        Ok(Some(action::Operand::All(expr::Set::with_controller(set, expr::Subject::Local(slot), support, &mut binder.scope(support))?)))
+        Ok(Some(action::Operand::All(expr::Set::with_relation(set, expr::Subject::Local(slot), owner, support, &mut binder.scope(support))?)))
     }
 
     fn subject(&mut self, subject: Option<&Subject>, support: &Support<'_>, binder: &mut Binder) -> Res<action::Operand> {
