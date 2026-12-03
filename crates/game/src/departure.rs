@@ -123,13 +123,7 @@ impl Game {
             for (key, r) in self.replacements(source) {
                 let Replacement::Elsewhere { moved, instead, gain, then } = r else { continue };
                 let ctx = Ctx::new(controller, source).with_key(key.clone());
-                let applies = match moved {
-                    Moved::Own => false,
-                    Moved::Dies(what) => dies && what.contains(self, &ctx, &crate::program::expr::NoLocals, Target::Object(object)),
-                    Moved::IntoGraveyard { what, into } => what.iter().any(|what| what.is(self, &ctx, Target::Object(object)))
-                        && into.as_ref().is_none_or(|into| into.is(self, &ctx, Target::Player(owner))),
-                };
-                if !applies { continue; }
+                if !moved.applies(self, &ctx, object, owner, dies) { continue; }
                 let zone = match instead { Instead::Exile => Zone::Exile, Instead::Shuffle => Zone::Library };
                 found.push(redirect(source, key, zone, None, *instead == Instead::Shuffle, gain.map(|n| (controller, n)), then.clone()));
             }

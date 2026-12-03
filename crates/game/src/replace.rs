@@ -184,6 +184,22 @@ pub(crate) enum Moved {
     /// "If a creature an opponent controls would die": put into a graveyard from the
     /// battlefield (700.4).
     Dies(expr::Set),
+    /// "would die or … would be put into an opponent's graveyard": any of these.
+    Either(Vec<Moved>),
+}
+
+impl Moved {
+    /// Does it say this move, of `object`, which its owner's graveyard would receive?
+    /// `dies`: it would be put there from the battlefield.
+    pub(crate) fn applies(&self, game: &Game, ctx: &Ctx, object: ObjId, owner: crate::PlayerId, dies: bool) -> bool {
+        match self {
+            Moved::Own => false,
+            Moved::Dies(what) => dies && what.contains(game, ctx, &expr::NoLocals, Target::Object(object)),
+            Moved::IntoGraveyard { what, into } => what.iter().any(|what| what.is(game, ctx, Target::Object(object)))
+                && into.as_ref().is_none_or(|into| into.is(game, ctx, Target::Player(owner))),
+            Moved::Either(arms) => arms.iter().any(|arm| arm.applies(game, ctx, object, owner, dies)),
+        }
+    }
 }
 
 /// Where it goes instead.
@@ -237,7 +253,10 @@ impl Replacement {
             && let Some(Sentence::Static(rule)) = sentences.first()
             && let ir::Static::Replacement(r) = &**rule
             && r.single_event().is_none() {
-            return Some(unsupported("replacement: alternative event patterns not lowered"));
+            // "If a nontoken creature an opponent owns would die or a creature card not on the
+            // battlefield would be put into an opponent's graveyard, …": one replacement of
+            // either event
+            return Some(elsewhere(a, support).unwrap_or_else(|| unsupported("replacement: alternative event patterns not lowered")));
         }
         if let Some(counters) = as_turned_face_up(a, support) { return Some(counters.map(Replacement::AsTurnedFaceUp)); }
         let arrive_each = |arrivals: &[Arrival], each: Option<&expr::Amount>| arrivals.iter().map(|arrival| Enters::compile(arrival, each, support)).collect::<Res<Vec<_>>>();
@@ -554,18 +573,31 @@ fn elsewhere(a: &Ability, support: &Support<'_>) -> Option<Res<Replacement>> {
         _ => return None,
     };
     let Static::Replacement(r) = statement.as_ref() else { return None };
-    let event = r.single_event()?;
-    if r.next_time || r.this_turn || r.while_.is_some() || event.counted() || event.during.is_some()
-        || event.condition.is_some() || event.cause.is_some() || event.nth_each_turn.is_some() || event.except_nth_in_step.is_some() { return None; }
-    let [who] = event.subjects.as_slice() else { return None };
-    let this = who.quant == Quant::Definite(Ref::This);
-    let one = who.quant == Quant::Indefinite(ir::Count::Exactly(Amount::Const(1))) && who.chooser.is_none() && who.random.is_none();
-    if !this && !one { return None; }
-    // "would be put into a graveyard from anywhere", "would die"
-    let dies = match event.actions.as_slice() {
-        [EventAction::PutIntoGraveyard { from: None, .. }] => false,
-        [EventAction::Deed(deed)] if deed.verb == ir::Verb::Die && !deed.passive && deed.args.is_empty() => true,
-        _ => return None,
+    if r.next_time || r.this_turn || r.while_.is_some() { return None; }
+    // each event it replaces, "or" another ("would die or … would be put into a graveyard")
+    if r.event.items.len() > 1 && r.event.conj != ir::action::Conj::Or { return None; }
+    let mut arms = Vec::new();
+    for event in &r.event.items {
+        if event.counted() || event.during.is_some() || event.condition.is_some() || event.cause.is_some()
+            || event.nth_each_turn.is_some() || event.except_nth_in_step.is_some() { return None; }
+        let [who] = event.subjects.as_slice() else { return None };
+        let this = who.quant == Quant::Definite(Ref::This);
+        let one = who.quant == Quant::Indefinite(ir::Count::Exactly(Amount::Const(1))) && who.chooser.is_none() && who.random.is_none();
+        if !this && !one { return None; }
+        // "would be put into a graveyard from anywhere", "would die"
+        let dies = match event.actions.as_slice() {
+            [EventAction::PutIntoGraveyard { from: None, .. }] => false,
+            [EventAction::Deed(deed)] if deed.verb == ir::Verb::Die && !deed.passive && deed.args.is_empty() => true,
+            _ => return None,
+        };
+        arms.push((event, who, this, dies));
+    }
+    // its own, of one event only
+    let this = match arms.as_slice() {
+        [(_, _, this, _)] => *this,
+        [] => return None,
+        _ if arms.iter().any(|(_, _, this, _)| *this) => return None,
+        _ => false,
     };
     let refused = |why: &str| Some(unsupported(format!("zone-destination replacement: {why}")));
     // "When you do, create a 2/2 green Wolf creature token.": a reflexive triggered ability
@@ -577,7 +609,10 @@ fn elsewhere(a: &Ability, support: &Support<'_>) -> Option<Res<Replacement>> {
         },
         _ => return refused("a further sentence after it"),
     };
-    let it = |s: &Selector| s.quant == Quant::Definite(Ref::Anaphor(Anaphor::It)) && s.set == ObjectSet::of(Domain::Object) && s.chooser.is_none() && s.random.is_none();
+    // "exile it", "exile that card"
+    let it = |s: &Selector| s.chooser.is_none() && s.random.is_none()
+        && (s.quant == Quant::Definite(Ref::Anaphor(Anaphor::It)) && s.set == ObjectSet::of(Domain::Object)
+            || s.quant == Quant::Definite(Ref::Anaphor(Anaphor::That)) && s.set == ObjectSet::of(Domain::Card));
     let Substitute::Body(body) = &r.with else { return refused("what it does instead") };
     let Clause { subject: None, may: false, also: false, first, rest } = &body.first else { return refused("what it does instead") };
     if first.may || !body.rest.iter().all(|(_, c)| matches!(c, Clause { may: false, also: false, rest, .. } if rest.is_empty())) || body.rest.len() > 1 {
@@ -600,8 +635,8 @@ fn elsewhere(a: &Ability, support: &Support<'_>) -> Option<Res<Replacement>> {
             if *you == Selector::you() && mods.is_empty() && r.instead_first && instead == Instead::Exile => Some(*n),
         _ => return refused("what else it does instead"),
     };
-    if this && (dies || instead != Instead::Shuffle) { return refused("its own death or exile (the library form is DeathToLibrary)"); }
-    let moved = (|| Ok(match (this, dies, event.actions.as_slice()) {
+    if this && (arms[0].3 || instead != Instead::Shuffle) { return refused("its own death or exile (the library form is DeathToLibrary)"); }
+    let arm = |&(event, who, this, dies): &(&ir::EventPattern, &Selector, bool, bool)| -> Res<Moved> { Ok(match (this, dies, event.actions.as_slice()) {
         (true, _, _) => Moved::Own,
         (false, true, _) => Moved::Dies(expr::Set::compile(&who.set, support, &mut linked(support))?),
         (false, false, [EventAction::PutIntoGraveyard { into, .. }]) => {
@@ -618,7 +653,11 @@ fn elsewhere(a: &Ability, support: &Support<'_>) -> Option<Res<Replacement>> {
             }
         }
         _ => unreachable!("the event was matched above"),
-    }))();
+    }) };
+    let moved = match arms.as_slice() {
+        [one] => arm(one),
+        _ => arms.iter().map(arm).collect::<Res<Vec<_>>>().map(Moved::Either),
+    };
     Some(moved.map(|moved| Replacement::Elsewhere { moved, instead, gain, then }))
 }
 

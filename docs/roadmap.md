@@ -234,6 +234,11 @@ done: "whenever the Ring tempts you" and "chooses a creature as your Ring-bearer
 (Nazgûl, Sméagol, Helpful Guide, Sauron, the Dark Lord); The Ring Goes South, Ringsight and
 Scroll of Isildur stay refused for their other parts.
 
+One replacement of either of two events (614.1a): "If a nontoken creature an opponent owns would
+die or a creature card not on the battlefield would be put into an opponent's graveyard, exile
+that card instead" replaces a move to a graveyard that either arm describes, a card's zone
+("not on the battlefield") read as a description: Anafenza, the Foremost.
+
 #### Lane 2: deck closers (worktree `closers`)
 
 Mechanisms in the program and binding owner (`crates/game/src/program.rs` and `program/`),

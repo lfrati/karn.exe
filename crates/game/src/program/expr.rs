@@ -563,6 +563,8 @@ pub(crate) enum Atom {
     Paired,
     /// A player's Ring-bearer, under that player's control (701.54e).
     RingBearer,
+    /// In one of these zones, whoever's (400.1): "a creature card not on the battlefield".
+    InZone(Vec<Zone>),
     Commander,
     /// A face-down permanent (708.2), or what was one as it last existed.
     FaceDown,
@@ -650,6 +652,7 @@ impl Filter {
             Filter::Atom(Atom::Paired) => Reads::NONE,
             // a designation the Ring tempting a player gave it (701.54a)
             Filter::Atom(Atom::RingBearer) => Reads::HISTORY,
+            Filter::Atom(Atom::InZone(_)) => Reads::NONE,
             Filter::Atom(Atom::EnteredThisTurn | Atom::LostLifeThisTurn | Atom::DealtDamageBy(_) | Atom::TappedFor { .. } | Atom::Damage { .. } | Atom::FoughtThisTurn { .. }) => Reads::HISTORY,
             // an event pattern describes its objects as they were: it may read anything
             Filter::Atom(Atom::HappenedTo(_)) => Reads::ALL,
@@ -732,6 +735,15 @@ impl Filter {
                 ir::Atom::Status(Status::Saddled) => Atom::Saddled,
                 ir::Atom::Status(Status::Paired) => Atom::Paired,
                 ir::Atom::Status(Status::RingBearer) => Atom::RingBearer,
+                ir::Atom::InZone(ir::ZoneSpec { zones, owner: None, slice: None }) => Atom::InZone(zones.items.iter().map(|z| Ok(match z {
+                    ir::Zone::Battlefield => Zone::Battlefield,
+                    ir::Zone::Graveyard => Zone::Graveyard,
+                    ir::Zone::Library => Zone::Library,
+                    ir::Zone::Hand => Zone::Hand,
+                    ir::Zone::Exile => Zone::Exile,
+                    ir::Zone::Stack => Zone::Stack,
+                    other => return unsupported(format!("description: in the zone {}", name(other))),
+                })).collect::<Res<Vec<_>>>()?),
                 ir::Atom::Status(Status::Suspended) => Atom::Suspended,
                 ir::Atom::Status(Status::Commander) => Atom::Commander,
                 ir::Atom::Status(Status::FaceDown) => Atom::FaceDown,
@@ -1114,6 +1126,7 @@ impl Atom {
             Atom::Saddled => "saddled".into(),
             Atom::Paired => "paired".into(),
             Atom::RingBearer => "a Ring-bearer".into(),
+            Atom::InZone(zones) => format!("in {}", zones.iter().map(|z| format!("{z:?}").to_lowercase()).collect::<Vec<_>>().join(" or ")),
             Atom::PreparedSpell => "a prepare spell".into(),
             Atom::Commander => "a commander".into(),
             Atom::Suspended => "suspended".into(),
@@ -1255,6 +1268,7 @@ impl Atom {
             // only a creature on the battlefield is paired (702.95b, e)
             Atom::Paired => game.partner(o.id).is_some(),
             Atom::RingBearer => game.is_ring_bearer(o.id),
+            Atom::InZone(zones) => zones.contains(&o.zone),
             // a face-down spell or permanent, or one as it last existed there (708.2); what an
             // event turned face up or one that entered this turn, as the event happened (708.8,
             // 608.2i)
@@ -2418,7 +2432,7 @@ impl Number {
                 Filter::Atom(Atom::HappenedTo(_)) => true,
                 Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::InManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)
                     | Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored
-                    | Atom::Opponent | Atom::MostLife { .. } | Atom::Keyword(_) | Atom::Tapped(_) | Atom::Token | Atom::PutWithSource | Atom::Saddled | Atom::Paired | Atom::RingBearer | Atom::Commander | Atom::Suspended | Atom::FaceDown
+                    | Atom::Opponent | Atom::MostLife { .. } | Atom::Keyword(_) | Atom::Tapped(_) | Atom::Token | Atom::PutWithSource | Atom::Saddled | Atom::Paired | Atom::RingBearer | Atom::InZone(_) | Atom::Commander | Atom::Suspended | Atom::FaceDown
                     | Atom::Combat(_) | Atom::Blocking(_) | Atom::Attached(_) | Atom::Ability { .. } | Atom::Chosen(_) | Atom::SameName(_) | Atom::SharesCreatureType(_) | Atom::SharesColor(_)
                     | Atom::TargetCount(_) | Atom::Named(_) | Atom::EnteredThisTurn | Atom::LostLifeThisTurn | Atom::DealtDamageBy(_) | Atom::TappedFor { .. } | Atom::Damage { .. } | Atom::FoughtThisTurn { .. } | Atom::Counters { .. } | Atom::Level { .. } | Atom::Entered(_) | Atom::InSubjects(_) | Atom::DamagedThisWay { .. } | Atom::PutThere { .. }) => false,
             }

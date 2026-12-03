@@ -55,6 +55,7 @@ impl Filter {
                 Atom::Commander => recipient(P::COMMANDER),
                 // a player's designation of it, kept by that player (701.54a)
                 Atom::RingBearer => I::UNKNOWN,
+                Atom::InZone(_) => recipient(P::ZONE),
                 // the stat of an object the question names, not the recipient's alone
                 Atom::Compared { .. } => I::UNKNOWN,
                 // the face selects the definition (708.2a); only a spell or permanent, or one as it last was there
