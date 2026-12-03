@@ -101,9 +101,11 @@ impl Quantity {
         })
     }
 
-    fn is(&self, game: &Game, ctx: &Ctx, locals: &dyn Locals, count: usize) -> bool {
+    fn is(&self, game: &Game, ctx: &Ctx, locals: &dyn Locals, count: usize) -> bool { self.is_total(game, ctx, locals, count as i64) }
+
+    /// Of a sum that may be negative: a total power (208.1).
+    fn is_total(&self, game: &Game, ctx: &Ctx, locals: &dyn Locals, count: i64) -> bool {
         let n = |a: &expr::Number| a.evaluate(game, ctx, locals);
-        let count = count as i64;
         match self {
             Quantity::None => count == 0,
             Quantity::AtLeast(a) => count >= n(a),
@@ -329,7 +331,9 @@ enum Asks {
     Departed { under: Option<Players>, count: Quantity, negated: bool },
     /// "if you attacked with two or more creatures this turn": the creatures these players
     /// declared as attackers this turn that `those` describes, as each was or last was.
-    AttackedWith { players: Players, those: expr::Set, count: Quantity, negated: bool },
+    /// "if you attacked with three or more creatures this turn"; `combat`: of this combat
+    /// only; `total`: "with total power 6 or greater", of their power as they attacked.
+    AttackedWith { players: Players, those: expr::Set, count: Quantity, combat: bool, total: Option<Quantity>, negated: bool },
     LifeLost { players: Players, count: Quantity, negated: bool },
     /// "if you've been attacked this step": creatures were declared as attacking that player
     /// in this step (508.3b).
@@ -850,7 +854,43 @@ impl Asks {
                     return unsupported("attack history: qualified attack");
                 }
                 Asks::AttackedWith { players: Players::compile(player, support, &mut *bind)?, those: expr::Set::compile(&with.set, support, &mut *bind)?,
-                    count: Quantity::compile(&with.quant, support, bind)?, negated: *negated }
+                    count: Quantity::compile(&with.quant, support, bind)?, combat: false, total: None, negated: *negated }
+            }
+            // "if you attacked with creatures with total power 6 or greater this combat" (pack
+            // tactics): the creatures declared as attackers this combat, with their power as
+            // they attacked; what becomes of them after doesn't matter (508.1; rulings of
+            // 2021-07-23 on pack tactics). A creature put onto the battlefield attacking was
+            // never declared (508.4).
+            ir::Condition::Happened { pattern, window: Some(ir::condition::Window::ThisCombat), times: None, negated, .. }
+                if matches!(pattern.actions.as_slice(), [ir::EventAction::Attacks { alone: false, defender, with: Some(_) }] if defender.is_empty()) => {
+                let [player] = pattern.subjects.as_slice() else { return unsupported("attack history: one attacking player required"); };
+                let [ir::EventAction::Attacks { with: Some(with), .. }] = pattern.actions.as_slice() else { unreachable!() };
+                if player.set.domain != ir::Domain::Player || pattern.counted() || pattern.during.is_some() || pattern.condition.is_some() || pattern.cause.is_some()
+                    || with.chooser.is_some() || with.random.is_some() {
+                    return unsupported("attack history: qualified attack");
+                }
+                let mut set = with.set.clone();
+                let mut total = None;
+                if let ir::Filter::All(items) = &mut set.filter {
+                    let mut kept = Vec::new();
+                    for item in std::mem::take(items) {
+                        match item {
+                            ir::Filter::Atom(ir::Atom::Total { stat: ir::selector::Stat::Power, cmp, value }) if total.is_none() => {
+                                let n = expr::Number::compile(&value, support, &mut *bind)?;
+                                total = Some(match cmp {
+                                    ir::Cmp::Ge => Quantity::AtLeast(n),
+                                    ir::Cmp::Le => Quantity::AtMost(n),
+                                    ir::Cmp::Eq => Quantity::Exactly(n),
+                                    _ => return unsupported("attack history: a strict total"),
+                                });
+                            }
+                            other => kept.push(other),
+                        }
+                    }
+                    *items = kept;
+                }
+                Asks::AttackedWith { players: Players::compile(player, support, &mut *bind)?, those: expr::Set::compile(&set, support, &mut *bind)?,
+                    count: Quantity::compile(&with.quant, support, bind)?, combat: true, total, negated: *negated }
             }
             ir::Condition::Happened { pattern, window: Some(ir::condition::Window::ThisTurn), times: None, negated, .. }
                 if matches!(pattern.actions.as_slice(), [ir::EventAction::LosesLife { .. }]) => {
@@ -1116,10 +1156,12 @@ impl Asks {
                 let test = |player| count.is(game, ctx, locals, game.departed_this_turn(player));
                 under.as_ref().map_or_else(|| test(None), |who| who.hold(who.players(game,ctx,locals).into_iter().map(|p| test(Some(p))))) != *negated
             }
-            Asks::AttackedWith { players, those, count, negated } => players.hold(players.players(game, ctx, locals).into_iter().map(|p| {
-                let with = game.declared_attackers().iter().filter(|(who, o, seen)| *who == p
-                    && those.contains(game, &Ctx { was: Some(*o), then: Some((*o, seen)), ..ctx.clone() }, locals, Target::Object(*o))).count();
-                count.is(game, ctx, locals, with)
+            Asks::AttackedWith { players, those, count, combat, total, negated } => players.hold(players.players(game, ctx, locals).into_iter().map(|p| {
+                let declared = if *combat { game.combat.attacked_as.as_slice() } else { game.declared_attackers() };
+                let with: Vec<_> = declared.iter().filter(|(who, o, seen)| *who == p
+                    && those.contains(game, &Ctx { was: Some(*o), then: Some((*o, seen)), ..ctx.clone() }, locals, Target::Object(*o))).collect();
+                let power: i64 = with.iter().map(|(_, _, seen)| i64::from(seen.pt.map_or(0, |(power, _)| power))).sum();
+                count.is(game, ctx, locals, with.len()) && total.as_ref().is_none_or(|total| total.is_total(game, ctx, locals, power))
             })) != *negated,
             Asks::AttackedThisStep { players, negated } => players.hold(players.players(game, ctx, locals).into_iter()
                 .map(|p| game.attacked_this_step(p))) != *negated,
@@ -1201,7 +1243,7 @@ impl Asks {
             Asks::Entered { under, count, .. } | Asks::Departed { under, count, .. } => { if let Some(players) = under { players.scalars(out); } count.scalars(out); },
             Asks::LifeLost { players, count, .. } => { players.scalars(out); count.scalars(out); },
             Asks::AttackedThisStep { players, .. } => players.scalars(out),
-            Asks::AttackedWith { players, those, count, .. } => { players.scalars(out); out.extend(those.scalars()); count.scalars(out); },
+            Asks::AttackedWith { players, those, count, total, .. } => { players.scalars(out); out.extend(those.scalars()); count.scalars(out); if let Some(total) = total { total.scalars(out); } },
             Asks::Happened { times, .. } => times.scalars(out),
             Asks::CastFor { what, .. } => what.scalars(out),
             Asks::ManaSpent { spell, test, .. } => {

@@ -41,6 +41,10 @@ pub struct Combat {
     /// The creatures declared as attackers (508.1), whatever has since become of them or
     /// entered attacking (506.5, 508.3a, 508.4): what attack-count triggers count.
     pub(crate) declared_attackers: Vec<ObjId>,
+    /// Each creature declared as an attacker this combat, the player who declared it, and
+    /// what it was as it attacked (508.1): "if you attacked with creatures with total power 6
+    /// or greater this combat" reads their power then, whatever became of them.
+    pub(crate) attacked_as: Vec<(PlayerId, ObjId, crate::layers::Seen)>,
     /// The attacking creatures removed from combat, and what each was attacking then (508.5).
     pub(crate) removed: Vec<(ObjId, Target)>,
     /// The blocks (blocker, attacker) a creature was in as it left the battlefield: what an
@@ -386,6 +390,9 @@ impl Game {
         self.combat.declared = !attacks.is_empty();
         self.combat.attackers = attacks.clone();
         self.combat.declared_attackers = attacks.iter().map(|(a, _)| *a).collect();
+        // as they attack: attacking, with what applies to attacking creatures (508.1)
+        let active = self.active;
+        self.combat.attacked_as = attacks.iter().map(|(a, _)| (active, *a, self.seen(*a, None))).collect();
         // the creatures attack at once: one event, of each of them (508.1, 603.2c)
         let from = self.log.end();
         for (attacker, target) in attacks {
@@ -780,7 +787,7 @@ pub fn status(game: &Game, o: ObjId, status: ir::Status) -> Option<bool> {
 impl crate::retention::Trace for Combat {
     fn trace(&self, visit: &mut dyn FnMut(ObjId)) {
         let Self { attackers, blockers, blocking, blocked, assigned, to_divide, assigning,
-            declared: _, blockers_declared: _, to_block: _, damage_steps: _, first_strikers: _, declared_attackers, removed, departed_blocks, departed_in_combat } = self;
+            declared: _, blockers_declared: _, to_block: _, damage_steps: _, first_strikers: _, declared_attackers, attacked_as, removed, departed_blocks, departed_in_combat } = self;
         for (attacker, target) in attackers.iter().chain(removed) { attacker.trace(visit); target.trace(visit); }
         for (blocker, attacker) in blockers.iter().chain(departed_blocks) { blocker.trace(visit); attacker.trace(visit); }
         blocking.trace(visit);
@@ -789,6 +796,7 @@ impl crate::retention::Trace for Combat {
         to_divide.trace(visit);
         assigning.trace(visit);
         declared_attackers.trace(visit);
+        for (_, attacker, _) in attacked_as { attacker.trace(visit); }
         for (departed, _) in departed_in_combat { departed.trace(visit); }
         // first_strikers is only an identity-membership query when the next damage
         // step begins; a creature that left combat contributes no payload root.
