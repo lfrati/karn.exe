@@ -1337,6 +1337,19 @@ fn their(e: &mut Emit, clause: &Clause, support: &Support<'_>, binder: &mut Bind
     e.operand(&they, support, binder)
 }
 
+/// "Search your library for a basic land card or a Gate card", "an instant card or a card
+/// with flash": one card of either description, as one description whose filter is either
+/// one's. None where the descriptions differ in more than what each card is.
+fn either_description(what: &ir::Objects) -> Option<Selector> {
+    let [first, rest @ ..] = what.items.as_slice() else { return None };
+    if what.conj != ir::Conj::Or || rest.is_empty() { return None; }
+    let plain = |s: &Selector| ObjectSet { filter: ir::Filter::any_object(), ..s.set.clone() };
+    if !what.items.iter().all(|s| s.quant == first.quant && s.chooser.is_none() && s.random.is_none() && plain(s) == plain(first)) { return None; }
+    let mut either = first.clone();
+    either.set.filter = ir::Filter::Any(what.items.iter().map(|s| s.set.filter.clone()).collect());
+    Some(either)
+}
+
 /// "Their hand and graveyard": the cards in each of those zones, one zone at a time.
 fn zone_by_zone(what: &ir::Objects) -> ir::Objects {
     let mut out = ir::Objects { items: Vec::new(), ..what.clone() };
@@ -5920,7 +5933,13 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 }
             };
             if binder.searched.is_some() { return unsupported("search: combined searches before one shuffle (701.23h)"); }
-            let [selector] = what.items.as_slice() else { return unsupported("search: several separate descriptions"); };
+            // "a basic land card or a Gate card": one card that is either (701.23a)
+            let either = either_description(what);
+            let selector = match (what.items.as_slice(), &either) {
+                ([selector], _) => selector,
+                (_, Some(either)) => either,
+                _ => return unsupported("search: several separate descriptions"),
+            };
             let and_or = zone.zones.conj == ir::Conj::AndOr && zones.len() > 1 && zones.contains(&Zone::Library);
             let library_only = zones == [Zone::Library];
             let mut action = search::Action::compile(selector, zones, support, &mut binder.scope(support))?;
