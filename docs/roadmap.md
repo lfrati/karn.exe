@@ -115,6 +115,11 @@ subagents, take Lane 1 yourself.
 
 ### This round
 
+Closed on 2026-12-03. The builders have stopped; the outstanding lane changes and review
+commits are integrated, and the lane worktrees are retired. The notes below record this
+round's mechanisms and remaining limits. Final coverage counts are in the README; choose
+another round's targets from a fresh blocker report.
+
 The numbers are from the blocker report at `6ca6da8` (round-start, 2026-11-24). They estimate
 what a target unlocks. A card can show a second blocker once the first is gone.
 

@@ -19,18 +19,18 @@ rejected with a reason.
 ## Where it stands
 
 <!-- implementation-progress:start -->
-<!-- Measurement inputs: ee021747970702cd7709c332b2ad4d3f62221ac1b24476fa4034d0c002b01e33 -->
-Snapshot: 2026-11-24. Card corpus dated 2026-10-11; deck roster dated 2026-10-08.
+<!-- Measurement inputs: f4060705ebdbc7a7167b7684c01b63561214215671cb38c7f4c661368c02f112 -->
+Snapshot: 2026-12-03. Card corpus dated 2026-10-11; deck roster dated 2026-10-08.
 
 | Goal | Measure | Count |
 | --- | --- | ---: |
 | Read every card | Cards in the pinned corpus | 32,018 |
-| | Cards the grammar reads, every face | 30,092 |
-| Run most of Magic | Cards the engine runs, every face | 20,070 |
+| | Cards the grammar reads, every face | 30,279 |
+| Run most of Magic | Cards the engine runs, every face | 22,772 |
 | | Published decks in the roster | 2,012 |
-| | Decks whose main deck is read in full | 1,485 |
-| | Decks whose main deck runs in full | 140 |
-| | Decks that run in full with their sideboard | 40 |
+| | Decks whose main deck is read in full | 1,660 |
+| | Decks whose main deck runs in full | 444 |
+| | Decks that run in full with their sideboard | 182 |
 
 Commander corpus (dated 2026-11-22): **3 authored lists**,
 **0 read in full**, **0 compiled in full**, including
@@ -135,7 +135,7 @@ Rules, Oracle text, rulings and the published deck lists are checked into
 ## Testing
 
 <!-- testing-inventory:start -->
-Repository inventory: **4,073 rule-cited tests**,
+Repository inventory: **5,719 rule-cited tests**,
 **58 active MGN scenarios or game prefixes**, and
 **3 complete MGN game recordings**. These are counts of tests
 and recordings, not current test results or a measure of coverage.
