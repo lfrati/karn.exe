@@ -81,7 +81,7 @@ fn r615_1_your_own_sources_too_and_only_this_turn() {
 // Expect: both refused: the Bears aren't white, and the Lions are already tapped.
 #[test]
 fn r702_34a_flashback_taps_only_an_untapped_white_creature() {
-    let mut t = Board::new(2).fill(5).at(Part::PrecombatMain).graveyard(0, &["Prismatic Strands"]).battlefield(0, &["Grizzly Bears"]).tapped(0, &["Savannah Lions"]).build();
+    let t = Board::new(2).fill(5).at(Part::PrecombatMain).graveyard(0, &["Prismatic Strands"]).battlefield(0, &["Grizzly Bears"]).tapped(0, &["Savannah Lions"]).build();
     let (bears, lions, card) = (t.find_in_battlefield("Grizzly Bears"), t.find_in_battlefield("Savannah Lions"), t.find_in(0, Zone::Graveyard, "Prismatic Strands"));
     let tried = |creature: ObjId| t.g.clone().act(0, Move::CastVia(game::announcement::CastRoute::Flashback, Box::new(Move::WithCosts(vec![vec![creature]], Box::new(Move::Cast { card, targets: vec![] })))));
     cite!(["702.34a", "118.3"]; case: "the Bears"; refused("Grizzly Bears is not what that cost asks for"): tried(bears));
