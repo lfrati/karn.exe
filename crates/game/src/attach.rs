@@ -107,6 +107,27 @@ impl Game {
         })
     }
 
+    /// What `source` is attached to in the supplied world: the frozen one where a layer pass
+    /// asks, else as it is now; of one that has left the battlefield, as it last existed there
+    /// ("if that Equipment was attached to a creature", 608.2h).
+    pub(crate) fn attached_edge(&self, ctx: &Ctx<'_>, source: ObjId) -> Option<Target> {
+        if self.obj(source).zone == Zone::Gone { return self.attached_to(source); }
+        if !ctx.on_battlefield(self, source) { return None; }
+        match ctx.view.and_then(crate::layers::Working::attachments) {
+            Some(edges) => edges.iter().find(|(id, _)| *id == source).map(|(_, to)| *to),
+            None => self.attached_to(source),
+        }
+    }
+
+    /// The permanents attached to `recipient` in the supplied world (301.5a, 303.4b).
+    pub(crate) fn attached_ids(&self, ctx: &Ctx<'_>, recipient: ObjId) -> Vec<ObjId> {
+        let to = Some(Target::Object(recipient));
+        match ctx.view.and_then(crate::layers::Working::attachments) {
+            Some(edges) => edges.iter().filter(|(_, edge)| Some(*edge) == to).map(|(id, _)| *id).collect(),
+            None => ctx.permanents(self).iter().copied().filter(|id| self.obj(*id).attached_to == to).collect(),
+        }
+    }
+
     pub(crate) fn inverse_attachments(&self, ctx: &Ctx<'_>, recipient: ObjId) -> [bool; 2] {
         use ir::selector::Attachment::{Equipped, Enchanted};
         [self.has_attachment(ctx, Target::Object(recipient), Equipped),

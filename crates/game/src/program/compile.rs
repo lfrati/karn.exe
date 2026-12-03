@@ -1337,6 +1337,23 @@ fn their(e: &mut Emit, clause: &Clause, support: &Support<'_>, binder: &mut Bind
     e.operand(&they, support, binder)
 }
 
+/// "If enchanted Equipment is attached to a creature", "if that Equipment was attached to a
+/// creature": asked of what a permanent is attached to.
+fn attached_condition(c: &ir::Condition) -> bool {
+    fn attached(f: &ir::Filter) -> bool {
+        match f {
+            ir::Filter::Atom(atom) => matches!(atom, ir::Atom::AttachedTo(_)),
+            ir::Filter::Not(inner) => attached(inner),
+            ir::Filter::All(parts) | ir::Filter::Any(parts) => parts.iter().any(attached),
+        }
+    }
+    match c {
+        ir::Condition::Is { pred: ir::Predicate::Adjective(f) | ir::Predicate::Has(f), .. } => attached(f),
+        ir::Condition::Was(before) => attached_condition(before),
+        _ => false,
+    }
+}
+
 /// "Search your library for a basic land card or a Gate card", "an instant card or a card
 /// with flash": one card of either description, as one description whose filter is either
 /// one's. None where the descriptions differ in more than what each card is.
@@ -4375,6 +4392,11 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                         return unsupported("counter outcome: no matching earlier counter producer");
                     };
                     condition::Condition::present(*slot)
+                } else if attached_condition(c) {
+                    // "If that Equipment was attached to a creature, Unforge deals 2 damage to
+                    // that creature": "that creature" is what it was attached to, which no
+                    // reference binds yet
+                    return unsupported("condition: of what a permanent is attached to, which the text then names");
                 } else { condition::Condition::compile(c, support, &mut binder.scope(support))? };
                 let outcomes = if target_scope { condition.announced_outcomes() } else { (crate::announcement::ANY, crate::announcement::ANY) };
                 // a spell is cast for one alternative cost at most (118.9a): the targets its

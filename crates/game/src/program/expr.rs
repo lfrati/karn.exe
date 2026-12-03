@@ -574,6 +574,9 @@ pub(crate) enum Atom {
     Blocking(Subject),
     /// Inverse unqualified attachment relation (301.5a, 303.4b).
     Attached(ir::selector::Attachment),
+    /// "attached to creatures", "attached to that creature": what it is attached to is what
+    /// the description says (301.5a, 303.4b).
+    AttachedTo(Box<Filter>),
     Stat { stat: Stat, cmp: Cmp, value: Number },
     /// "with greater power": `stat` compared with that of the object the question names
     /// ([`Ctx::compared`]).
@@ -662,6 +665,8 @@ impl Filter {
             Filter::Atom(Atom::Targets(sets)) => Reads::each(sets, Set::reads),
             Filter::Atom(Atom::In(set) | Atom::SourceIn(set)) => set.reads(),
             Filter::Atom(Atom::Is(_)) => Reads::NONE,
+            // what it is attached to, described: a relation between identities, as above
+            Filter::Atom(Atom::AttachedTo(to)) => to.reads(),
             Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::InManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)
                 | Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored
                 | Atom::Opponent | Atom::MostLife { .. } | Atom::Token | Atom::Commander | Atom::FaceDown | Atom::Combat(_) | Atom::Blocking(_) | Atom::Attached(_) | Atom::Ability { .. } | Atom::TargetCount(_)
@@ -918,6 +923,13 @@ impl Filter {
                     _ => return unsupported("description: among some number of a set"),
                 },
                 ir::Atom::Source(of) => Atom::SourceIn(Box::new(Set::compile(of, support, bind)?)),
+                // "permanents attached to creatures", "Equipment attached to that creature":
+                // of what it is attached to, that it is one the text names or describes
+                ir::Atom::AttachedTo(of) if of.chooser.is_none() && of.random.is_none() => Atom::AttachedTo(Box::new(match &of.quant {
+                    Quant::Definite(_) => Filter::Atom(Atom::Is(Subject::comparison(of, bind)?)),
+                    Quant::All | Quant::Indefinite(Count::Exactly(ir::Amount::Const(1))) => Filter::Atom(Atom::In(Box::new(Set::compile(&of.set, support, bind)?))),
+                    _ => return unsupported("description: attached to some number of a set"),
+                })),
                 other => return unsupported(format!("description: {}", name(other))),
             }),
         })
@@ -1092,6 +1104,7 @@ impl Filter {
             Filter::Atom(Atom::Targets(sets)) => sets.iter().for_each(|set| set.collect(out)),
             Filter::Atom(Atom::In(set) | Atom::SourceIn(set)) => set.collect(out),
             Filter::Atom(Atom::Is(subject)) => subject.scalars(out),
+            Filter::Atom(Atom::AttachedTo(to)) => to.scalars(out),
             Filter::Atom(_) => {}
         }
     }
@@ -1183,6 +1196,19 @@ impl Atom {
             };
         }
         if let Atom::Attached(kind) = self { return game.has_attachment(ctx, t, *kind); }
+        if let Atom::AttachedTo(to) = self {
+            let Target::Object(o) = t else { return false };
+            // "Equipment attached to that creature" of one that has left the battlefield: what
+            // was attached to it as it last existed there (608.2h; the Corrosive Ooze ruling)
+            if let Filter::Atom(Atom::Is(of)) = &**to {
+                let edge = game.attached_edge(ctx, o);
+                return of.evaluate(game, ctx, locals).into_iter().any(|named| match named {
+                    Target::Object(x) if game.obj(x).zone == Zone::Gone => game.obj(x).last_attached.contains(&o),
+                    named => edge == Some(named),
+                });
+            }
+            return game.attached_edge(ctx, o).is_some_and(|edge| to.matches(game, ctx, locals, edge));
+        }
         if let Atom::Is(of) = self { return of.evaluate(game, ctx, locals).contains(&t); }
         if let Atom::In(set) = self { return set.contains(game, ctx, locals, t); }
         if let Atom::SourceIn(set) = self {
@@ -1286,7 +1312,7 @@ impl Atom {
             Atom::EnteredThisTurn => o.zone == Zone::Battlefield && o.entered != 0 && o.entered == game.turn,
             Atom::Counters { kind, min, max } => (u64::from(*min)..=u64::from(*max)).contains(&crate::select::counters_on(game, o.id, kind.as_ref())),
             Atom::Level { min, max } => (*min..=*max).contains(&o.level.unwrap_or(1)),
-            Atom::Attached(_) | Atom::Is(_) | Atom::In(_) | Atom::SourceIn(_) => unreachable!("tested before object lookup"),
+            Atom::Attached(_) | Atom::AttachedTo(_) | Atom::Is(_) | Atom::In(_) | Atom::SourceIn(_) => unreachable!("tested before object lookup"),
             Atom::Combat(s) => crate::combat::status(game, o.id, *s).unwrap_or(false),
             Atom::Blocking(attacker) => attacker.objects(game, ctx, locals).any(|attacker| game.combat.blocks(o.id, attacker)),
             Atom::Compared { stat, cmp } => {
@@ -2429,6 +2455,7 @@ impl Number {
                 Filter::Atom(Atom::Targets(sets)) => sets.iter().any(set),
                 Filter::Atom(Atom::In(s) | Atom::SourceIn(s)) => set(s),
                 Filter::Atom(Atom::Is(_)) => false,
+                Filter::Atom(Atom::AttachedTo(to)) => filter(to),
                 Filter::Atom(Atom::HappenedTo(_)) => true,
                 Filter::Atom(Atom::Type(_) | Atom::PermanentType | Atom::HasAdventure | Atom::PreparedSpell | Atom::BasicLandType | Atom::ManaCost(_) | Atom::InManaCost(_) | Atom::Subtype(_) | Atom::Supertype(_)
                     | Atom::Color(_) | Atom::Colorless | Atom::Multicolored | Atom::Monocolored

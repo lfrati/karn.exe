@@ -60,6 +60,9 @@ impl Filter {
                 Atom::Compared { .. } => I::UNKNOWN,
                 // the face selects the definition (708.2a); only a spell or permanent, or one as it last was there
                 Atom::FaceDown => recipient(P::IDENTITY | P::CATALOG | P::ZONE),
+                // the recipient's attachment, and what the description reads of the object or
+                // player it is attached to
+                Atom::AttachedTo(_) => I::UNKNOWN,
                 Atom::Attached(_) => recipient(P::IDENTITY | P::ZONE) | I::at(D::Objects, P::COLLECTIONS | P::IDENTITY | P::ZONE | P::ATTACHMENT | P::TYPES),
                 Atom::Combat(_) => recipient(P::COMBAT),
                 Atom::Blocking(attacker) => recipient(P::COMBAT) | attacker.inputs() | I::at(D::Objects, P::COMBAT | P::IDENTITY),

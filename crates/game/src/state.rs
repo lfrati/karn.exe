@@ -173,6 +173,9 @@ pub struct Object {
     pub(crate) last: Option<crate::layers::Seen>,
     /// Inverse attachment facts of this incarnation at departure (301.5a, 303.4b, 608.2h).
     pub(crate) last_attachments: [bool; 2],
+    /// The permanents attached to this incarnation as it departed: what "Equipment attached to
+    /// that creature" names of one that has left (301.5a, 608.2h; the Corrosive Ooze ruling).
+    pub(crate) last_attached: Vec<ObjId>,
     /// Of a spell: its flashback or harmonize cost was paid, so it is exiled instead of being
     /// put anywhere else when it leaves the stack (702.34a, 702.180a).
     pub(crate) flashback: Option<(crate::functions::Scope, Zone)>,
@@ -1384,6 +1387,7 @@ impl Game {
             bound: Bound::default(),
             last: None,
             last_attachments: [false; 2],
+            last_attached: Vec::new(),
             flashback: None,
             harmonized: None,
             cast_rider: None,
@@ -1795,9 +1799,11 @@ impl Game {
         // changes to spells and cards. This snapshot belongs to the old identity only.
         if self.obj(id).zone != Zone::Gone {
             let last = self.seen(id, None);
-            let attachments = self.inverse_attachments(&crate::select::Ctx::new(controller, id), id);
+            let ctx = crate::select::Ctx::new(controller, id);
+            let (attachments, attached) = (self.inverse_attachments(&ctx, id), self.attached_ids(&ctx, id));
             self.obj_mut(id).last = Some(last);
             self.obj_mut(id).last_attachments = attachments;
+            self.obj_mut(id).last_attached = attached;
         }
         let old = self.obj(id).clone();
         if let Some(list) = self.zone_list(old.zone, old.owner) {
@@ -2109,9 +2115,10 @@ impl Game {
         for (id, last) in &before.objects {
             if self.obj(*id).zone == Zone::Gone {
                 let ctx = crate::select::Ctx { view: Some(&before), ..crate::select::Ctx::new(last.controller, *id) };
-                let attachments = self.inverse_attachments(&ctx, *id);
+                let (attachments, attached) = (self.inverse_attachments(&ctx, *id), self.attached_ids(&ctx, *id));
                 self.obj_mut(*id).last = Some(last.clone());
                 self.obj_mut(*id).last_attachments = attachments;
+                self.obj_mut(*id).last_attached = attached;
             }
         }
         self.reconcile_linked_acquisitions();

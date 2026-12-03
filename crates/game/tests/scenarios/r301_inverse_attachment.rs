@@ -129,9 +129,8 @@ fn native_fifteen_consumer_admission_matrix() {
     let faces=oracle::corpus::load(&oracle::corpus::default_path()).unwrap();
     let catalog=CardDef::catalog(&faces);
     for (name, expected) in [
-        // Its coordinated X is now bound; counting Equipment attached to the
-        // source still needs the unsupported AttachedTo description.
-        ("Whiplash, Vengeful Engineer", Some("engine: description: AttachedTo")),
+        // Its coordinated X is bound, and "Equipment attached to him" is read (301.5a).
+        ("Whiplash, Vengeful Engineer", None),
         ("Archon of the Wild Rose", Some("grammar: text the grammar does not read")),
         ("Swordsman, Sharp Scoundrel", None),
         ("Cloud, Midgar Mercenary", Some("grammar: text the grammar does not read")),
