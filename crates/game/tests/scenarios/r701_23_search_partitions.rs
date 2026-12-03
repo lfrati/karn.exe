@@ -179,7 +179,7 @@ fn r701_23_partition_refuses_unproved_source_groups_and_larger_singular_compleme
     // Entry choices/counters are exercised above; destination redirection remains a
     // separate unmodeled replacement, rather than a claim made by this evidence.
     let def = CardDef::new("Unmodeled entry destination", "{0}", "Enchantment",
-        "If a creature would enter the battlefield, exile it instead.", None).unwrap();
+        "If a creature would enter the battlefield, put it into its owner's graveyard instead.", None).unwrap();
     crate::support::refused(game::play::check(&def).map_err(|e|e.0),"ability on a permanent: sentence: Replacement");
 }
 

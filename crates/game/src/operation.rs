@@ -573,8 +573,18 @@ impl Game {
                 let mut result = Completed::default();
                 let mut counters = Vec::new();
                 let committing = self.clock + 1;
+                // what a replacement effect puts elsewhere instead (614.1a) goes there with them
+                let mut elsewhere = Vec::new();
                 for event in events {
                     let was = event.was();
+                    if let Some((card, zone, by)) = event.instead() {
+                        let kind = match zone {
+                            crate::Zone::Exile => crate::departure::Kind::Exile { source: by.source, ability: by.ability().cloned(), generation: None },
+                            zone => crate::departure::Kind::Move(zone),
+                        };
+                        elsewhere.push((card, kind));
+                        continue;
+                    }
                     if let Some((now, inventory)) = event.commit(self) {
                         result.arrived.push(now);
                         if let Some(was) = was { result.transitions.push((was, now)); }
@@ -585,6 +595,15 @@ impl Game {
                 result.transitions.extend(departed.transitions);
                 result.madness.extend(departed.madness);
                 result.moved.extend(departed.moved);
+                if !elsewhere.is_empty() {
+                    let mut instead = crate::departure::Batch::new(self, elsewhere);
+                    if instead.prepare().is_some() {
+                        return crate::unsupported("an entry put elsewhere instead, where another replacement asks of that move (616.1)");
+                    }
+                    let departed = instead.commit(self);
+                    result.transitions.extend(departed.transitions);
+                    result.moved.extend(departed.moved);
+                }
                 // Each entrant's timestamp was reserved as it was prepared; they, the
                 // departures and the entry counters are all given at once (613.7m).
                 let first = result.arrived.iter().map(|now| self.obj(*now).stamp).fold(committing, u32::min);

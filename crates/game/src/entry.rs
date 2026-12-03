@@ -98,12 +98,17 @@ pub(crate) struct EntryEvent {
     entry: Entry,
     question_kind: String,
     question_inventory: Vec<(String,u32)>,
+    /// Where a replacement effect puts it instead of the battlefield (614.1a), and by which:
+    /// then it is no longer an entry, and nothing else of an entry applies to it.
+    instead: Option<(Zone, ReplacementId)>,
 }
 
 /// One entry effect changes the proposed event once, not once per counter it describes.
 pub(crate) enum EntryChange {
     Arrival { tapped: bool, prepared: bool, counters: Vec<(String, u32)> },
     Counters { kinds: CounterScope, change: CounterChange },
+    /// "exile it instead"
+    Elsewhere(Zone, ReplacementId),
 }
 
 /// Restore the query overlay even if a query unwinds. The live world's zones, events and
@@ -308,10 +313,16 @@ impl EntryEvent {
         }
         entry.counters.extend(game.printed_loyalty(on));
         entry.counters.extend(game.saga_entry(on));
-        Ok(Self { request, on, entry, question_kind: "entry".into(), question_inventory: Vec::new() })
+        Ok(Self { request, on, entry, question_kind: "entry".into(), question_inventory: Vec::new(), instead: None })
     }
 
     pub(crate) fn was(&self) -> Option<ObjId> { match self.request { EntryRequest::Card { card, .. } => Some(card), _ => None } }
+
+    /// Where a replacement effect puts the card instead of the battlefield, and by which.
+    pub(crate) fn instead(&self) -> Option<(ObjId, Zone, &ReplacementId)> {
+        let (zone, by) = self.instead.as_ref()?;
+        Some((self.was()?, *zone, by))
+    }
 
     /// The card players are told is entering. What enters face down is only the face-down
     /// object it will be: nothing names the hidden card it was (708.3, 701.40a).
@@ -384,6 +395,7 @@ impl EntryEvent {
 pub(crate) struct FrozenEntry(EntryEvent);
 impl FrozenEntry {
     pub(crate) fn was(&self) -> Option<ObjId> { self.0.was() }
+    pub(crate) fn instead(&self) -> Option<(ObjId, Zone, &ReplacementId)> { self.0.instead() }
     pub(crate) fn commit(self, game: &mut Game) -> Option<(ObjId, crate::operation::EntryInventory)> {
         let inventory = self.0.entry.frozen_counters.clone().expect("frozen entry inventory");
         self.0.commit(game).map(|now| (now, inventory))
@@ -401,9 +413,15 @@ impl Replaced for EntryEvent {
         Some(crate::operation::CounterProposal { by: game.controller(self.on), inventory: self.question_inventory.clone() })
     }
     fn applicable(&mut self, game: &mut Game, applied: &[ReplacementId]) -> crate::Res<Vec<(ReplacementId, EntryChange)>> {
+        if self.instead.is_some() { return Ok(Vec::new()); }
+        let card = matches!(self.request, EntryRequest::Card { .. });
         let (found, inventory) = self.inspect(game, |view| {
             let mut found: Vec<_> = view.arrival_replacements(self.on, applied)?.into_iter()
                 .map(|(id, tapped, prepared, counters)| (id, EntryChange::Arrival { tapped, prepared, counters })).collect();
+            // a token put elsewhere ceases to exist (111.7); none is described yet
+            if card {
+                found.extend(view.entry_elsewhere(self.on, applied).into_iter().map(|(id, zone)| (id.clone(), EntryChange::Elsewhere(zone, id))));
+            }
             let mut inventory=std::collections::BTreeMap::<String,u32>::new();
             for (kind,count) in &self.entry.counters {
                 if view.may_place(Target::Object(self.on),kind,view.controller(self.on)) {
@@ -426,7 +444,7 @@ impl Replaced for EntryEvent {
         if let Some(kind) = self.entry.counters.first().map(|(k, _)| k.clone()).or_else(|| found.iter().find_map(|(_, change)| match change {
             EntryChange::Arrival { counters, .. } => counters.first().map(|(k, _)| k.clone()),
             EntryChange::Counters { kinds: CounterScope::Named(kind), .. } => Some(kind.clone()),
-            EntryChange::Counters { kinds: CounterScope::EachProposed, .. } => None,
+            EntryChange::Counters { kinds: CounterScope::EachProposed, .. } | EntryChange::Elsewhere(..) => None,
         })) { self.question_kind = kind; }
         Ok(found)
     }
@@ -448,6 +466,7 @@ impl Replaced for EntryEvent {
                 }
                 self.entry.counters=inventory.into_iter().collect();
             }
+            EntryChange::Elsewhere(zone, by) => self.instead = Some((zone, by)),
         }
         Ok(())
     }

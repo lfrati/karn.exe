@@ -159,7 +159,7 @@ pub(crate) enum Replacement {
     /// The damage this permanent would be dealt at once is prevented, by one application,
     /// and counters are removed from it immediately afterward (615.1, 615.5) — removed even
     /// when the damage can't be prevented (615.12).
-    Absorb { kind: ir::event::DamageKind, while_counter: Option<String>, counter: String, count: damage::Removed },
+    Absorb { kind: ir::event::DamageKind, while_counter: Option<String>, after: damage::Absorbed },
     /// How what it is said of enters the battlefield (614.1c–d), each part with when it holds.
     Arrives { subject: Said, acts: Vec<(When, Vec<Enters>)> },
     /// "As this creature is turned face up, put five +1/+1 counters on it.": counters put on
@@ -170,6 +170,10 @@ pub(crate) enum Replacement {
     /// anywhere, exile it instead.", "If a nontoken creature an opponent controls would die,
     /// instead exile it and you gain 2 life."
     Elsewhere { moved: Moved, instead: Instead, gain: Option<u32>, then: Option<std::sync::Arc<crate::program::Program>> },
+    /// "If a nontoken creature would enter and it wasn't cast, exile it instead.": a
+    /// permanent it describes, seen as it would exist on the battlefield (614.12), that would
+    /// enter, and was not cast when `uncast`, is put into this zone instead (614.1a).
+    EntersElsewhere { what: expr::Set, uncast: bool, to: crate::Zone },
 }
 
 /// What a zone-destination replacement watches for (614.1a).
@@ -303,6 +307,7 @@ impl Replacement {
             })());
         }
         if let Some(position) = death_to_library(a) { return Some(Ok(Replacement::DeathToLibrary(position))); }
+        if let Some(elsewhere) = enters_elsewhere(a, support) { return Some(elsewhere); }
         if let Some(elsewhere) = elsewhere(a, support) { return Some(elsewhere); }
         if let Some(cause) = discard_to_battlefield(a) {
             return Some(cause.map(|cause| Replacement::DiscardToBattlefield { cause }));
@@ -525,16 +530,26 @@ impl Game {
         }).collect()
     }
 
-    /// The counters an applied prevention removes from its permanent immediately afterward,
-    /// of `prevented` damage (615.5): one, or that many. None when it is no longer there.
+    /// What else an applied prevention does immediately afterward, of `prevented` damage
+    /// (615.5): the counters it removes from its permanent, one or that many; the cards it
+    /// exiles from the top of its controller's library. Nothing when the permanent is no
+    /// longer there.
     pub(crate) fn absorbed(&mut self, id: &ReplacementId, prevented: u32) {
-        let removal = self.replacements(id.source).find_map(|(key, r)| match r {
-            Replacement::Absorb { counter, count, .. } if Some(&key) == id.ability() => Some((counter.clone(), *count)),
+        let after = self.replacements(id.source).find_map(|(key, r)| match r {
+            Replacement::Absorb { after, .. } if Some(&key) == id.ability() => Some(after.clone()),
             _ => None,
         });
-        let Some((counter, count)) = removal else { return };
-        let n = match count { damage::Removed::One => 1, damage::Removed::ThatMany => prevented };
-        self.remove_counters(id.source, &counter, n);
+        match after {
+            None => {}
+            Some(damage::Absorbed::Remove { counter, count }) => {
+                let n = match count { damage::Removed::One => 1, damage::Removed::ThatMany => prevented };
+                self.remove_counters(id.source, &counter, n);
+            }
+            Some(damage::Absorbed::ExileTop) => {
+                let player = self.controller(id.source);
+                for card in self.top_cards(player, prevented as usize) { self.exile(card); }
+            }
+        }
     }
 }
 
@@ -670,6 +685,41 @@ fn elsewhere(a: &Ability, support: &Support<'_>) -> Option<Res<Replacement>> {
     Some(moved.map(|moved| Replacement::Elsewhere { moved, instead, gain, then }))
 }
 
+/// "If a nontoken creature would enter and it wasn't cast, exile it instead.": of another
+/// permanent than this one, by an ability of a permanent (614.12).
+fn enters_elsewhere(a: &Ability, support: &Support<'_>) -> Option<Res<Replacement>> {
+    use ir::{Domain, EventAction, ObjectSet};
+    use ir::statics::{Static, Substitute};
+    let Ability::Text(Effect(sentences)) = a else { return None };
+    let [Sentence::Static(statement)] = sentences.as_slice() else { return None };
+    let Static::Replacement(r) = statement.as_ref() else { return None };
+    let event = r.single_event()?;
+    if r.next_time || r.this_turn || r.while_.is_some() || event.counted() || event.during.is_some()
+        || event.cause.is_some() || event.nth_each_turn.is_some() || event.except_nth_in_step.is_some() { return None; }
+    let [who] = event.subjects.as_slice() else { return None };
+    if who.quant != Quant::Indefinite(ir::Count::Exactly(Amount::Const(1))) || who.chooser.is_some() || who.random.is_some()
+        || who.set.domain != Domain::Permanent { return None; }
+    let [EventAction::Deed(deed)] = event.actions.as_slice() else { return None };
+    if deed.verb != ir::Verb::Enter || deed.passive || !deed.args.is_empty() { return None; }
+    let it = |s: &Selector| s.quant == Quant::Definite(Ref::Anaphor(Anaphor::It)) && s.set == ObjectSet::of(Domain::Object) && s.chooser.is_none() && s.random.is_none();
+    // "and it wasn't cast"
+    let uncast = match event.condition.as_deref() {
+        None => false,
+        Some(ir::Condition::Happened { pattern, window: None, times: None, tense: ir::event::Tense::Past, negated: true })
+            if matches!(pattern.subjects.as_slice(), [s] if it(s)) && pattern.condition.is_none() && pattern.cause.is_none()
+            && pattern.during.is_none() && pattern.nth_each_turn.is_none()
+            && matches!(pattern.actions.as_slice(), [EventAction::Deed(d)] if d.verb == ir::Verb::Cast && d.passive && d.args.is_empty()) => true,
+        Some(_) => return None,
+    };
+    let Substitute::Body(body) = &r.with else { return None };
+    let Clause { subject: None, may: false, also: false, first, rest } = &body.first else { return None };
+    if !rest.is_empty() || !body.rest.is_empty() || first.may { return None; }
+    if !(first.mods.as_slice() == [Modifier::Instead] || r.instead_first && first.mods.is_empty()) { return None; }
+    let Action::Exile(objects) = &first.action else { return None };
+    if !matches!(objects.items.as_slice(), [o] if it(o)) { return None; }
+    Some(expr::Set::compile(&who.set, support, &mut linked(support)).map(|what| Replacement::EntersElsewhere { what, uncast, to: crate::Zone::Exile }))
+}
+
 /// "If this card would be put into a graveyard from anywhere, …": a replacement of where the
 /// card itself goes, said in its own text.
 pub(crate) fn own_graveyard_replacement(statement: &ir::Static) -> bool {
@@ -769,11 +819,11 @@ fn draw_replacement(a: &Ability) -> Option<(&Selector, u32, Option<u32>)> {
     Some((who, count, except_in_draw_step))
 }
 
-/// An unconditional scaling of one player's life gain, keeping the recipient (119.10): read
-/// as the definition is lowered. Only multipliers are admitted here:
-/// they commute, so applying each once needs no replacement-order choice (614.5, 616.1).
-/// Thresholds, optional effects, redirection, addition and temporary effects need the
-/// general replacement-event/choice model and remain unsupported.
+/// An unconditional change of one player's life gain, keeping the recipient (119.10): read
+/// as the definition is lowered. "twice that much life", "that much life plus 1", and "that
+/// player gains no life instead" (Sulfuric Vortex), a gain of 0, which is no event (119.10),
+/// so nothing else then applies to it. Thresholds, optional effects, redirection and
+/// temporary effects remain unsupported.
 fn life_gain_change(a: &Ability) -> Option<(&Selector, CounterChange)> {
     use ir::statics::{Static, Substitute};
     use ir::{Domain, EventAction, Filter};
@@ -810,6 +860,7 @@ fn life_gain_change(a: &Ability) -> Option<(&Selector, CounterChange)> {
         Amount::Plus(that, n) if **that == (Amount::That { many: false }) => match n.as_ref() {
             Amount::Const(n) => CounterChange::Plus(*n), _ => return None,
         },
+        Amount::Const(0) => CounterChange::Times(0),
         other => CounterChange::Times(factor(other)?),
     };
     Some((who, change))
@@ -837,10 +888,13 @@ pub enum CounterChange {
 }
 
 /// Whether every order of these changes gives the same amount: all additions, or all
-/// multiplications. Then which the affected player applies first changes nothing (616.1).
-pub(crate) fn commute(mut changes: impl Iterator<Item = CounterChange>) -> bool {
-    let Some(first) = changes.next() else { return true };
-    changes.all(|c| std::mem::discriminant(&c) == std::mem::discriminant(&first))
+/// multiplications, or one of them makes it none, after which nothing else applies (119.10).
+/// Then which the affected player applies first changes nothing (616.1).
+pub(crate) fn commute(changes: impl Iterator<Item = CounterChange>) -> bool {
+    let changes: Vec<_> = changes.collect();
+    let Some(first) = changes.first() else { return true };
+    changes.contains(&CounterChange::Times(0))
+        || changes.iter().all(|c| std::mem::discriminant(c) == std::mem::discriminant(first))
 }
 
 /// A life gain this change makes of `amount`; one the engine cannot represent is refused
@@ -951,8 +1005,27 @@ impl Game {
         if !commute(changes.iter().map(|(_, change)| *change)) {
             return Err(crate::Unsupported("life gain: an addition and a multiplication, ordered by the player gaining (616.1), in a gain that cannot ask".into()));
         }
+        if changes.iter().any(|(_, change)| *change == CounterChange::Times(0)) { return Ok(0); }
         for (_, change) in changes { amount = gained(change, amount)?; }
         Ok(amount)
+    }
+
+    /// Where the replacement effects in force put this permanent instead of the battlefield,
+    /// other than those already applied (614.5): asked as for [`Self::arrival_replacements`],
+    /// of the abilities of the permanents on the battlefield.
+    pub(crate) fn entry_elsewhere(&self, on: ObjId, applied: &[ReplacementId]) -> Vec<(ReplacementId, crate::Zone)> {
+        let mut found = Vec::new();
+        for &source in &self.battlefield {
+            if source == on { continue; }
+            for (key, replacement) in self.replacements(source) {
+                let Replacement::EntersElsewhere { what, uncast, to } = replacement else { continue };
+                let id = ReplacementId::from_ability(source, key.clone(), 0);
+                if applied.contains(&id) || *uncast && self.obj(on).cast_by.is_some() { continue; }
+                let ctx = Ctx::new(self.controller(source), source).with_key(key);
+                if what.contains(self, &ctx, &NoLocals, Target::Object(on)) { found.push((id, *to)); }
+            }
+        }
+        found
     }
 
     /// What the replacement effects in force make of how this permanent enters, other than

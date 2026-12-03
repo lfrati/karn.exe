@@ -66,6 +66,16 @@ pub(crate) enum Removed {
     ThatMany,
 }
 
+/// What else a permanent's prevention of the damage dealt to it does, immediately afterward
+/// (615.5), also when the damage can't be prevented (615.12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Absorbed {
+    /// "remove a +1/+1 counter (that many +1/+1 counters) from it"
+    Remove { counter: String, count: Removed },
+    /// "exile that many cards from the top of your library": its controller's
+    ExileTop,
+}
+
 /// "If damage would be dealt to this creature[ while it has a +1/+1 counter on it], prevent
 /// that damage and remove a +1/+1 counter (or that many +1/+1 counters) from it", in one
 /// sentence or two. The permanent's own: of no other recipient, by any source.
@@ -106,14 +116,29 @@ pub(super) fn absorb(a: &Ability) -> Option<Replacement> {
         _ => return None,
     };
     if removal.may || !removal.mods.is_empty() { return None; }
-    let Action::RemoveCounters { count: ir::CounterCount::Exactly(count), kind: Some(counter), from: Some(from), among: false } = &removal.action else { return None };
-    if !it(from) { return None; }
-    let count = match count {
-        Amount::Const(1) => Removed::One,
-        Amount::That { many: true } => Removed::ThatMany,
+    let after = match &removal.action {
+        Action::RemoveCounters { count: ir::CounterCount::Exactly(count), kind: Some(counter), from: Some(from), among: false } if it(from) => {
+            let count = match count {
+                Amount::Const(1) => Removed::One,
+                Amount::That { many: true } => Removed::ThatMany,
+                _ => return None,
+            };
+            Absorbed::Remove { counter: counter.0.clone(), count }
+        }
+        // "exile that many cards from the top of your library"
+        Action::Exile(cards) => {
+            let [top] = cards.items.as_slice() else { return None };
+            let zone = top.set.zone.as_ref()?;
+            if top.quant != Quant::The || top.set.domain != ir::Domain::Card || top.set.filter != Filter::All(Vec::new())
+                || top.set.controller.is_some() || top.set.owner.is_some() || top.set.caster.is_some() || top.set.other
+                || top.chooser.is_some() || top.random.is_some()
+                || zone.zones.items != [ir::Zone::Library] || !zone.owner.as_deref().is_some_and(crate::select::is_you)
+                || zone.slice != Some(ir::Slice::Top(Amount::That { many: true })) { return None; }
+            Absorbed::ExileTop
+        }
         _ => return None,
     };
-    Some(Replacement::Absorb { kind: *kind, while_counter, counter: counter.0.clone(), count })
+    Some(Replacement::Absorb { kind: *kind, while_counter, after })
 }
 
 pub(super) fn compile(a: &Ability, support: &Support<'_>) -> Option<Res<Replacement>> {

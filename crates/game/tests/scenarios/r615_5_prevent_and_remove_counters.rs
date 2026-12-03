@@ -103,3 +103,54 @@ fn r615_5_protean_hydra_triggers_once_for_each_counter_removed() {
     t.resolve();
     cite!(["603.7"]; assert_eq!(plus(&t, "Protean Hydra"), 7));
 }
+
+#[test]
+fn r615_5_gloom_surgeon_runs() {
+    // Uncited (admission): the engine runs the card of the tests below.
+    assert_eq!(game::play::check(&crate::support::oracle("Gloom Surgeon")).err().map(|u| u.0), None);
+}
+
+/// Player 1's Grizzly Bears attacks and is blocked by player 0's Gloom Surgeon, through combat
+/// damage.
+fn surgeon_blocks() -> (T, game::ObjId) {
+    use game::{Move, state::Decision};
+    let mut t = Board::new(2).fill(10).active(1).at(Part::PrecombatMain).battlefield(0, &["Gloom Surgeon"]).battlefield(1, &["Grizzly Bears"]).build();
+    let (surgeon, bears) = (t.find_in_battlefield("Gloom Surgeon"), t.find_in_battlefield("Grizzly Bears"));
+    for _ in 0..200 {
+        if t.g.part == Part::PostcombatMain { break; }
+        match t.g.decision {
+            Some(Decision::Attackers { player: 1 }) => { t.g.act(1, Move::Attack(vec![(bears, Target::Player(0))])).unwrap(); }
+            Some(Decision::Blockers { player }) => { t.g.act(player, Move::Block(vec![(surgeon, bears)])).unwrap(); }
+            _ => { t.g.act(t.g.decision_maker(t.g.priority), Move::Pass).unwrap(); }
+        }
+    }
+    (t, surgeon)
+}
+
+// Rules: 615.5, 510.2
+// Given: player 0's Gloom Surgeon (2/1) and 10 cards in their library.
+// When: it blocks player 1's Grizzly Bears and combat damage is dealt.
+// Expect: the 2 damage to the Surgeon is prevented, and immediately afterward the top 2 cards of
+// player 0's library are exiled; the Bears are dealt 2 and die.
+#[test]
+fn r615_5_gloom_surgeon_prevents_combat_damage_and_exiles_that_many() {
+    let (t, surgeon) = surgeon_blocks();
+    t.expect().rules(["615.5", "510.2"])
+        .holds(|g| g.obj(surgeon).damage == 0 && g.battlefield.contains(&surgeon), "the Surgeon is dealt no damage")
+        .holds(|g| g.players[0].library.len() == 8 && g.exile.len() == 2, "the top 2 cards of its controller's library are exiled")
+        .zone(1, game::Zone::Battlefield, &[]).check();
+}
+
+// Rules: 615.1
+// Given: player 0's Gloom Surgeon.
+// When: Lightning Bolt deals it 3 noncombat damage.
+// Expect: nothing prevents it: it dies, and no card is exiled.
+#[test]
+fn r615_1_gloom_surgeon_does_not_prevent_noncombat_damage() {
+    let mut t = board(&[("Gloom Surgeon", 0)], &["Lightning Bolt"]);
+    let library = t.g.players[0].library.len();
+    bolt(&mut t, "Gloom Surgeon");
+    t.resolve();
+    t.expect().rules(["615.1"]).zone(0, game::Zone::Battlefield, &[])
+        .holds(|g| g.players[0].library.len() == library && g.exile.is_empty(), "no card is exiled").check();
+}
