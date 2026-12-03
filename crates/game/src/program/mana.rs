@@ -80,6 +80,76 @@ pub struct Spend {
     uncounterable: bool,
     trigger: Option<(Only, std::sync::Arc<super::Program>)>,
     kept: Option<crate::state::Kept>,
+    /// "If that mana is spent on a creature spell, it gains haste": what each mana of it does
+    /// to the spell it is spent on, if that spell is of these (106.6).
+    riders: Vec<SpentRider>,
+}
+
+/// An effect of mana on the spell it is spent on (106.6), when that spell is one its text
+/// describes: "If that mana is spent on an instant or sorcery spell, that spell can't be
+/// countered." It is no triggered ability: the spell has it as it becomes cast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpentRider { pub(crate) on: Only, pub(crate) effect: SpentEffect }
+
+/// What mana does to the spell it is spent on (106.6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpentEffect {
+    /// "that spell can't be countered".
+    Uncounterable,
+    /// "it gains haste", "it gains haste until end of turn": the permanent it becomes has
+    /// these, for as long as it is on the battlefield or until this turn ends (rulings of
+    /// Hall of the Bandit Lord, 2004-10-04; Generator Servant, 2017-07-14).
+    Gains { gains: Vec<crate::keyword::Held>, turn: bool },
+    /// "that creature enters with an additional +1/+1 counter on it": for each such mana
+    /// spent on it (ruling of Biophagus, 2019-01-25).
+    Counters { kind: String, count: u32 },
+}
+
+impl SpentEffect {
+    /// "that spell can't be countered", "it gains haste until end of turn", "that creature
+    /// enters with an additional +1/+1 counter on it".
+    pub(super) fn compile(rest: &ir::Sentence, support: &Support<'_>) -> Res<SpentEffect> {
+        use ir::{Anaphor, Ref, Subject};
+        use ir::action::Action;
+        use ir::effect::{Body, Clause, Act, Modifier};
+        let ir::Sentence::Do(Body { first: Clause { subject: Some(Subject::Selector(it)), may: false, also: false, first: Act { action, mods, may: false }, rest }, rest: more }) = rest else {
+            return unsupported("mana spent: other than one instruction of the spell it is spent on");
+        };
+        if !rest.is_empty() || !more.is_empty() || it.chooser.is_some() || it.random.is_some()
+            || !matches!(it.quant, Quant::Definite(Ref::Anaphor(Anaphor::It | Anaphor::That)))
+            // "that creature": the creature spell it was spent on, as the permanent it becomes
+            || it.set.filter != ir::Filter::All(Vec::new()) && it.set.filter != ir::Filter::All(vec![ir::Filter::Atom(ir::Atom::Type(ir::CardType::Creature))]) {
+            return unsupported("mana spent: of other than the spell it is spent on");
+        }
+        match action {
+            Action::Cant(forbidden) if mods.is_empty() && it.set.domain == ir::Domain::Spell
+                && matches!(forbidden.as_slice(), [ir::statics::Forbidden { event: ir::EventAction::Deed(deed), within: None }]
+                    if deed.verb == ir::Verb::Counter && deed.passive && deed.args.is_empty()) => Ok(SpentEffect::Uncounterable),
+            Action::Gains(gains) => {
+                let turn = match mods.as_slice() {
+                    [] => false,
+                    [Modifier::Duration(ir::effect::Duration::Until(ir::event::Time { end: true, step: ir::event::Step::Turn, whose: ir::event::StepOwner::This }))] => true,
+                    _ => return unsupported("mana spent: gaining for another duration"),
+                };
+                let gains = gains.iter().map(|item| match item {
+                    ir::action::Granted::Keyword(item) if item.keyword.name() == "Riot" =>
+                        unsupported("mana spent: riot gained by a spell, a choice as it enters (702.136a)"),
+                    ir::action::Granted::Keyword(item) => crate::keyword::Held::compile(item, support),
+                    _ => unsupported("mana spent: gaining other than a keyword"),
+                }).collect::<Res<Vec<_>>>()?;
+                Ok(SpentEffect::Gains { gains, turn })
+            }
+            Action::Static(act) if mods.is_empty() && matches!(act.as_ref(), ir::StaticAct::Enters(_)) => {
+                let ir::StaticAct::Enters(arrivals) = act.as_ref() else { unreachable!() };
+                match arrivals.as_slice() {
+                    [ir::statics::Arrival::Counters(ir::action::CountersOn { counters: ir::action::Counters { count: ir::Amount::Const(n), up_to: false, extra: Some(ir::action::Extra::Additional), kind }, on: ir::action::On::It })] if *n > 0 =>
+                        Ok(SpentEffect::Counters { kind: kind.0.clone(), count: *n }),
+                    _ => unsupported("mana spent: entering with other than additional counters"),
+                }
+            }
+            _ => unsupported("mana spent: an effect on the spell other than \"can't be countered\", gaining a keyword or entering with counters"),
+        }
+    }
 }
 
 /// What restricted mana may be spent on (106.6): any of the spells its text describes, as
@@ -160,13 +230,13 @@ impl Spend {
                 SpendOn::Generic => return unsupported("spend this mana only: the generic component (106.6)"),
             }
         }
-        Ok(Spend { only: Only { on: only, generic: true }, uncounterable: *uncounterable, trigger: None, kept: None })
+        Ok(Spend { only: Only { on: only, generic: true }, uncounterable: *uncounterable, trigger: None, kept: None, riders: Vec::new() })
     }
 
     /// This mana as it is in a pool: it remembers whose text added it, what "the chosen
     /// type" and "you" in that text are said of (106.6, 607.2d).
     pub(crate) fn restricted(&self, ctx: &Ctx, mana: ManaSymbol) -> Restricted {
-        Restricted { provenance: None, ability: ctx.ability.clone(), mana, only: self.only.clone(), uncounterable: self.uncounterable, source: ctx.object_source(), controller: ctx.controller, trigger: None, kept: self.kept }
+        Restricted { provenance: None, ability: ctx.ability.clone(), mana, only: self.only.clone(), uncounterable: self.uncounterable, source: ctx.object_source(), controller: ctx.controller, trigger: None, kept: self.kept, riders: self.riders.clone() }
     }
 }
 
@@ -332,7 +402,7 @@ impl Production {
     pub(crate) fn non_generic(self) -> Res<Production> {
         if matches!(self, Production::Restricted { .. }) { return unsupported("mana: restricted twice"); }
         Ok(Production::Restricted { production: Box::new(self), spend: Spend {
-            only: Only { on: vec![Use::Any], generic: false }, uncounterable: false, trigger: None, kept: None,
+            only: Only { on: vec![Use::Any], generic: false }, uncounterable: false, trigger: None, kept: None, riders: Vec::new(),
         } })
     }
 
@@ -341,7 +411,7 @@ impl Production {
     pub(crate) fn kept(self, kept: crate::state::Kept) -> Production {
         match self {
             Production::Restricted { production, mut spend } => { spend.kept = Some(kept); Production::Restricted { production, spend } }
-            other => Production::Restricted { production: Box::new(other), spend: Spend { only: Only { on: vec![Use::Any], generic: true }, uncounterable: false, trigger: None, kept: Some(kept) } },
+            other => Production::Restricted { production: Box::new(other), spend: Spend { only: Only { on: vec![Use::Any], generic: true }, uncounterable: false, trigger: None, kept: Some(kept), riders: Vec::new() } },
         }
     }
 
@@ -357,7 +427,22 @@ impl Production {
         if let Production::Restricted { spend, .. } = self { spend.trigger = Some((condition, program)); }
         else {
             *self = Production::Restricted { production: Box::new(self.clone()), spend: Spend {
-                only: Only { on: vec![Use::Any], generic: true }, uncounterable: false, trigger: Some((condition, program)), kept: None,
+                only: Only { on: vec![Use::Any], generic: true }, uncounterable: false, trigger: Some((condition, program)), kept: None, riders: Vec::new(),
+            }};
+        }
+        Ok(())
+    }
+
+    /// "If that mana is spent on a creature spell, it gains haste" (106.6): each mana it adds
+    /// does this to the spell it is spent on, if that spell is one of these.
+    pub(super) fn if_spent(&mut self, on: &SpendOn, effect: SpentEffect, support: &Support<'_>) -> Res<()> {
+        if !matches!(on, SpendOn::Cast(_)) { return unsupported("mana spent: on other than a spell"); }
+        let rider = Rider::SpendOnly { on: ir::Coord { items: vec![on.clone()], conj: Conj::And }, uncounterable: false };
+        let rider = SpentRider { on: Spend::compile(&rider, support)?.only, effect };
+        if let Production::Restricted { spend, .. } = self { spend.riders.push(rider); }
+        else {
+            *self = Production::Restricted { production: Box::new(self.clone()), spend: Spend {
+                only: Only { on: vec![Use::Any], generic: true }, uncounterable: false, trigger: None, kept: None, riders: vec![rider],
             }};
         }
         Ok(())
@@ -519,7 +604,7 @@ impl Pending {
         let provenance = production.spend().and_then(|spend| {
             // Runtime-added riders need their own wording/provenance. Refuse their
             // portable projection rather than silently omitting them (106.6).
-            if spend.trigger.is_some() || spend.kept.is_some() { return None; }
+            if spend.trigger.is_some() || spend.kept.is_some() || !spend.riders.is_empty() { return None; }
             let key = frame.ctx.ability.as_ref()?;
             let source = frame.ctx.object_source();
             crate::audit::RestrictedManaProvenance::freeze(game, source, key)

@@ -225,6 +225,21 @@ impl Payment {
                     announcement.payment = Some(self.cost.cast_payment(&self.paying));
                 }
                 game.obj_mut(self.source).uncounterable = spent.iter().any(|m| m.uncounterable);
+                // "If that mana is spent on an instant or sorcery spell, that spell can't be
+                // countered": each mana's effect on the spell it paid for (106.6)
+                let mut effects = Vec::new();
+                for unit in &spent {
+                    for rider in &unit.riders {
+                        let ctx = crate::select::Ctx { ability: unit.ability.clone(), ..crate::select::Ctx::new(unit.controller, unit.source) };
+                        if rider.on.allows(game, &ctx, Spent::Spell(self.source, crate::card::CastAs::Whole)) { effects.push(rider.effect.clone()); }
+                    }
+                }
+                for effect in effects {
+                    match effect {
+                        crate::program::mana::SpentEffect::Uncounterable => game.obj_mut(self.source).uncounterable = true,
+                        effect => game.obj_mut(self.source).spent.push(effect),
+                    }
+                }
                 game.commander_cast_completed(self.source, self.player);
                 game.prepared_cast_completed(self.source);
                 game.suspend_cast_completed(self.player, self.source);

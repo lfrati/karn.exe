@@ -307,6 +307,10 @@ impl EntryEvent {
         entry.must_attack = chosen.must_attack.clone();
         entry.tapped = tapped;
         entry.values = chosen.values;
+        // "If that mana is spent on a creature spell, it gains haste" (106.6)
+        if let EntryRequest::Card { card, .. } = &request && game.obj(*card).zone == Zone::Stack {
+            for effect in &game.obj(*card).spent { entry.spent(effect); }
+        }
         let ctx = Ctx::new(controller, on);
         for arrival in &chosen.arrivals {
             arrival.checked_apply(game, &ctx, &mut entry)?;

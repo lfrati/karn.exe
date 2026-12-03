@@ -287,6 +287,9 @@ pub struct Object {
     /// Of a spell: mana was spent to cast it whose text says "that spell can't be countered"
     /// (106.6). A "can't" takes precedence over an instruction to counter it (101.2).
     pub uncounterable: bool,
+    /// Of a spell: what the mana spent to cast it does to it as the permanent it becomes
+    /// (106.6): "it gains haste", "that creature enters with an additional +1/+1 counter".
+    pub(crate) spent: Vec<crate::program::mana::SpentEffect>,
     /// Actual mana paid for this spell, not its printed cost (601.2h).
     pub(crate) mana_paid: PaidMana,
     /// Cards actually exiled by linked casting costs (607.2q, 400.7d).
@@ -762,6 +765,8 @@ pub struct Restricted {
     pub only: crate::program::mana::Only,
     /// The spell it is spent on can't be countered.
     pub uncounterable: bool,
+    /// What it does to the spell it is spent on, if that spell is of a kind (106.6).
+    pub(crate) riders: Vec<crate::program::mana::SpentRider>,
     /// Whose text produced it: what "the chosen type" and "you" in that text are said of
     /// (607.2d), also once that permanent has left the battlefield.
     pub source: ObjId,
@@ -1427,6 +1432,7 @@ impl Game {
             successor: None,
             choices: Vec::new(),
             uncounterable: false,
+            spent: Vec::new(),
             mana_paid: PaidMana::default(),
             cast_exiled: Vec::new(),
             modes: Vec::new(),

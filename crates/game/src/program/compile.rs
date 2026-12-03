@@ -1426,7 +1426,7 @@ fn single_actor(subject: Option<&Subject>) -> bool {
 enum TextStep<'a> { Reflexive(&'a Sentence, &'a [Sentence], Option<&'a ir::EventPattern>, &'a Sentence),
     /// "When that mana is spent to cast …, scry 1.": what it is spent on, what follows the
     /// lead, and the whole sentence, which is the delayed ability's text (106.6, 603.7a)
-    ManaSpent(&'a ir::mana::SpendOn, &'a Sentence, &'a Sentence), Alternative(&'a Clause), May(&'a Clause), EndMay, Delayed(&'a ir::EventPattern, Option<ir::DelayLimit>, bool, &'a Sentence, &'a Sentence),
+    ManaSpent(&'a ir::mana::SpendOn, &'a Sentence, &'a Sentence), ManaSpentIf(&'a ir::mana::SpendOn, &'a Sentence), Alternative(&'a Clause), May(&'a Clause), EndMay, Delayed(&'a ir::EventPattern, Option<ir::DelayLimit>, bool, &'a Sentence, &'a Sentence),
     /// "At the beginning of your first upkeep, look at …. … .": what follows the lead and the
     /// sentences after it, all done then (only what an opening-hand action has done, 103.6)
     Later(ir::event::Step, &'a ir::event::StepOwner, &'a Sentence, &'a [Sentence], &'a Sentence), Act(&'a Clause, &'a ir::effect::Act, bool), If(&'a ir::Condition, bool), EndIf, Otherwise, Instead(bool, &'a Sentence), Duration(&'a ir::effect::Duration), EndDuration, Rule(&'a ir::statics::Static), Each(&'a ObjectSet, bool), EndEach, AfterTurn(ir::effect::TurnRef), EndAfterTurn, DuringCreatedTurn, EndDuringCreatedTurn,
@@ -1883,6 +1883,9 @@ fn text_steps<'a>(effect: &'a Effect, support: &Support<'_>) -> Res<Vec<TextStep
             Sentence::Led { lead: Lead::Then, rest } => walk(rest, out)?,
             Sentence::Led { lead: Lead::WhenYouDo, .. } => return unsupported("reflexive: nested scope not lowered"),
             Sentence::Led { lead: Lead::WhenManaSpent { on }, rest } => out.push(TextStep::ManaSpent(on, rest, sentence)),
+            // "If that mana is spent on a creature spell, it gains haste." (106.6)
+            Sentence::Led { lead: Lead::Modifier(ir::effect::Modifier::If(ir::Condition::ManaSpent {
+                mana: ir::condition::SpentMana::That | ir::condition::SpentMana::AnyOfThat, on, negated: false })), rest } => out.push(TextStep::ManaSpentIf(on, rest)),
             Sentence::Led { lead: Lead::Otherwise, rest } => {
                 out.push(TextStep::Otherwise); walk(rest, out)?; out.push(TextStep::EndIf);
             }
@@ -3793,7 +3796,7 @@ impl TextStep<'_> {
     fn instructions(&self) -> (usize, usize) {
         let all = |rest: &Sentence, more: &[Sentence]| instructions(std::slice::from_ref(rest)) + instructions(more);
         match self {
-            TextStep::Act(..) | TextStep::Rule(_) | TextStep::CastRider(_) | TextStep::ExiledInstead(..) | TextStep::KeywordCost(..) | TextStep::NextTime(..) | TextStep::Redirect(..) => (1, 0),
+            TextStep::Act(..) | TextStep::Rule(_) | TextStep::CastRider(_) | TextStep::ManaSpentIf(..) | TextStep::ExiledInstead(..) | TextStep::KeywordCost(..) | TextStep::NextTime(..) | TextStep::Redirect(..) => (1, 0),
             TextStep::Alternative(clause) | TextStep::KeepRest(clause) => (1 + clause.rest.len(), 0),
             TextStep::SameWay(_, actions) => (2 * actions.len(), 0),
             TextStep::CardTypes(rest) | TextStep::CardPayments(_, rest) => (all(rest, &[]), 0),
@@ -4105,6 +4108,17 @@ fn lower_steps(effect: &Effect, support: &Support<'_>, mut binder: Binder, initi
                 if binder.searched_library == Some(consent) { outer.searched_library = Some(consent); }
                 outer.subjects = binder.subjects.clone();
                 binder = outer;
+                continue;
+            }
+            TextStep::ManaSpentIf(on, rest) => {
+                // each mana the production before it adds does this to the spell it is spent on
+                if !durations.is_empty() || optional_groups != 0 { return unsupported("mana spent: a stated duration or optional scope"); }
+                if e.instrs.iter().filter(|i| matches!(i, Instr::Mana { .. })).count() != 1 { return unsupported("mana spent: ambiguous produced mana reference"); }
+                let effect = super::mana::SpentEffect::compile(rest, support)?;
+                let Some(Instr::Mana { production, .. }) = e.instrs.last_mut() else {
+                    return unsupported("mana spent: no immediately preceding mana production");
+                };
+                production.if_spent(on, effect, support)?;
                 continue;
             }
             TextStep::ManaSpent(on, rest, whole) => {

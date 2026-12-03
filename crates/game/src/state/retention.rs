@@ -118,7 +118,7 @@ impl Trace for Object {
         let Self { attached_to, targets, ability, invocations, bound, choices, cast_exiled, hidden, harmonized, cast_announcement, foretold: _, phased: _, delayed: _,
             cast_as: _, id: _, card: _, card_id: _, chars: _, copy_acquisition: _, copied: _, copy_effects: _, token_faces: _, card_copy: _, stack_copy_of, face: _, emblem: _, owner: _, controller: _, zone: _,
             tapped: _, damage: _, deathtouched: _, counters: _, counter_stamps: _, since: _, control_acquisitions: _, stamp: _, last: _, last_attachments: _, last_attached,
-            flashback: _, cast_rider: _, transformed: _, transformed_at: _, level: _, unlocked: _, monstrous: _, renowned: _, solved: _, prepared: _, prepared_copy, prepare_source, saddled: _, cast_from: _, cast_by: _, cast_ordinal: _, entered: _, entered_tapped: _, activation_uses: _, x: _, spell_x: _, kicked: _, optional_paid: _, alternative: _, bestowed: _, reenchanted: _, put_with: _, buyback_paid: _, entwined: _, replicated: _, squads: _, gift: _, announced: _, left: _, arrived: _, successor: _, uncounterable: _, mana_paid: _, modes: _, division: _ } = self;
+            flashback: _, cast_rider: _, transformed: _, transformed_at: _, level: _, unlocked: _, monstrous: _, renowned: _, solved: _, prepared: _, prepared_copy, prepare_source, saddled: _, cast_from: _, cast_by: _, cast_ordinal: _, entered: _, entered_tapped: _, activation_uses: _, x: _, spell_x: _, kicked: _, optional_paid: _, alternative: _, bestowed: _, reenchanted: _, put_with: _, buyback_paid: _, entwined: _, replicated: _, squads: _, gift: _, announced: _, left: _, arrived: _, successor: _, uncounterable: _, spent: _, mana_paid: _, modes: _, division: _ } = self;
         if let Some(announcement) = cast_announcement {
             if let crate::announcement::CastRoute::Harmonize { tapped: Some(object) } = announcement.route { visit(object); }
             // Permission owners are frozen values; their source is an identity label.
@@ -205,7 +205,7 @@ impl Trace for Pool {
 }
 impl Trace for Restricted {
     fn trace(&self, visit: &mut dyn FnMut(ObjId)) {
-        let Self { source, ability: _, provenance: _, mana: _, only: _, uncounterable: _, controller: _, trigger, kept: _ } = self;
+        let Self { source, ability: _, provenance: _, mana: _, only: _, uncounterable: _, controller: _, trigger, kept: _, riders: _ } = self;
         source.trace(visit);
         if let Some(t)=trigger {t.captured.trace(visit);t.bound.trace(visit);}
     }

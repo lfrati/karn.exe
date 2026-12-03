@@ -1192,6 +1192,9 @@ pub(crate) struct Entry {
     /// kind put on it then ([`Enters::Gains`], [`Enters::GainsUnless`]).
     gains: Vec<crate::keyword::Held>,
     gains_unless: Vec<(String, Vec<crate::keyword::Held>)>,
+    /// Keywords it has until this turn ends: "it gains haste until end of turn", said of the
+    /// spell by the mana spent to cast it (106.6).
+    gains_this_turn: Vec<crate::keyword::Held>,
     /// What permanents already on the battlefield say of how permanents they describe enter:
     /// whose statement it is, of what, and what it says. Whether the one entering is
     /// described is asked of it as it would exist on the battlefield (614.12).
@@ -1199,6 +1202,16 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
+    /// What the mana spent to cast it does to the permanent the spell becomes (106.6).
+    pub(crate) fn spent(&mut self, effect: &crate::program::mana::SpentEffect) {
+        use crate::program::mana::SpentEffect;
+        match effect {
+            SpentEffect::Counters { kind, count } => self.counters.push((kind.clone(), *count)),
+            SpentEffect::Gains { gains, turn: false } => self.gains.extend(gains.iter().cloned()),
+            SpentEffect::Gains { gains, turn: true } => self.gains_this_turn.extend(gains.iter().cloned()),
+            SpentEffect::Uncounterable => {}
+        }
+    }
     pub(crate) fn freeze_counters(&mut self, inventory: crate::operation::EntryInventory) -> Res<()> {
         if !self.others.is_empty() {
             return unsupported("unprepared conditional entry counters");
@@ -1870,6 +1883,10 @@ impl Game {
         if !gains.is_empty() {
             self.begin_effect_from(vec![crate::layers::Change::Gains(gains)], vec![permanent],
                 crate::layers::Lifetime::SourcePresent { source: permanent }, None);
+        }
+        let gains = std::mem::take(&mut entry.gains_this_turn);
+        if !gains.is_empty() {
+            self.begin_effect_from(vec![crate::layers::Change::Gains(gains)], vec![permanent], crate::layers::Lifetime::Turn, None);
         }
         Ok(entry.counters)
     }
